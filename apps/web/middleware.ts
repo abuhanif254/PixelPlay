@@ -301,8 +301,34 @@ export async function middleware(request: NextRequest) {
         .replace(/^-|-$/g, '')
 
       if (baseSlug) {
+        // Trademark keywords that were rejected for policy compliance (must never redirect to a 404 game page)
+        const isRejectedTrademark =
+          baseSlug.includes('mario') ||
+          baseSlug.includes('pokemon') ||
+          baseSlug.includes('minecraft') ||
+          baseSlug.includes('gta') ||
+          baseSlug.includes('grand-theft-auto') ||
+          baseSlug.includes('subway-surfer') ||
+          baseSlug.includes('sonic') ||
+          baseSlug.includes('spiderman') ||
+          baseSlug.includes('batman') ||
+          baseSlug.includes('roblox') ||
+          baseSlug.includes('among-us') ||
+          baseSlug.includes('fortnite') ||
+          baseSlug.includes('brawl-stars') ||
+          baseSlug.includes('clash-royale') ||
+          baseSlug.includes('clash-of-clans') ||
+          baseSlug.includes('pubg') ||
+          baseSlug.includes('call-of-duty') ||
+          baseSlug.includes('geometry-dash') ||
+          baseSlug.includes('fnaf') ||
+          baseSlug.includes('poppy-playtime') ||
+          baseSlug.includes('skibidi') ||
+          baseSlug.includes('squid-game') ||
+          baseSlug.includes('angry-birds')
+
         const url = request.nextUrl.clone()
-        url.pathname = `/games/${baseSlug}`
+        url.pathname = isRejectedTrademark ? '/games' : `/games/${baseSlug}`
         url.search = ''
         return NextResponse.redirect(url, 301)
       }
