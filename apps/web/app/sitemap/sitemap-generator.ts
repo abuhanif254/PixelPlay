@@ -16,6 +16,23 @@ export function escapeXml(unsafe: string): string {
 }
 
 /**
+ * Ensures image URLs in <image:loc> are fully-qualified absolute URLs (https://...).
+ * Googlebot rejects relative image paths (e.g. /images/games/snake.svg) with "Invalid URL".
+ */
+export function formatAbsoluteImageUrl(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/')) {
+    return `${baseUrl}${trimmed}`;
+  }
+  return `${baseUrl}/${trimmed}`;
+}
+
+/**
  * Generates direct 200 OK XML response for a specific 1000-game chunk.
  * Includes automatic retry to prevent transient Supabase connection dropouts from returning empty XML.
  */
@@ -70,8 +87,9 @@ ${gameList
   .map((game: any) => {
     const loc = `${baseUrl}/games/${escapeXml(game.slug)}`;
     const lastmod = new Date(game.created_at || Date.now()).toISOString();
-    const imageTag = game.image_url
-      ? `\n    <image:image>\n      <image:loc>${escapeXml(game.image_url)}</image:loc>\n      <image:title>${escapeXml(game.title || game.slug)}</image:title>\n    </image:image>`
+    const absImg = formatAbsoluteImageUrl(game.image_url);
+    const imageTag = absImg
+      ? `\n    <image:image>\n      <image:loc>${escapeXml(absImg)}</image:loc>\n      <image:title>${escapeXml(game.title || game.slug)}</image:title>\n    </image:image>`
       : '';
 
     return `  <url>\n    <loc>${loc}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>${imageTag}\n  </url>`;
@@ -139,8 +157,9 @@ ${allGames
   .map((game: any) => {
     const loc = `${baseUrl}/games/${escapeXml(game.slug)}`;
     const lastmod = new Date(game.created_at || Date.now()).toISOString();
-    const imageTag = game.image_url
-      ? `\n    <image:image>\n      <image:loc>${escapeXml(game.image_url)}</image:loc>\n      <image:title>${escapeXml(game.title || game.slug)}</image:title>\n    </image:image>`
+    const absImg = formatAbsoluteImageUrl(game.image_url);
+    const imageTag = absImg
+      ? `\n    <image:image>\n      <image:loc>${escapeXml(absImg)}</image:loc>\n      <image:title>${escapeXml(game.title || game.slug)}</image:title>\n    </image:image>`
       : '';
 
     return `  <url>\n    <loc>${loc}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>${imageTag}\n  </url>`;

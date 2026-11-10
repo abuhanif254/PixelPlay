@@ -73,9 +73,12 @@ export async function GET() {
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
 ${postList
   .map((post) => {
-    const imageTag = post.image
+    const absPostImage = post.image
+      ? (post.image.startsWith('http') ? post.image : `${baseUrl}${post.image.startsWith('/') ? '' : '/'}${post.image}`)
+      : '';
+    const imageTag = absPostImage
       ? `\n    <image:image>
-      <image:loc>${escapeXml(post.image)}</image:loc>
+      <image:loc>${escapeXml(absPostImage)}</image:loc>
       <image:title>${escapeXml(post.title)}</image:title>
     </image:image>`
       : '';
