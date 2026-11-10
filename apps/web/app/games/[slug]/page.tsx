@@ -871,39 +871,49 @@ export default async function GamePage({ params, searchParams }: GamePageProps) 
                 )}
               </div>
 
-              {/* Game Info Box */}
+              {/* Game Info & Technical Specifications Box */}
               <div className="bg-white dark:bg-[#111228] border border-gray-200 dark:border-white/5 rounded-2xl p-6 shadow-xl flex-1">
-                <h2 className="text-lg font-bold font-outfit text-gray-900 dark:text-white mb-4">Game Info</h2>
+                <h2 className="text-lg font-bold font-outfit text-gray-900 dark:text-white mb-4">Game Specifications</h2>
                 <div className="grid grid-cols-2 gap-y-4 gap-x-2 text-sm">
                   
                   <div className="flex flex-col gap-1">
-                    <span className="text-gray-500 font-medium">Developer</span>
-                    <span className="text-gray-800 dark:text-gray-300">{config.developer || 'Spielcade'}</span>
+                    <span className="text-gray-500 font-medium text-xs">Developer</span>
+                    <span className="text-gray-800 dark:text-gray-200 font-semibold truncate">{config.developer || 'Spielcade'}</span>
                   </div>
                   
                   <div className="flex flex-col gap-1">
-                    <span className="text-gray-500 font-medium">Genre</span>
-                    <span className="text-gray-800 dark:text-gray-300">{config.category}</span>
+                    <span className="text-gray-500 font-medium text-xs">Genre</span>
+                    <span className="text-gray-800 dark:text-gray-200 font-semibold">{config.category}</span>
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <span className="text-gray-500 font-medium">Released</span>
-                    <span className="text-gray-800 dark:text-gray-300">{config.releaseDate || 'Aug 2026'}</span>
+                    <span className="text-gray-500 font-medium text-xs">Technology</span>
+                    <span className="text-gray-800 dark:text-gray-200 font-semibold">HTML5 (WebGL / Canvas)</span>
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <span className="text-gray-500 font-medium">Platform</span>
-                    <span className="text-gray-800 dark:text-gray-300">{config.platform || 'Browser'}</span>
+                    <span className="text-gray-500 font-medium text-xs">Platform</span>
+                    <span className="text-gray-800 dark:text-gray-200 font-semibold">Browser (Desktop, Mobile, Chromebook)</span>
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <span className="text-gray-500 font-medium">Rating</span>
-                    <span className="text-gray-800 dark:text-gray-300">{config.rating || '4.6'} / 5</span>
+                    <span className="text-gray-500 font-medium text-xs">Rating</span>
+                    <span className="text-gray-800 dark:text-gray-200 font-semibold">★ {Number(config.rating || 4.6).toFixed(1)} / 5</span>
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <span className="text-gray-500 font-medium">Players</span>
-                    <span className="text-gray-800 dark:text-gray-300">1 Player</span>
+                    <span className="text-gray-500 font-medium text-xs">Classification</span>
+                    <span className="text-gray-800 dark:text-gray-200 font-semibold">Free Online Games</span>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <span className="text-gray-500 font-medium text-xs">Unblocked Access</span>
+                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Yes (Chromebook &amp; School Friendly)</span>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <span className="text-gray-500 font-medium text-xs">Installation</span>
+                    <span className="text-gray-800 dark:text-gray-200 font-semibold">Zero Download Required</span>
                   </div>
 
                 </div>

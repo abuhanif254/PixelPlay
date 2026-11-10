@@ -30,6 +30,14 @@ export default function robots(): MetadataRoute.Robots {
     '/favorites/',
     '/embed',
     '/embed/',
+    '/*?challenger=*',
+    '/*?score=*',
+    '/*?playlist=*',
+    '/*?tournament=*',
+    '/*?queueIndex=*',
+    '/*opengraph-image*',
+    '/*twitter-image*',
+    '/_next/static/media/',
   ];
 
   return {
