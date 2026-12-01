@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 import React from 'react';
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
@@ -19,7 +18,7 @@ import StudioGameRowActions from '@/components/developer/StudioGameRowActions';
 export const revalidate = 0;
 
 export default async function StudioDashboardPage() {
-  const supabase = createClient();
+  const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   const user = authData?.user || null;
 

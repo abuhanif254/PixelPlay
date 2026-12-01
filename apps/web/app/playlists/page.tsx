@@ -18,7 +18,6 @@ import { arcadeAudio } from '@/lib/arcade-audio';
 import { mixtapeManager, CustomMixtape } from '@/lib/mixtape-manager';
 import { Plus, Trash2, Music, Check, Share2 as ShareIcon } from 'lucide-react';
 
-export const runtime = 'edge';
 
 export default function PlaylistsPage() {
   const playlists = getAllPlaylists();

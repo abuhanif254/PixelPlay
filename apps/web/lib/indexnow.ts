@@ -89,7 +89,7 @@ export async function verifyIndexNowAuth(request: Request): Promise<{
 
   // 2. Check Admin Session via Supabase auth cookies
   try {
-    const supabase = createClient();
+    const supabase = await createClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();

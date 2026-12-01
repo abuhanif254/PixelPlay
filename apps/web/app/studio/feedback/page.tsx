@@ -20,7 +20,6 @@ import {
 import { arcadeAudio } from '@/lib/arcade-audio';
 import { createClient } from '@/lib/supabase/client';
 
-export const runtime = 'edge';
 
 interface BugReport {
   id: string;

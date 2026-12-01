@@ -3,6 +3,8 @@
   "private": true,
   "scripts": {
     "build": "turbo run build",
+    "build:cf": "pnpm --filter web build:cf",
+    "deploy:cf": "pnpm --filter web deploy:cf",
     "dev": "turbo run dev",
     "lint": "turbo run lint",
     "test": "turbo run test"

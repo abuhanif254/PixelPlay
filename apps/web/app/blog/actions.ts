@@ -14,7 +14,7 @@ function safeRevalidate(path: string) {
 // --- Likes ---
 
 export async function toggleLike(postId: string) {
-  const supabase = createClient();
+  const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
 
   if (!user) {
@@ -65,7 +65,7 @@ export async function getLikeCount(postId: string) {
 }
 
 export async function hasUserLiked(postId: string) {
-  const supabase = createClient();
+  const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return false;
 
@@ -82,7 +82,7 @@ export async function hasUserLiked(postId: string) {
 // --- Comments ---
 
 export async function addComment(postId: string, content: string) {
-  const supabase = createClient();
+  const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
 
   if (!user) {

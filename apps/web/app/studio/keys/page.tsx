@@ -2,11 +2,10 @@ import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import KeysClient from './KeysClient';
 
-export const runtime = 'edge';
 export const revalidate = 0;
 
 export default async function ApiKeysPage() {
-  const supabase = createClient();
+  const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   const user = authData?.user || null;
 

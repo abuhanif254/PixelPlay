@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 import React from 'react';
 import { Metadata } from 'next';
 import AdminLayoutClient from '@/components/admin/AdminLayoutClient';

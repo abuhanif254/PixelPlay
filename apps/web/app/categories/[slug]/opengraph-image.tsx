@@ -1,7 +1,6 @@
 import { ImageResponse } from 'next/og';
 import { categoriesData } from '@/lib/mockCategories';
 
-export const runtime = 'edge';
 export const alt = 'Category preview';
 export const size = {
   width: 1200,
@@ -9,9 +8,10 @@ export const size = {
 };
 export const contentType = 'image/png';
 
-export default async function Image({ params }: { params: { slug: string } }) {
-  const category = categoriesData[params.slug] || {
-    title: params.slug
+export default async function Image({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const category = categoriesData[slug] || {
+    title: slug
       .split('-')
       .map(w => w.charAt(0).toUpperCase() + w.slice(1))
       .join(' '),

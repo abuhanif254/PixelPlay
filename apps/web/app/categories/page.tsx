@@ -36,7 +36,6 @@ export const metadata: Metadata = {
   },
 };
 
-export const runtime = 'edge';
 export const revalidate = 3600; // Cache for 1 hour
 
 export default async function CategoriesIndexPage() {

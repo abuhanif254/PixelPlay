@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
@@ -40,7 +39,7 @@ async function handleSettlement(request: NextRequest) {
     console.warn('CRON_SECRET is not configured in environment.');
   }
 
-  const supabase = createClient();
+  const supabase = await createClient();
   const results: any[] = [];
 
   // 1. Target yesterday (standard UTC settlement)

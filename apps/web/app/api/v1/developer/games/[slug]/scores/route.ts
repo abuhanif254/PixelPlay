@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateDeveloperRequest, apiAuthErrorResponse } from '@/lib/auth/api-key';
@@ -13,7 +12,7 @@ interface ScorePayload {
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { slug: string } }
+  context: { params: Promise<{ slug: string }> }
 ) {
   const auth = await authenticateDeveloperRequest(request);
   if (!auth.success) {
@@ -21,7 +20,8 @@ export async function POST(
   }
 
   const { developer } = auth;
-  const gameSlug = params.slug?.trim().toLowerCase();
+  const { slug } = await context.params;
+  const gameSlug = slug?.trim().toLowerCase();
 
   if (!gameSlug) {
     return NextResponse.json({ error: 'Game slug is required.' }, { status: 400 });
@@ -53,7 +53,7 @@ export async function POST(
     );
   }
 
-  const supabase = createClient();
+  const supabase = await createClient();
 
   // 2. Fetch game & verify developer ownership
   const { data: game, error: gameError } = await supabase

@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 
 export async function submitContactForm(prevState: any, formData: FormData) {
   try {
-    const supabase = createClient();
+    const supabase = await createClient();
     
     const name = formData.get('name') as string;
     const email = formData.get('email') as string;
@@ -54,7 +54,7 @@ export async function submitBugReport(data: {
   diagnostics: any;
 }) {
   try {
-    const supabase = createClient();
+    const supabase = await createClient();
     const subject = `[Bug Report] ${data.gameTitle} (${data.category})`;
     const payload = {
       gameSlug: data.gameSlug,

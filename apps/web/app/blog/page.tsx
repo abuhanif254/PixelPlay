@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 export const revalidate = 300; // ISR cache for 5 minutes
 
 import React from 'react';
@@ -27,18 +26,19 @@ export const metadata: Metadata = {
 };
 
 type BlogPageProps = {
-  searchParams?: {
+  searchParams?: Promise<{
     tag?: string;
     category?: string;
     q?: string;
-  };
+  }>;
 };
 
 export default async function BlogPage({ searchParams }: BlogPageProps) {
+  const resolvedSearchParams = searchParams ? await searchParams : {};
   const supabase = createPublicClient();
-  const q = searchParams?.q?.trim();
-  const category = searchParams?.category?.trim();
-  const tag = searchParams?.tag?.trim();
+  const q = resolvedSearchParams?.q?.trim();
+  const category = resolvedSearchParams?.category?.trim();
+  const tag = resolvedSearchParams?.tag?.trim();
 
   let rawPosts: any[] | null = null;
   try {

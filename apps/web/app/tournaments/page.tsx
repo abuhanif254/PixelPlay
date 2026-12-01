@@ -33,7 +33,6 @@ import { arcadeAudio } from '@/lib/arcade-audio';
 
 import { createClient } from '@/lib/supabase/client';
 
-export const runtime = 'edge';
 
 export default function TournamentsPage() {
   const [tournament, setTournament] = useState(() => getDailyTournament());

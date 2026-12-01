@@ -1,0 +1,350 @@
+/**
+ * Spielcade 2.0 — OffscreenCanvas Dedicated Web Worker Runtime (`SpielcadeAbiV1`)
+ *
+ * Executes game simulation, asset streaming, and WebGPU/WebGL2 rendering completely
+ * off the React/Next.js main thread — achieving zero JS main-thread blocking
+ * without requiring global COOP/COEP headers that would break AdSense or OAuth.
+ */
+
+let canvas = null;
+let manifest = null;
+let width = 1280;
+let height = 720;
+let dpr = 1;
+let running = false;
+let paused = false;
+let rafId = null;
+let runSeed = 1;
+let runStartMs = 0;
+let score = 0;
+let checkpoints = 0;
+let activeModule = null;
+let pressedKeys = new Set();
+let frameCount = 0;
+let lastFpsSample = 0;
+let measuredFps = 60;
+let measuredFrameMs = 16.6;
+
+function computeDigest(slug, seed, sc, durMs, cp) {
+  const input = `${slug}|${seed}|${Math.floor(sc)}|${Math.floor(durMs)}|${Math.floor(cp)}`;
+  let h1 = 0xdeadbeef ^ input.length;
+  let h2 = 0x41c6ce57 ^ input.length;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `v1_${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+async function detectBackend() {
+  if (typeof navigator !== 'undefined' && 'gpu' in navigator && manifest?.runtime?.supportsWebGpu) {
+    try {
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (adapter) return 'webgpu';
+    } catch {
+      // Fall through to WebGL2
+    }
+  }
+  return 'webgl2';
+}
+
+function startMockLoop(backend) {
+  const ctx = canvas ? canvas.getContext('2d') : null;
+  const accent = manifest?.theme?.accent || '#00E5FF';
+  let lastTs = performance.now();
+  lastFpsSample = lastTs;
+  let carX = 0;
+  let speed = 160;
+  let roadOffset = 0;
+  let lastTelemetryEmit = 0;
+
+  const step = (now) => {
+    if (!running) return;
+    rafId = self.requestAnimationFrame(step);
+
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+    lastTs = now;
+    frameCount++;
+
+    if (now - lastFpsSample >= 500) {
+      measuredFps = Math.round((frameCount * 1000) / (now - lastFpsSample));
+      measuredFrameMs = Number((1000 / Math.max(1, measuredFps)).toFixed(1));
+      frameCount = 0;
+      lastFpsSample = now;
+    }
+
+    if (!paused) {
+      const steer =
+        (pressedKeys.has('ArrowRight') || pressedKeys.has('KeyD') ? 1 : 0) -
+        (pressedKeys.has('ArrowLeft') || pressedKeys.has('KeyA') ? 1 : 0);
+      const boost = pressedKeys.has('Space') || pressedKeys.has('ShiftLeft') ? 1.45 : 1.0;
+
+      carX = Math.max(-0.85, Math.min(0.85, carX + steer * dt * 1.6));
+      speed = Math.min(340, speed + (boost > 1 ? 85 : 18) * dt);
+      roadOffset += speed * dt * 0.4;
+
+      const driftMult = Math.abs(steer) > 0 ? 2.4 : 1.0;
+      score += speed * dt * 0.35 * driftMult;
+      checkpoints = Math.floor(roadOffset / 120);
+
+      if (ctx && canvas) {
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.fillStyle = '#06070B';
+        ctx.fillRect(0, 0, w, h);
+
+        // Horizon glow
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, '#090B14');
+        grad.addColorStop(0.45, '#13172B');
+        grad.addColorStop(1, '#06070B');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Perspective wet-asphalt grid
+        const horizonY = h * 0.44;
+        ctx.strokeStyle = `${accent}44`;
+        ctx.lineWidth = Math.max(1, dpr);
+        for (let i = -8; i <= 8; i++) {
+          ctx.beginPath();
+          ctx.moveTo(w * 0.5 + i * (w * 0.025), horizonY);
+          ctx.lineTo(w * 0.5 + i * (w * 0.19), h);
+          ctx.stroke();
+        }
+        for (let z = 0; z < 14; z++) {
+          const p = ((z * 60 + roadOffset) % 840) / 840;
+          const y = horizonY + Math.pow(p, 2.2) * (h - horizonY);
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(w, y);
+          ctx.stroke();
+        }
+
+        // Player kinetic vector craft
+        const px = w * 0.5 + carX * (w * 0.32);
+        const py = h * 0.78;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(steer * 0.14);
+        ctx.shadowColor = accent;
+        ctx.shadowBlur = 24 * dpr;
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.moveTo(0, -24 * dpr);
+        ctx.lineTo(28 * dpr, 18 * dpr);
+        ctx.lineTo(0, 10 * dpr);
+        ctx.lineTo(-28 * dpr, 18 * dpr);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    if (now - lastTelemetryEmit >= 120) {
+      lastTelemetryEmit = now;
+      self.postMessage({
+        type: 'TELEMETRY',
+        frame: {
+          fps: measuredFps,
+          frameTimeMs: measuredFrameMs,
+          score: Math.floor(score),
+          speedKmh: Math.round(speed),
+          driftMultiplier: pressedKeys.has('KeyA') || pressedKeys.has('KeyD') ? 2.4 : 1.0,
+          backend,
+          state: paused ? 'paused' : 'playing',
+        },
+      });
+    }
+  };
+
+  rafId = self.requestAnimationFrame(step);
+}
+
+async function bootPluginEngine() {
+  const t0 = performance.now();
+  self.postMessage({ type: 'BOOT_PROGRESS', phase: 'fetching', percent: 15 });
+
+  const backend = await detectBackend();
+
+  if (manifest?.runtime?.mockRenderer) {
+    self.postMessage({ type: 'BOOT_PROGRESS', phase: 'compiling', percent: 65 });
+    self.postMessage({ type: 'BOOT_PROGRESS', phase: 'ready', percent: 100 });
+    const bootTimeMs = Math.round(performance.now() - t0);
+    self.postMessage({
+      type: 'READY',
+      backend: canvas ? 'canvas2d-mock' : backend,
+      bootTimeMs,
+      wasmBytes: 0,
+    });
+    running = true;
+    runStartMs = performance.now();
+    startMockLoop(canvas ? 'canvas2d-mock' : backend);
+    return;
+  }
+
+  try {
+    const base = manifest.runtime.assetCdnBase.replace(/\/+$/, '');
+    const version = manifest.runtime.wasmVersion;
+    const jsUrl = `${base}/v${version}/${manifest.runtime.jsGlueEntrypoint}`;
+    const wasmUrl = `${base}/v${version}/${manifest.runtime.wasmEntrypoint}`;
+
+    self.postMessage({ type: 'BOOT_PROGRESS', phase: 'compiling', percent: 45 });
+
+    // Dynamic ESM import of compiled Rust (wasm-bindgen) or C++ (Emscripten) module glue
+    const glue = await import(/* webpackIgnore: true */ jsUrl);
+    const wasmResponse = await fetch(wasmUrl, { credentials: 'omit', mode: 'cors' });
+    if (!wasmResponse.ok) {
+      throw new Error(`Failed to stream WASM binary (${wasmResponse.status}): ${wasmUrl}`);
+    }
+
+    const wasmBytes = Number(wasmResponse.headers.get('content-length') || 0);
+    self.postMessage({ type: 'BOOT_PROGRESS', phase: 'streaming', percent: 80 });
+
+    const wasmInstance = await glue.default(wasmResponse);
+    activeModule = glue;
+
+    if (typeof glue.spielcade_init === 'function') {
+      await glue.spielcade_init(canvas, {
+        slug: manifest.slug,
+        width,
+        height,
+        dpr,
+        runSeed,
+        backend,
+        assetBase: `${base}/v${version}`,
+      });
+    }
+
+    self.postMessage({ type: 'BOOT_PROGRESS', phase: 'ready', percent: 100 });
+    self.postMessage({
+      type: 'READY',
+      backend,
+      bootTimeMs: Math.round(performance.now() - t0),
+      wasmBytes,
+    });
+    running = true;
+    runStartMs = performance.now();
+    void wasmInstance;
+  } catch (err) {
+    self.postMessage({
+      type: 'ERROR',
+      code: 'WASM_BOOT_FAILED',
+      message: err instanceof Error ? err.message : 'Unable to boot WASM runtime',
+      recoverable: true,
+    });
+  }
+}
+
+function finishCurrentRun() {
+  const durationMs = Math.max(500, Math.round(performance.now() - runStartMs));
+  const finalScore = Math.floor(score);
+  const telemetryHash = computeDigest(
+    manifest?.slug || 'unknown',
+    runSeed,
+    finalScore,
+    durationMs,
+    checkpoints
+  );
+  self.postMessage({
+    type: 'RUN_COMPLETE',
+    payload: {
+      score: finalScore,
+      durationMs,
+      telemetryHash,
+      checkpoints,
+    },
+  });
+}
+
+self.onmessage = async (event) => {
+  const msg = event.data;
+  if (!msg || !msg.type) return;
+
+  switch (msg.type) {
+    case 'INIT':
+      canvas = msg.canvas || null;
+      manifest = msg.manifest;
+      width = msg.width || 1280;
+      height = msg.height || 720;
+      dpr = msg.dpr || 1;
+      runSeed = msg.runSeed || 1;
+      if (canvas) {
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+      }
+      await bootPluginEngine();
+      break;
+
+    case 'RESIZE':
+      width = msg.width;
+      height = msg.height;
+      dpr = msg.dpr || 1;
+      if (canvas) {
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+      }
+      if (activeModule?.spielcade_resize) {
+        activeModule.spielcade_resize(width, height, dpr);
+      }
+      break;
+
+    case 'PAUSE':
+      paused = true;
+      if (activeModule?.spielcade_pause) activeModule.spielcade_pause();
+      break;
+
+    case 'RESUME':
+      paused = false;
+      if (activeModule?.spielcade_resume) activeModule.spielcade_resume();
+      break;
+
+    case 'RESTART':
+      score = 0;
+      checkpoints = 0;
+      paused = false;
+      runSeed = msg.runSeed || runSeed + 1;
+      runStartMs = performance.now();
+      if (activeModule?.spielcade_restart) activeModule.spielcade_restart(runSeed);
+      break;
+
+    case 'INPUT_KEY':
+      if (msg.pressed) pressedKeys.add(msg.code);
+      else pressedKeys.delete(msg.code);
+      // In mock harness, pressing Enter completes and verifies a run
+      if (manifest?.runtime?.mockRenderer && msg.pressed && msg.code === 'Enter') {
+        finishCurrentRun();
+      }
+      if (activeModule?.spielcade_input_key) {
+        activeModule.spielcade_input_key(msg.code, msg.pressed);
+      }
+      break;
+
+    case 'INPUT_POINTER':
+      if (activeModule?.spielcade_input_pointer) {
+        activeModule.spielcade_input_pointer(msg.dx, msg.dy, msg.buttons);
+      }
+      break;
+
+    case 'INPUT_GAMEPAD':
+      if (activeModule?.spielcade_input_gamepad) {
+        activeModule.spielcade_input_gamepad(msg.axes, msg.buttons);
+      }
+      break;
+
+    case 'SET_AUDIO':
+      if (activeModule?.spielcade_set_audio) {
+        activeModule.spielcade_set_audio(msg.muted, msg.volume);
+      }
+      break;
+
+    case 'DESTROY':
+      running = false;
+      if (rafId !== null) self.cancelAnimationFrame(rafId);
+      if (activeModule?.spielcade_destroy) activeModule.spielcade_destroy();
+      self.close();
+      break;
+  }
+};

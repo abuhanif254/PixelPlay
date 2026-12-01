@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { authenticateDeveloperRequest, apiAuthErrorResponse } from '@/lib/auth/api-key';
@@ -11,7 +10,7 @@ export async function GET(request: NextRequest) {
   }
 
   const { developer } = auth;
-  const supabase = createClient();
+  const supabase = await createClient();
 
   const { searchParams } = new URL(request.url);
   const daysParam = parseInt(searchParams.get('days') || '30', 10);

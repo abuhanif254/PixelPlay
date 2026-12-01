@@ -15,7 +15,7 @@ export async function updateAdminProfile(data: {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const { error } = await supabase
     .from('profiles')
@@ -37,7 +37,7 @@ export async function clearGameScores(gameId: string) {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const { error } = await supabase.from('scores').delete().eq('game_id', gameId)
   if (error) return { success: false, error: error.message }
@@ -56,7 +56,7 @@ export async function markAllNotificationsRead() {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
   const { error } = await supabase
     .from('admin_notifications')
     .update({ is_read: true })
@@ -73,7 +73,7 @@ export async function markAllNotificationsRead() {
 
 // ─── Mark Single Notification as Read ─────────────────────────────────────────
 export async function markNotificationRead(id: string) {
-  const supabase = createClient()
+  const supabase = await createClient()
   await supabase.from('admin_notifications').update({ is_read: true }).eq('id', id)
   return { success: true }
 }
@@ -83,7 +83,7 @@ export async function updateSiteConfig(key: string, value: any) {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
   
   const { error } = await supabase
     .from('site_config')

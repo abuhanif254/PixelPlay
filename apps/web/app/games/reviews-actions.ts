@@ -17,7 +17,7 @@ export interface ReviewItem {
 }
 
 export async function getGameReviews(slug: string, gameId?: string): Promise<ReviewItem[]> {
-  const supabase = createClient();
+  const supabase = await createClient();
 
   try {
     let query = supabase
@@ -131,7 +131,7 @@ export async function submitReview({
     return { success: false, error: 'Please select a star rating between 1 and 5.' };
   }
 
-  const supabase = createClient();
+  const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user) {
     return { success: false, error: 'You must be signed in to submit a review.' };
@@ -283,7 +283,7 @@ export async function submitReview({
 }
 
 export async function voteHelpfulReview(reviewId: string): Promise<{ success: boolean; error?: string }> {
-  const supabase = createClient();
+  const supabase = await createClient();
   try {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {

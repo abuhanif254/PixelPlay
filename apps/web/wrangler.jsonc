@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "spielcade-web",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  }
+  // Phase 3 R2 Asset Bucket binding (uncomment once R2 bucket `spielcade-game-assets` is provisioned):
+  // "r2_buckets": [
+  //   {
+  //     "binding": "GAME_ASSETS",
+  //     "bucket_name": "spielcade-game-assets"
+  //   }
+  // ]
+}

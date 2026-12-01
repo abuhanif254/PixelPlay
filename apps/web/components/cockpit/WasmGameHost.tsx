@@ -1,0 +1,563 @@
+'use client';
+
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  Maximize2,
+  Minimize2,
+  Volume2,
+  VolumeX,
+  Activity,
+  PanelRightClose,
+  PanelRightOpen,
+  ShieldCheck,
+  Cpu,
+  Gamepad2,
+  Cloud,
+  AlertTriangle,
+} from 'lucide-react';
+import type {
+  GamePluginManifest,
+  RunCompletionPayload,
+  TelemetryFrame,
+} from '@spielcade/wasm-abi';
+import {
+  SpielcadeHostBridge,
+  type VerifiedSubmissionResult,
+} from '@/lib/wasm/spielcade-host-bridge';
+
+interface WasmGameHostProps {
+  manifest: GamePluginManifest;
+  isTheater: boolean;
+  onToggleTheater: () => void;
+  onTelemetry?: (frame: TelemetryFrame) => void;
+  onRunVerified?: (payload: RunCompletionPayload, verification: VerifiedSubmissionResult | null) => void;
+}
+
+export default function WasmGameHost({
+  manifest,
+  isTheater,
+  onToggleTheater,
+  onTelemetry,
+  onRunVerified,
+}: WasmGameHostProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const bridgeRef = useRef<SpielcadeHostBridge | null>(null);
+
+  const [phase, setPhase] = useState<'idle' | 'booting' | 'playing' | 'paused' | 'finished' | 'error'>('idle');
+  const [bootStep, setBootStep] = useState<{ label: string; percent: number }>({
+    label: 'Initializing',
+    percent: 0,
+  });
+  const [backendInfo, setBackendInfo] = useState<{
+    backend: string;
+    bootTimeMs: number;
+    wasmBytes: number;
+  } | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetryFrame | null>(null);
+  const [showHud, setShowHud] = useState(true);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [lastRun, setLastRun] = useState<{
+    payload: RunCompletionPayload;
+    verification: VerifiedSubmissionResult | null;
+  } | null>(null);
+  const [errorState, setErrorState] = useState<string | null>(null);
+  const [canvasKey, setCanvasKey] = useState(0);
+
+  const cleanupBridge = useCallback(() => {
+    if (bridgeRef.current) {
+      bridgeRef.current.destroy();
+      bridgeRef.current = null;
+    }
+  }, []);
+
+  const launchEngine = useCallback(async () => {
+    cleanupBridge();
+    setErrorState(null);
+    setLastRun(null);
+    setPhase('booting');
+    setBootStep({ label: 'Allocating Worker & OffscreenCanvas', percent: 10 });
+
+    // Wait a frame for fresh canvas element if remounting
+    await new Promise((r) => requestAnimationFrame(r));
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      setErrorState('Canvas mount unavailable');
+      setPhase('error');
+      return;
+    }
+
+    const bridge = new SpielcadeHostBridge(manifest, {
+      onBootProgress: (step, percent) => {
+        const labels: Record<string, string> = {
+          fetching: 'Streaming WASM & Shaders from Edge CDN',
+          compiling: 'Compiling WebAssembly Module',
+          streaming: 'Uploading GPU Buffers (KTX2 / Meshopt)',
+          ready: 'Ready',
+        };
+        setBootStep({ label: labels[step] || step, percent });
+      },
+      onReady: (info) => {
+        setBackendInfo(info);
+        setPhase('playing');
+      },
+      onTelemetry: (frame) => {
+        setTelemetry(frame);
+        onTelemetry?.(frame);
+      },
+      onRunComplete: (payload, verification) => {
+        setLastRun({ payload, verification });
+        setPhase('finished');
+        onRunVerified?.(payload, verification);
+      },
+      onSaveStatus: setSaveStatus,
+      onError: (_code, message) => {
+        setErrorState(message);
+        setPhase('error');
+      },
+    });
+
+    bridgeRef.current = bridge;
+    await bridge.mount(canvas);
+  }, [cleanupBridge, manifest, onRunVerified, onTelemetry]);
+
+  const handleRestart = useCallback(async () => {
+    if (phase === 'error' || !bridgeRef.current) {
+      setCanvasKey((k) => k + 1);
+      setTimeout(() => void launchEngine(), 30);
+      return;
+    }
+    setLastRun(null);
+    setPhase('playing');
+    await bridgeRef.current.restart();
+  }, [launchEngine, phase]);
+
+  const togglePause = useCallback(() => {
+    if (!bridgeRef.current) return;
+    if (phase === 'playing') {
+      bridgeRef.current.send({ type: 'PAUSE' });
+      setPhase('paused');
+    } else if (phase === 'paused') {
+      bridgeRef.current.send({ type: 'RESUME' });
+      setPhase('playing');
+    }
+  }, [phase]);
+
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      bridgeRef.current?.send({ type: 'SET_AUDIO', muted: next, volume: next ? 0 : 1 });
+      return next;
+    });
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    if (!containerRef.current) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await containerRef.current.requestFullscreen();
+      }
+    } catch {}
+  }, []);
+
+  // Resize observer -> keeps OffscreenCanvas pixel-crisp
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect || !bridgeRef.current) return;
+      bridgeRef.current.send({
+        type: 'RESIZE',
+        width: Math.max(320, Math.round(rect.width)),
+        height: Math.max(180, Math.round(rect.height)),
+        dpr: Math.min(2, window.devicePixelRatio || 1),
+      });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Fullscreen listener
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  // Zero-GC keyboard forwarding + global cockpit hotkeys
+  useEffect(() => {
+    if (phase !== 'playing' && phase !== 'paused' && phase !== 'finished') return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      if (e.code === 'KeyF' && !e.repeat) {
+        e.preventDefault();
+        void toggleFullscreen();
+        return;
+      }
+      if (e.code === 'KeyT' && !e.repeat) {
+        e.preventDefault();
+        onToggleTheater();
+        return;
+      }
+      if (e.code === 'KeyR' && !e.repeat) {
+        e.preventDefault();
+        void handleRestart();
+        return;
+      }
+      if (e.code === 'Escape' && !e.repeat && (phase === 'playing' || phase === 'paused')) {
+        e.preventDefault();
+        togglePause();
+        return;
+      }
+
+      if (phase === 'playing') {
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+          e.preventDefault();
+        }
+        bridgeRef.current?.send({
+          type: 'INPUT_KEY',
+          code: e.code,
+          pressed: true,
+          timestamp: performance.now(),
+        });
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (phase === 'playing') {
+        bridgeRef.current?.send({
+          type: 'INPUT_KEY',
+          code: e.code,
+          pressed: false,
+          timestamp: performance.now(),
+        });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, { passive: false });
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [phase, handleRestart, onToggleTheater, toggleFullscreen, togglePause]);
+
+  // Cleanup worker on unmount
+  useEffect(() => cleanupBridge, [cleanupBridge]);
+
+  const accent = manifest.theme.accent;
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative w-full aspect-video rounded-2xl overflow-hidden bg-[#06070B] border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.75)] select-none group"
+      style={{
+        boxShadow: `0 0 0 1px rgba(255,255,255,0.08), 0 24px 80px -12px ${manifest.theme.accentGlow}`,
+      }}
+    >
+      {/* Dedicated OffscreenCanvas Target */}
+      <canvas
+        key={canvasKey}
+        ref={canvasRef}
+        onClick={() => {
+          if (phase === 'playing' && manifest.runtime.requiresPointerLock && canvasRef.current?.requestPointerLock) {
+            canvasRef.current.requestPointerLock();
+          }
+        }}
+        className="w-full h-full block bg-[#06070B]"
+      />
+
+      {/* IDLE COVER STAGE (Preserves <1.2s LCP; zero GPU load until user launches) */}
+      {phase === 'idle' && (
+        <div className="absolute inset-0 flex flex-col justify-between p-6 sm:p-8 bg-gradient-to-t from-[#06070B] via-[#06070B]/70 to-[#06070B]/40">
+          {manifest.coverImage && (
+            <img
+              src={manifest.coverImage}
+              alt={manifest.title}
+              className="absolute inset-0 w-full h-full object-cover opacity-35 -z-10"
+            />
+          )}
+
+          {/* Top Engine Spec Pills */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider border backdrop-blur-md"
+                style={{
+                  color: accent,
+                  borderColor: `${accent}44`,
+                  backgroundColor: `${accent}14`,
+                }}
+              >
+                <Cpu className="w-3.5 h-3.5" />
+                {manifest.runtime.engine === 'rust-wgpu' ? 'Rust + wgpu' : 'C++20 WASM'}
+              </span>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-mono text-zinc-300 bg-white/5 border border-white/10 backdrop-blur-md">
+                {manifest.runtime.supportsWebGpu ? 'WebGPU / WebGL2' : 'WebGL2'}
+              </span>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20">
+                {manifest.runtime.targetFps} FPS LOCKED
+              </span>
+            </div>
+
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono text-zinc-300 bg-black/50 border border-white/10">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+              Anti-Cheat Signed
+            </span>
+          </div>
+
+          {/* Center Launch Action */}
+          <div className="flex flex-col items-center text-center my-auto gap-4">
+            <h2 className="text-3xl sm:text-5xl font-display font-bold tracking-tight text-white">
+              {manifest.title}
+            </h2>
+            <p className="text-sm sm:text-base text-zinc-300 max-w-lg">
+              {manifest.editorial.tagline}
+            </p>
+            <button
+              type="button"
+              onClick={() => void launchEngine()}
+              className="mt-2 inline-flex items-center gap-3 px-8 py-4 rounded-xl font-display font-bold text-sm sm:text-base tracking-wide text-[#06070B] transition-all duration-200 hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
+              style={{
+                backgroundColor: accent,
+                boxShadow: `0 0 36px ${manifest.theme.accentGlow}`,
+              }}
+            >
+              <Play className="w-5 h-5 fill-current" />
+              <span>LAUNCH 3D ENGINE</span>
+            </button>
+          </div>
+
+          {/* Bottom Controls Hint */}
+          <div className="flex items-center justify-between text-xs font-mono text-zinc-400">
+            <span className="inline-flex items-center gap-1.5">
+              <Gamepad2 className="w-4 h-4" />
+              OffscreenCanvas Worker Isolated
+            </span>
+            <span>Bootstrap &le; {manifest.runtime.bootstrapBudgetKb} KB</span>
+          </div>
+        </div>
+      )}
+
+      {/* STREAMING BOOT OVERLAY */}
+      {phase === 'booting' && (
+        <div className="absolute inset-0 bg-[#06070B]/95 flex flex-col items-center justify-center p-8 gap-5">
+          <div className="w-12 h-12 rounded-xl border border-white/10 bg-white/5 flex items-center justify-center animate-pulse">
+            <Cpu className="w-6 h-6" style={{ color: accent }} />
+          </div>
+          <div className="text-center">
+            <p className="text-sm font-mono uppercase tracking-widest text-zinc-400 mb-1">
+              Booting Spielcade Runtime v{manifest.runtime.wasmVersion}
+            </p>
+            <p className="text-base font-medium text-white">{bootStep.label}</p>
+          </div>
+          <div className="w-full max-w-xs h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div
+              className="h-full transition-all duration-200 rounded-full"
+              style={{ width: `${bootStep.percent}%`, backgroundColor: accent }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* LIVE TELEMETRY HUD OVERLAY */}
+      {(phase === 'playing' || phase === 'paused') && showHud && telemetry && (
+        <div className="absolute top-3 left-3 right-3 flex items-start justify-between pointer-events-none">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#06070B]/80 backdrop-blur-md border border-white/10 font-mono text-[11px] tabular-nums">
+            <span className="text-emerald-400 font-bold">{telemetry.fps} FPS</span>
+            <span className="text-zinc-600">|</span>
+            <span className="text-zinc-300">{telemetry.frameTimeMs}ms</span>
+            <span className="text-zinc-600">|</span>
+            <span className="uppercase text-zinc-400">{backendInfo?.backend || telemetry.backend}</span>
+            {backendInfo && (
+              <>
+                <span className="text-zinc-600">|</span>
+                <span className="text-zinc-400">TTFF {backendInfo.bootTimeMs}ms</span>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3 px-3.5 py-1.5 rounded-lg bg-[#06070B]/80 backdrop-blur-md border border-white/10 font-mono tabular-nums">
+            {typeof telemetry.speedKmh === 'number' && (
+              <div className="text-right">
+                <div className="text-[10px] uppercase text-zinc-500">Speed</div>
+                <div className="text-sm font-bold text-white">{telemetry.speedKmh} KM/H</div>
+              </div>
+            )}
+            <div className="text-right">
+              <div className="text-[10px] uppercase text-zinc-500">Score</div>
+              <div className="text-sm font-bold" style={{ color: accent }}>
+                {telemetry.score.toLocaleString()}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PAUSED OVERLAY */}
+      {phase === 'paused' && (
+        <div className="absolute inset-0 bg-[#06070B]/80 backdrop-blur-sm flex flex-col items-center justify-center gap-4">
+          <span className="text-xs font-mono uppercase tracking-[0.2em] text-zinc-400">Simulation Paused</span>
+          <h3 className="text-3xl font-display font-bold text-white">{manifest.title}</h3>
+          <div className="flex items-center gap-3 mt-2">
+            <button
+              type="button"
+              onClick={togglePause}
+              className="px-6 py-2.5 rounded-xl font-semibold text-sm text-[#06070B] cursor-pointer"
+              style={{ backgroundColor: accent }}
+            >
+              Resume
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRestart()}
+              className="px-5 py-2.5 rounded-xl font-semibold text-sm text-white bg-white/10 hover:bg-white/15 border border-white/10 cursor-pointer"
+            >
+              Restart (R)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* POST-RUN VERIFIED OVERLAY */}
+      {phase === 'finished' && lastRun && (
+        <div className="absolute inset-0 bg-[#06070B]/90 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center gap-4">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-mono">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            {lastRun.verification?.verified
+              ? 'Cryptographically Verified Run'
+              : 'Unranked Session (Sign In to Rank)'}
+          </div>
+
+          <div>
+            <div className="text-xs font-mono uppercase tracking-widest text-zinc-400 mb-1">
+              Final Score
+            </div>
+            <div
+              className="text-5xl font-mono font-bold tabular-nums"
+              style={{ color: accent }}
+            >
+              {lastRun.payload.score.toLocaleString()}
+            </div>
+            <div className="text-xs font-mono text-zinc-400 mt-1 tabular-nums">
+              Duration {(lastRun.payload.durationMs / 1000).toFixed(2)}s • Digest{' '}
+              {lastRun.payload.telemetryHash.slice(0, 12)}
+            </div>
+          </div>
+
+          {lastRun.verification?.isPersonalBest && (
+            <div className="px-3 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-300 text-xs font-mono font-bold">
+              NEW PERSONAL BEST • +{lastRun.verification.addedXp ?? 75} XP
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void handleRestart()}
+            className="mt-2 inline-flex items-center gap-2 px-7 py-3 rounded-xl font-display font-bold text-sm text-[#06070B] cursor-pointer hover:scale-[1.02] transition-transform"
+            style={{ backgroundColor: accent }}
+          >
+            <RotateCcw className="w-4 h-4" />
+            <span>RUN AGAIN (R)</span>
+          </button>
+        </div>
+      )}
+
+      {/* ERROR OVERLAY */}
+      {phase === 'error' && (
+        <div className="absolute inset-0 bg-[#06070B]/95 flex flex-col items-center justify-center p-6 text-center gap-4">
+          <AlertTriangle className="w-10 h-10 text-amber-400" />
+          <div>
+            <h3 className="text-lg font-display font-bold text-white">Runtime Interrupted</h3>
+            <p className="text-sm text-zinc-400 mt-1 max-w-md">{errorState}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleRestart()}
+            className="px-5 py-2.5 rounded-xl bg-white text-[#06070B] font-semibold text-sm cursor-pointer"
+          >
+            Retry Boot
+          </button>
+        </div>
+      )}
+
+      {/* FLOATING CONTROL DECK */}
+      {phase !== 'idle' && (
+        <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
+          <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-[#06070B]/85 backdrop-blur-md border border-white/10">
+            <button
+              type="button"
+              onClick={togglePause}
+              title="Pause / Resume (Esc)"
+              className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              {phase === 'paused' ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRestart()}
+              title="Instant Restart (R)"
+              className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleMute}
+              title="Toggle Audio"
+              className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowHud((s) => !s)}
+              title="Toggle Telemetry HUD"
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                showHud ? 'text-cyan-400 bg-white/10' : 'text-zinc-400 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <Activity className="w-4 h-4" />
+            </button>
+            {saveStatus !== 'idle' && (
+              <span className="inline-flex items-center gap-1 px-2 text-[11px] font-mono text-zinc-400">
+                <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+                {saveStatus === 'saving' ? 'Syncing' : saveStatus === 'saved' ? 'Saved' : 'Offline'}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-[#06070B]/85 backdrop-blur-md border border-white/10">
+            <button
+              type="button"
+              onClick={onToggleTheater}
+              title="Theater Mode (T)"
+              className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              {isTheater ? <PanelRightOpen className="w-4 h-4" /> : <PanelRightClose className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              title="Fullscreen (F)"
+              className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyImpressionToken } from '@/lib/security/ad-token';
@@ -92,7 +91,7 @@ export async function POST(request: NextRequest) {
       'unknown';
     const ipHash = await hashIpAddress(rawIp);
 
-    const supabase = createClient();
+    const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
 
     // 4. Atomic Record Insertion & Anti-Replay Nonce Check

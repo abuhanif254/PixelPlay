@@ -6,11 +6,10 @@ import RevenueChart from './RevenueChart';
 import PayoutSettingsModal from '@/components/developer/PayoutSettingsModal';
 import Link from 'next/link';
 
-export const runtime = 'edge';
 export const revalidate = 0;
 
 export default async function RevenueDashboard() {
-  const supabase = createClient();
+  const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   const user = authData?.user || null;
 

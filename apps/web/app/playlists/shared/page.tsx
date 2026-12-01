@@ -17,7 +17,6 @@ import {
 import { mixtapeManager, CustomMixtape } from '@/lib/mixtape-manager';
 import { arcadeAudio } from '@/lib/arcade-audio';
 
-export const runtime = 'edge';
 
 function SharedMixtapeContent() {
   const searchParams = useSearchParams();

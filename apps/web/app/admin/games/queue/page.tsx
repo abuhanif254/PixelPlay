@@ -5,14 +5,13 @@ import QueueClient from './QueueClient';
 import { Inbox } from 'lucide-react';
 import Link from 'next/link';
 
-export const runtime = 'edge';
 
 
 export const revalidate = 0;
 
 export default async function GameQueuePage() {
   await requireAdmin();
-  const supabase = createClient();
+  const supabase = await createClient();
 
   const { data: games } = await supabase
     .from('games')

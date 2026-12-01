@@ -1,7 +1,6 @@
 import { ImageResponse } from 'next/og';
 import { siteConfig } from '@/lib/seo';
 
-export const runtime = 'edge';
 export const alt = 'Spielcade - Play Free Browser Games';
 export const size = {
   width: 1200,

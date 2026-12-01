@@ -17,7 +17,7 @@ export interface SubmitPluginInput {
 }
 
 export async function submitPlugin(data: SubmitPluginInput) {
-  const supabase = createClient()
+  const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
 
   if (!user) {
@@ -66,7 +66,7 @@ export async function updateDeveloperGame(
   gameId: string, 
   data: SubmitPluginInput
 ) {
-  const supabase = createClient()
+  const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
 
   if (!user) {
@@ -137,7 +137,7 @@ export async function updateDeveloperGame(
 }
 
 export async function deleteDeveloperGame(gameId: string) {
-  const supabase = createClient()
+  const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
 
   if (!user) {
@@ -182,7 +182,7 @@ export async function deleteDeveloperGame(gameId: string) {
 
 export async function generateApiKey() {
   try {
-    const supabase = createClient()
+    const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
 
     if (!user) return { success: false, error: 'Unauthorized' }
@@ -231,7 +231,7 @@ export async function generateApiKey() {
 
 export async function revokeApiKey(id: string) {
   try {
-    const supabase = createClient()
+    const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
 
     if (!user) return { success: false, error: 'Unauthorized' }
@@ -261,7 +261,7 @@ export async function revokeApiKey(id: string) {
 
 export async function getDeveloperPayoutSettings() {
   try {
-    const supabase = createClient()
+    const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return { success: false, error: 'Unauthorized', data: null }
 
@@ -298,7 +298,7 @@ export async function saveDeveloperPayoutSettings(data: {
   taxCertified: boolean
 }) {
   try {
-    const supabase = createClient()
+    const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return { success: false, error: 'Unauthorized' }
 

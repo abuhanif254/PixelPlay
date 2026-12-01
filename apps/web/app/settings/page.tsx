@@ -4,7 +4,6 @@ import { createClient } from '@/lib/supabase/server';
 import SettingsTabs from '@/components/settings/SettingsTabs';
 import { Settings, Shield, UserX, Key, Mail } from 'lucide-react';
 
-export const runtime = 'edge';
 
 
 export const metadata = {
@@ -13,7 +12,7 @@ export const metadata = {
 };
 
 export default async function SettingsPage() {
-  const supabase = createClient();
+  const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   const user = authData?.user || null;
 

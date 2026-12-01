@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 import React from 'react';
 import { Metadata } from 'next';
 import { redirect } from 'next/navigation';
@@ -15,7 +14,7 @@ export const metadata: Metadata = {
 };
 
 export default async function ProfileLayout({ children }: { children: React.ReactNode }) {
-  const supabase = createClient();
+  const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   const user = authData?.user || null;
   

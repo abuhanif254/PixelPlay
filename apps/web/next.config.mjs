@@ -1,7 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  transpilePackages: ['@spielcade/games'],
+  transpilePackages: ['@spielcade/games', '@spielcade/wasm-abi'],
   images: {
     unoptimized: true,
     formats: ['image/avif', 'image/webp'],
@@ -40,7 +40,7 @@ const nextConfig = {
     ],
   },
   eslint: { ignoreDuringBuilds: true },
-  typescript: { ignoreBuildErrors: true },
+  typescript: { ignoreBuildErrors: false },
   productionBrowserSourceMaps: false,
   webpack: (config) => {
     config.devtool = false;

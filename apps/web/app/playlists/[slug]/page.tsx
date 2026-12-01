@@ -18,16 +18,16 @@ import {
 import { getPlaylistBySlug } from '@/lib/playlists';
 import { arcadeAudio } from '@/lib/arcade-audio';
 
-export const runtime = 'edge';
 
 interface PlaylistPageProps {
-  params: {
+  params: Promise<{
     slug: string;
-  };
+  }>;
 }
 
 export default function PlaylistDetailPage({ params }: PlaylistPageProps) {
-  const playlist = getPlaylistBySlug(params.slug);
+  const { slug } = React.use(params);
+  const playlist = getPlaylistBySlug(slug);
   const [copied, setCopied] = useState(false);
 
   if (!playlist) {

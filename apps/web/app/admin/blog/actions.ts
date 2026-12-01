@@ -34,7 +34,7 @@ export async function createBlogPost(data: BlogPostData) {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const { error } = await supabase.from('blog_posts').insert([{
     author_id: auth.userId,
@@ -58,7 +58,7 @@ export async function updateBlogPost(id: string, data: Partial<BlogPostData>) {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const { error } = await supabase.from('blog_posts').update({
     ...data,
@@ -76,7 +76,7 @@ export async function togglePublishStatus(id: string, currentStatus: string) {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const newStatus = currentStatus === 'published' ? 'draft' : 'published'
 
@@ -96,7 +96,7 @@ export async function deleteBlogPost(id: string) {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const { error } = await supabase.from('blog_posts').delete().eq('id', id)
   if (error) return { success: false, error: error.message }
@@ -108,7 +108,7 @@ export async function deleteBlogPost(id: string) {
 // ─── Increment Views ───────────────────────────────────────────────────────────
 export async function incrementViews(id: string) {
   try {
-    const supabase = createClient()
+    const supabase = await createClient()
     await supabase.from('blog_posts').update({ views: 1 }).eq('id', id)
   } catch {
     // silent — view tracking is best-effort

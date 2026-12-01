@@ -5,7 +5,6 @@ import { createPublicClient } from '@/lib/supabase/server';
 import ForYouFeed from '@/components/ForYouFeed';
 import { isPolicyCompliantGame } from '@/lib/policy-compliance';
 
-export const runtime = 'edge';
 export const revalidate = 600;
 
 export default async function ForYouPage() {

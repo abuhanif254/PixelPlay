@@ -3,7 +3,6 @@ import PopularGamesClient from './PopularGamesClient';
 import { createPublicClient } from '@/lib/supabase/server';
 import { isPolicyCompliantGame } from '@/lib/policy-compliance';
 
-export const runtime = 'edge';
 export const revalidate = 300; // 5-minute Edge CDN caching
 
 export const metadata: Metadata = {

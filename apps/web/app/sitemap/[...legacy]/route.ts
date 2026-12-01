@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 
 /**
  * Permanent HTTP 410 Gone handler for all retired chunked/aggregator sitemaps:

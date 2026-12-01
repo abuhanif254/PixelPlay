@@ -1,6 +1,5 @@
 import { Metadata } from 'next';
 
-export const runtime = 'edge';
 
 export const metadata: Metadata = {
   title: 'Offline Arcade Hub — Zero Internet Browser Gaming | Spielcade',

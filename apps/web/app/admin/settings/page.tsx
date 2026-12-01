@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 import React from 'react';
 import { createClient } from '@/lib/supabase/server';
 import { requireAdmin } from '@/lib/admin';
@@ -8,7 +7,7 @@ export const revalidate = 0;
 
 export default async function AdminSettingsPage() {
   const { user, profile } = await requireAdmin();
-  const supabase = createClient();
+  const supabase = await createClient();
 
   // Fetch games list for the "clear scores" section
   const { data: games } = await supabase

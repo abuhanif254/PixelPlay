@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
@@ -111,7 +110,7 @@ export async function GET(req: NextRequest) {
     // 2. Query Database via High-Performance Hybrid Search RPC (pg_trgm + tsvector)
     let dbGames: any[] = [];
     try {
-      const supabase = createClient();
+      const supabase = await createClient();
 
       // Attempt primary high-speed hybrid RPC search
       const { data: rpcData, error: rpcError } = await supabase.rpc('search_games', {

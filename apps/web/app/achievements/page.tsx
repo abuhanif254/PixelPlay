@@ -17,7 +17,6 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
 
-export const runtime = 'edge';
 export const revalidate = 300; // 5-minute ISR cache
 
 export const metadata: Metadata = {
@@ -173,10 +172,11 @@ const DEFAULT_ACHIEVEMENTS = [
 export default async function AchievementsHubPage({
   searchParams,
 }: {
-  searchParams?: { tier?: string };
+  searchParams?: Promise<{ tier?: string }>;
 }) {
-  const supabase = createClient();
-  const selectedTier = searchParams?.tier || 'all';
+  const resolvedSearchParams = searchParams ? await searchParams : {};
+  const supabase = await createClient();
+  const selectedTier = resolvedSearchParams?.tier || 'all';
 
   // Check if visitor is authenticated
   const { data: authData } = await supabase.auth.getUser();

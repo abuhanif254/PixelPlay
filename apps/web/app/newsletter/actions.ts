@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 
 export async function subscribeToNewsletter(prevState: any, formData: FormData) {
   try {
-    const supabase = createClient();
+    const supabase = await createClient();
     
     const email = formData.get('email') as string;
 

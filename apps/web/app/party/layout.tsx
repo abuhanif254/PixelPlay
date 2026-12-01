@@ -1,6 +1,5 @@
 import { Metadata } from 'next';
 
-export const runtime = 'edge';
 
 export const metadata: Metadata = {
   title: 'Arcade Party Duels — Play Online With Friends | Spielcade',

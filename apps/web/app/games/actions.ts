@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { revalidatePath } from 'next/cache';
 
 export async function submitScore(gameSlug: string, score: number) {
-  const supabase = createClient();
+  const supabase = await createClient();
   
   // Get current user
   const { data: { user } } = await supabase.auth.getUser();
@@ -147,7 +147,7 @@ export async function submitScore(gameSlug: string, score: number) {
 }
 
 export async function saveGameState(gameSlug: string, data: object) {
-  const supabase = createClient();
+  const supabase = await createClient();
   
   // 1. Enforce max size (100KB)
   const dataString = JSON.stringify(data);
@@ -176,7 +176,7 @@ export async function saveGameState(gameSlug: string, data: object) {
 }
 
 export async function loadGameState(gameSlug: string) {
-  const supabase = createClient();
+  const supabase = await createClient();
   
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { success: false, error: 'User not logged in' };

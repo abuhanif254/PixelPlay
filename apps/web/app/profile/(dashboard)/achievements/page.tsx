@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 import React from 'react';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
@@ -12,7 +11,7 @@ export const metadata = {
 export const revalidate = 0;
 
 export default async function AchievementsPage() {
-  const supabase = createClient();
+  const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   const user = authData?.user || null;
   if (!user) redirect('/login');

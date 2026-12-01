@@ -6,7 +6,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 
 export async function logout() {
-  const supabase = createClient()
+  const supabase = await createClient()
   await supabase.auth.signOut()
   revalidatePath('/', 'layout')
   redirect('/login')
@@ -20,7 +20,7 @@ export async function updateProfile(data: {
   banner_url?: string
 }) {
   try {
-    const supabase = createClient()
+    const supabase = await createClient()
     const { data: { user }, error: authError } = await supabase.auth.getUser()
     
     if (authError) console.error('Auth error in updateProfile:', authError)
@@ -50,7 +50,7 @@ export async function updateProfile(data: {
 
 export async function toggleFavoriteGame(gameId: string) {
   try {
-    const supabase = createClient()
+    const supabase = await createClient()
     const { data: { user }, error: authError } = await supabase.auth.getUser()
     if (authError || !user) return { success: false, error: 'Unauthorized' }
 
@@ -95,7 +95,7 @@ export async function toggleFavoriteGame(gameId: string) {
 }
 
 export async function checkAndAwardAchievements() {
-  const supabase = createClient()
+  const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { success: false }
 
@@ -112,7 +112,7 @@ export async function checkAndAwardAchievements() {
 
 export async function updateStreak() {
   try {
-    const supabase = createClient()
+    const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return
 
@@ -151,7 +151,7 @@ export async function updateStreak() {
 
 export async function sendNotification(userId: string, type: string, message: string, link: string | null = null) {
   try {
-    const supabase = createClient();
+    const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
       console.warn('sendNotification rejected: Unauthenticated session');

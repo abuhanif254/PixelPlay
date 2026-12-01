@@ -8,7 +8,7 @@ import { arcadeAudio } from '@/lib/arcade-audio';
 interface CloudSaveBarProps {
   slug: string;
   title: string;
-  iframeRef?: React.RefObject<HTMLIFrameElement>;
+  iframeRef?: React.RefObject<HTMLIFrameElement | null>;
   className?: string;
 }
 

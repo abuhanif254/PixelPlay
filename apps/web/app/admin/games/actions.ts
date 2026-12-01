@@ -13,7 +13,7 @@ export async function syncGames() {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const gamesToUpsert = Object.entries(gamesRegistry).map(([slug, { config }]) => ({
     title: config.title,
@@ -51,7 +51,7 @@ export async function addGameManually(data: {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const { error } = await supabase.from('games').insert([data])
   if (error) return { success: false, error: error.message }
@@ -79,7 +79,7 @@ export async function updateGame(
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const { error } = await supabase.from('games').update(data).eq('id', id)
   if (error) return { success: false, error: error.message }
@@ -101,7 +101,7 @@ export async function updateGameStatus(
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const { error } = await supabase.from('games').update({ status }).eq('id', id)
   if (error) return { success: false, error: error.message }
@@ -120,7 +120,7 @@ export async function deleteGame(id: string) {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const { error } = await supabase.from('games').delete().eq('id', id)
   if (error) return { success: false, error: error.message }
@@ -141,7 +141,7 @@ export async function approveGame(id: string) {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const { data: game, error: fetchErr } = await supabase
     .from('games')
@@ -184,7 +184,7 @@ export async function rejectGame(id: string, reason: string) {
   const auth = await verifyAdminAction()
   if (!auth.success) return auth
 
-  const supabase = createClient()
+  const supabase = await createClient()
 
   const { data: game, error: fetchErr } = await supabase
     .from('games')

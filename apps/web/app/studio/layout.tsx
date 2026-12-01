@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 import React from 'react';
 import Link from 'next/link';
 import { Gamepad2, Sparkles, TrendingUp, Code2, Users, ArrowRight, LogIn } from 'lucide-react';
@@ -15,7 +14,7 @@ export const metadata = {
 };
 
 export default async function StudioLayout({ children }: { children: React.ReactNode }) {
-  const supabase = createClient();
+  const supabase = await createClient();
   const { data: authData } = await supabase.auth.getUser();
   const user = authData?.user || null;
 

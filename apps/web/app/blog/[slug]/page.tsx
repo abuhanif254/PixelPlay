@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 export const revalidate = 600;
 
 import React, { cache } from 'react';
@@ -23,7 +22,7 @@ import { getComments, getLikeCount } from '../actions';
 import { getBlogPost, getAllBlogPosts } from '@/lib/blogData';
 
 type Props = {
-  params: { slug: string };
+  params: Promise<{ slug: string }>;
 };
 
 // Fetch post helper (deduplicated per request via React.cache)
@@ -78,7 +77,8 @@ export async function generateMetadata(
   { params }: Props,
   parent: ResolvingMetadata
 ): Promise<Metadata> {
-  const post = await getPostData(params.slug);
+  const { slug } = await params;
+  const post = await getPostData(slug);
   
   if (!post) {
     return {
@@ -123,7 +123,8 @@ export async function generateMetadata(
 }
 
 export default async function SingleArticlePage({ params }: Props) {
-  const post = await getPostData(params.slug);
+  const { slug } = await params;
+  const post = await getPostData(slug);
 
   if (!post) {
     notFound();
@@ -138,7 +139,7 @@ export default async function SingleArticlePage({ params }: Props) {
       .from('blog_posts')
       .select('id, title, slug, cover_image, tags, created_at')
       .eq('status', 'published')
-      .neq('slug', params.slug)
+      .neq('slug', slug)
       .limit(4),
     supabase
       .from('blog_posts')
@@ -160,7 +161,7 @@ export default async function SingleArticlePage({ params }: Props) {
 
   const userHasLiked = false;
   const allCurated = getAllBlogPosts();
-  const otherCurated = allCurated.filter(p => p.slug !== params.slug);
+  const otherCurated = allCurated.filter(p => p.slug !== slug);
 
   const relatedPosts = (relatedRes.data && relatedRes.data.length > 0)
     ? relatedRes.data
@@ -173,7 +174,7 @@ export default async function SingleArticlePage({ params }: Props) {
         created_at: p.date,
       }));
 
-  const currentIndex = allCurated.findIndex(p => p.slug === params.slug);
+  const currentIndex = allCurated.findIndex(p => p.slug === slug);
   const prevPost = prevRes.data || (currentIndex > 0 ? {
     title: allCurated[currentIndex - 1].title,
     slug: allCurated[currentIndex - 1].slug,

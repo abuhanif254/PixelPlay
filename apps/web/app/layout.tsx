@@ -1,20 +1,10 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter, Outfit } from 'next/font/google';
+import { Inter, Space_Grotesk, JetBrains_Mono } from 'next/font/google';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
-import dynamic from 'next/dynamic';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import Script from 'next/script';
 import './globals.css';
-
-const PwaInstallBanner = dynamic(() => import('@/components/PwaInstallBanner'), { ssr: false });
-const PWARegistration = dynamic(() => import('@/components/PWARegistration'), { ssr: false });
-const OfflineBanner = dynamic(() => import('@/components/OfflineBanner'), { ssr: false });
-const LevelUpModal = dynamic(() => import('@/components/LevelUpModal'), { ssr: false });
-const ArcadeRadio = dynamic(() => import('@/components/ArcadeRadio'), { ssr: false });
-const ArcadePulse = dynamic(() => import('@/components/ArcadePulse'), { ssr: false });
-const SecretVaultModal = dynamic(() => import('@/components/SecretVaultModal'), { ssr: false });
-const CookieConsentBanner = dynamic(() => import('@/components/CookieConsentBanner'), { ssr: false });
 
 const ADSENSE_ENABLED = process.env.NEXT_PUBLIC_ADSENSE_ENABLED === 'true';
 
@@ -25,11 +15,18 @@ const inter = Inter({
   variable: '--font-inter',
 });
 
-const outfit = Outfit({
+const spaceGrotesk = Space_Grotesk({
   subsets: ['latin'],
   display: 'swap',
   preload: true,
-  variable: '--font-outfit',
+  variable: '--font-space-grotesk',
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  display: 'swap',
+  preload: true,
+  variable: '--font-jetbrains-mono',
 });
 
 export const viewport: Viewport = {
@@ -53,11 +50,11 @@ export const metadata: Metadata = {
     title: 'Spielcade',
   },
   title: {
-    default: 'Spielcade | Exclusive 3D WebAssembly Browser Games',
+    default: 'Spielcade — Exclusive 3D WebAssembly Browser Games',
     template: '%s',
   },
   description:
-    'Play custom-built AAA 3D browser games powered by Rust, WebAssembly, and WebGPU. Instant loading, locked 60fps performance, and real-time global leaderboards.',
+    'Custom-built AAA 3D browser games powered by Rust, C++, WebAssembly, and WebGPU. Sub-2s load times, locked 60fps performance, and verified real-time global leaderboards.',
   keywords: [
     '3d browser games',
     'webgpu games',
@@ -71,14 +68,14 @@ export const metadata: Metadata = {
     type: 'website',
     locale: 'en_US',
     url: 'https://spielcade.com',
-    title: 'Spielcade | Exclusive 3D WebAssembly Browser Games',
+    title: 'Spielcade — Exclusive 3D WebAssembly Browser Games',
     description:
       'Custom-built AAA 3D browser games powered by Rust, WebAssembly, and WebGPU.',
     siteName: 'Spielcade',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Spielcade | Exclusive 3D WebAssembly Browser Games',
+    title: 'Spielcade — Exclusive 3D WebAssembly Browser Games',
     description:
       'Custom-built AAA 3D browser games powered by Rust, WebAssembly, and WebGPU.',
     creator: '@spielcade',
@@ -119,7 +116,7 @@ const jsonLd = {
       url: 'https://spielcade.com',
       name: 'Spielcade',
       description:
-        'Exclusive custom-built 3D WebAssembly and WebGPU browser games with real-time global leaderboards.',
+        'Exclusive custom-built 3D WebAssembly and WebGPU browser games with verified real-time global leaderboards.',
       publisher: {
         '@id': 'https://spielcade.com/#organization',
       },
@@ -133,10 +130,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://uuaqdankeacxsivgqmly.supabase.co" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://uuaqdankeacxsivgqmly.supabase.co" />
+        <link rel="preconnect" href="https://cdn.spielcade.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://cdn.spielcade.com" />
         <link rel="alternate" type="application/rss+xml" title="Spielcade RSS Feed" href="/feed.xml" />
         {ADSENSE_ENABLED && (
           <>
@@ -157,27 +156,19 @@ export default function RootLayout({
         />
       </head>
       <body
-        className={`${inter.className} ${inter.variable} ${outfit.variable} bg-background text-foreground antialiased min-h-screen flex flex-col`}
+        className={`${inter.className} ${inter.variable} ${spaceGrotesk.variable} ${jetbrainsMono.variable} bg-[#06070B] text-[#F4F5F8] antialiased min-h-screen flex flex-col`}
       >
         <ThemeProvider
           attribute="class"
           defaultTheme="dark"
-          enableSystem
+          forcedTheme="dark"
           disableTransitionOnChange
         >
-          <PWARegistration />
-          <OfflineBanner />
           <Navbar />
           <main id="main-scroll-container" className="flex-grow w-full max-w-full overflow-x-hidden">
             {children}
           </main>
           <Footer />
-          <PwaInstallBanner />
-          <LevelUpModal />
-          <ArcadeRadio />
-          <ArcadePulse />
-          <SecretVaultModal />
-          <CookieConsentBanner />
         </ThemeProvider>
       </body>
     </html>

@@ -89,7 +89,7 @@ export async function authenticateDeveloperRequest(
   }
 
   const keyHash = await hashApiKey(rawKey);
-  const supabase = createClient();
+  const supabase = await createClient();
 
   try {
     // 1. Primary: Try high-performance SECURITY DEFINER RPC

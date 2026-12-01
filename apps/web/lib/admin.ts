@@ -7,7 +7,7 @@ import { redirect } from 'next/navigation';
  * Returns the user object if authorized, otherwise redirects to login.
  */
 export async function requireAdmin() {
-  const supabase = createClient();
+  const supabase = await createClient();
 
   const {
     data: { user },
@@ -38,7 +38,7 @@ export async function verifyAdminAction(): Promise<
   | { success: false; error: string }
   | { success: true; userId: string }
 > {
-  const supabase = createClient();
+  const supabase = await createClient();
 
   const {
     data: { user },

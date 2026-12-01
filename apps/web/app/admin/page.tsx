@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 import React from 'react';
 import { TrafficChart, RevenueChart } from '@/components/admin/AdminCharts';
 import { Users, Gamepad2, Activity, FileText, Star, TrendingUp, TrendingDown, Minus, ArrowRight } from 'lucide-react';
@@ -54,7 +53,7 @@ function timeAgo(dateStr: string): string {
 
 export default async function AdminDashboardPage() {
   await requireAdmin();
-  const supabase = createClient();
+  const supabase = await createClient();
 
   // Fetch aggregated stats via RPC
   const { data: stats } = await supabase.rpc('get_admin_stats');

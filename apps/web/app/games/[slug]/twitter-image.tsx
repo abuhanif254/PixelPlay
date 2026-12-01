@@ -2,7 +2,6 @@ import { ImageResponse } from 'next/og';
 import { gamesRegistry } from '@spielcade/games/registry';
 import { siteConfig } from '@/lib/seo';
 
-export const runtime = 'edge';
 export const alt = 'Game preview';
 export const size = {
   width: 1200,
@@ -10,8 +9,9 @@ export const size = {
 };
 export const contentType = 'image/png';
 
-export default async function Image({ params }: { params: { slug: string } }) {
-  const game = gamesRegistry[params.slug];
+export default async function Image({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const game = gamesRegistry[slug];
 
   if (!game) {
     return new ImageResponse(

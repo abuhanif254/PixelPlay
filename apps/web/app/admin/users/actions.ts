@@ -14,7 +14,7 @@ export async function updateUserRole(userId: string, role: 'user' | 'developer' 
     return { success: false, error: 'You cannot demote yourself from admin.' }
   }
 
-  const supabase = createClient()
+  const supabase = await createClient()
   const { error } = await supabase.from('profiles').update({ role }).eq('id', userId)
   if (error) return { success: false, error: error.message }
 
@@ -28,7 +28,7 @@ export async function getUserScores(userId: string) {
   const auth = await verifyAdminAction()
   if (!auth.success) return { success: false, error: auth.error, data: [] }
 
-  const supabase = createClient()
+  const supabase = await createClient()
   const { data, error } = await supabase
     .from('scores')
     .select('id, score, created_at, games:game_id(title)')
@@ -49,7 +49,7 @@ export async function toggleBan(userId: string, isBanned: boolean, reason?: stri
     return { success: false, error: 'You cannot ban yourself.' }
   }
 
-  const supabase = createClient()
+  const supabase = await createClient()
   
   const updatePayload: Record<string, any> = { is_banned: isBanned }
   if (isBanned) {

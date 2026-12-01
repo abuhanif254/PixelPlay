@@ -1,6 +1,5 @@
 import { Metadata } from 'next';
 
-export const runtime = 'edge';
 
 export const metadata: Metadata = {
   title: 'Daily Bounties & Season 1 Battle Pass | Spielcade',

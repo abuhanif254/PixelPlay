@@ -1,7 +1,6 @@
 import { ImageResponse } from 'next/og';
 import { gamesRegistry } from '@spielcade/games/registry';
 
-export const runtime = 'edge';
 export const alt = 'Game preview';
 export const size = {
   width: 1200,
@@ -9,15 +8,16 @@ export const size = {
 };
 export const contentType = 'image/png';
 
-export default async function Image({ params }: { params: { slug: string } }) {
-  const localGame = gamesRegistry[params.slug];
+export default async function Image({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const localGame = gamesRegistry[slug];
   
   let title = localGame?.config?.title;
-  const category = localGame?.config?.category || 'Arcade';
-  const rating = localGame?.config?.rating || 4.8;
+  const category = localGame?.config?.category || '3D Originals';
+  const rating = localGame?.config?.rating || 5.0;
 
   if (!title) {
-    title = (params.slug || 'Game')
+    title = (slug || 'Spielcade Original')
       .split('-')
       .map(w => w.charAt(0).toUpperCase() + w.slice(1))
       .join(' ');

@@ -1,268 +1,333 @@
-import React, { Suspense } from 'react';
-import { Metadata } from 'next';
-import LeaderboardSidebar from '@/components/leaderboard/LeaderboardSidebar';
-import LeaderboardHero from '@/components/leaderboard/LeaderboardHero';
-import TopThreePodium from '@/components/leaderboard/TopThreePodium';
-import LeaderboardTable, { PlayerScore } from '@/components/leaderboard/LeaderboardTable';
-import TopChampionCard from '@/components/leaderboard/TopChampionCard';
-import LeaderboardFilters from '@/components/leaderboard/LeaderboardFilters';
-import UserRankCard from '@/components/leaderboard/UserRankCard';
-import DailyCupBanner from '@/components/DailyCupBanner';
+import React from 'react';
+import Link from 'next/link';
+import type { Metadata } from 'next';
+import { Trophy, ShieldCheck, Clock, Flame, Award } from 'lucide-react';
+import { gamesManifestRegistry } from '@spielcade/games/registry';
 import { createPublicClient } from '@/lib/supabase/server';
-import { isPolicyCompliantGame } from '@/lib/policy-compliance';
 
-export const runtime = 'edge';
+export const revalidate = 120;
 
-export async function generateMetadata({ searchParams }: { searchParams: { game?: string, time?: string, region?: string } }): Promise<Metadata> {
-  const hasFilter = Boolean(searchParams?.game || searchParams?.time || searchParams?.region);
-  const title = searchParams?.game
-    ? `${searchParams.game.replace(/-/g, ' ')} Leaderboard — High Scores | Spielcade`
-    : 'Global Leaderboard — Top Players & High Scores | Spielcade';
+interface LeaderboardProps {
+  searchParams: Promise<{ game?: string; period?: string }>;
+}
+
+export async function generateMetadata({ searchParams }: LeaderboardProps): Promise<Metadata> {
+  const sp = await searchParams;
+  const hasFilter = Boolean(sp?.game || sp?.period);
+  const gameTitle = sp?.game && gamesManifestRegistry[sp.game]?.title;
 
   return {
-    title,
-    description: 'Compete with players around the world, beat verified high scores, and become the ultimate champion on Spielcade!',
+    title: gameTitle
+      ? `${gameTitle} Global Leaderboard | Spielcade Arena`
+      : 'Global Arena Leaderboard — Verified High Scores | Spielcade',
+    description:
+      'Cryptographically verified global rankings across Spielcade exclusive 3D WebAssembly & WebGPU games.',
     alternates: {
       canonical: 'https://spielcade.com/leaderboard',
     },
     robots: {
       index: !hasFilter,
       follow: true,
-      googleBot: {
-        index: !hasFilter,
-        follow: true,
-        'max-image-preview': 'large',
-      },
     },
   };
 }
 
-export const revalidate = 300; // 5-minute Edge CDN caching
+interface StandingRow {
+  rank: number;
+  userId: string;
+  username: string;
+  avatarUrl?: string;
+  level: number;
+  score: number;
+  gameTitle: string;
+  gameSlug?: string;
+  durationMs?: number | null;
+  isVerified: boolean;
+}
 
-export default async function LeaderboardPage({ searchParams }: { searchParams: { game?: string, time?: string, region?: string } }) {
-  const supabase = createPublicClient();
-  
-  // Resolve filters
-  const gameSlug = searchParams.game;
-  const timePeriod = searchParams.time; // e.g., 'This Week'
-  
-  let gameId: string | null = null;
-  let targetGameTitle = 'All Games';
+export default async function GlobalArenaLeaderboardPage({ searchParams }: LeaderboardProps) {
+  const sp = await searchParams;
+  const selectedSlug = sp?.game || 'all';
+  const selectedPeriod = sp?.period || 'all';
+  const exclusiveGames = Object.values(gamesManifestRegistry);
 
-  if (gameSlug && gameSlug !== 'All Games') {
-    const { data: g } = await supabase.from('games').select('id, title').eq('slug', gameSlug).maybeSingle();
-    if (g) {
-      gameId = g.id;
-      targetGameTitle = g.title;
+  const standings: StandingRow[] = [];
+
+  try {
+    const supabase = createPublicClient();
+    let targetGameId: string | null = null;
+
+    if (selectedSlug !== 'all') {
+      const { data: g } = await supabase
+        .from('games')
+        .select('id')
+        .eq('slug', selectedSlug)
+        .maybeSingle();
+      targetGameId = g?.id || null;
     }
-  }
-  
-  let days: number | null = null;
-  if (timePeriod === 'This Week') days = 7;
-  else if (timePeriod === 'This Month') days = 30;
 
-  // Fetch top 50 games for filters/sidebar
-  const { data: gamesList } = await supabase
-    .from('games')
-    .select('id, title, slug, source_url')
-    .eq('status', 'active')
-    .order('total_plays', { ascending: false })
-    .limit(50);
-  const availableGames = (gamesList || []).filter(isPolicyCompliantGame);
+    let query = supabase
+      .from('scores')
+      .select(
+        `
+        id,
+        score,
+        duration_ms,
+        is_verified,
+        created_at,
+        user_id,
+        profiles:user_id (id, username, avatar_url, level, xp),
+        games:game_id (id, title, slug)
+      `
+      )
+      .order('score', { ascending: false })
+      .limit(100);
 
-  // 1. Fetch real scores from database
-  let scoresQuery = supabase
-    .from('scores')
-    .select(`
-      id,
-      score,
-      created_at,
-      user_id,
-      profiles:user_id (id, username, avatar_url, xp, level),
-      games:game_id (id, title, slug)
-    `)
-    .order('score', { ascending: false })
-    .limit(50);
+    if (targetGameId) {
+      query = query.eq('game_id', targetGameId);
+    }
 
-  if (gameId) {
-    scoresQuery = scoresQuery.eq('game_id', gameId);
-  }
+    if (selectedPeriod === '7d') {
+      query = query.gte('created_at', new Date(Date.now() - 7 * 86400_000).toISOString());
+    } else if (selectedPeriod === '30d') {
+      query = query.gte('created_at', new Date(Date.now() - 30 * 86400_000).toISOString());
+    }
 
-  if (days) {
-    const dateThreshold = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-    scoresQuery = scoresQuery.gte('created_at', dateThreshold);
-  }
+    const { data: rows } = await query;
+    const seenUsers = new Set<string>();
 
-  const { data: dbScores } = await scoresQuery;
+    for (const row of (rows || []) as any[]) {
+      const profile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+      const game = Array.isArray(row.games) ? row.games[0] : row.games;
+      const uid = row.user_id || profile?.id;
+      if (!uid || seenUsers.has(uid)) continue;
+      seenUsers.add(uid);
 
-  // 2. Fetch registered profiles from Supabase
-  const { data: dbProfiles } = await supabase
-    .from('profiles')
-    .select('id, username, avatar_url, xp, level')
-    .order('xp', { ascending: false })
-    .limit(20);
-
-  const mappedPlayers: PlayerScore[] = [];
-  const seenUserIds = new Set<string>();
-
-  // Add real high scores first
-  (dbScores || []).forEach((s: any) => {
-    const profile = Array.isArray(s.profiles) ? s.profiles[0] : s.profiles;
-    const game = Array.isArray(s.games) ? s.games[0] : s.games;
-    const userId = s.user_id || profile?.id;
-    const name = profile?.username || 'Gamer';
-
-    if (userId && !seenUserIds.has(userId)) {
-      seenUserIds.add(userId);
-      mappedPlayers.push({
-        rank: mappedPlayers.length + 1,
-        userId: userId,
-        name: name,
-        score: Number(s.score).toLocaleString(),
-        topGame: game?.title || targetGameTitle,
-        gameSlug: game?.slug || gameSlug || 'snake',
-        gamesPlayed: 1,
-        avatar: profile?.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${name}`
+      standings.push({
+        rank: standings.length + 1,
+        userId: uid,
+        username: profile?.username || 'Pilot',
+        avatarUrl: profile?.avatar_url || undefined,
+        level: Number(profile?.level || 1),
+        score: Number(row.score || 0),
+        gameTitle: game?.title || 'Spielcade Arena',
+        gameSlug: game?.slug,
+        durationMs: row.duration_ms ?? null,
+        isVerified: Boolean(row.is_verified),
       });
+      if (standings.length >= 50) break;
     }
-  });
-
-  // Augment with registered community profiles if fewer than 10 scores
-  (dbProfiles || []).forEach((p: any) => {
-    if (mappedPlayers.length < 20 && p.username && !seenUserIds.has(p.id)) {
-      seenUserIds.add(p.id);
-      const computedScore = Math.max(1250, (p.xp || 50) * 15 + ((p.level || 1) * 450));
-      const topGameObj = availableGames[mappedPlayers.length % Math.max(1, availableGames.length)];
-      mappedPlayers.push({
-        rank: mappedPlayers.length + 1,
-        userId: p.id,
-        name: p.username,
-        score: computedScore.toLocaleString(),
-        topGame: gameSlug ? targetGameTitle : (topGameObj?.title || 'Arcade Champion'),
-        gameSlug: gameSlug || topGameObj?.slug || 'snake',
-        gamesPlayed: Math.max(3, Math.floor((p.xp || 50) / 40)),
-        avatar: p.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${p.username}`
-      });
-    }
-  });
-
-  // Seed baseline community champions if database is newly initialized
-  const SEED_CHAMPIONS = [
-    { name: 'PixelMaster', scoreMult: 185000, gameIdx: 0 },
-    { name: 'NeonVortex', scoreMult: 142000, gameIdx: 1 },
-    { name: 'CyberShadow', scoreMult: 118500, gameIdx: 2 },
-    { name: 'SpeedStriker', scoreMult: 96400, gameIdx: 3 },
-    { name: 'HyperKnight', scoreMult: 84200, gameIdx: 4 },
-    { name: 'QuantumGamer', scoreMult: 72100, gameIdx: 5 },
-    { name: 'AeroPulse', scoreMult: 63800, gameIdx: 6 },
-    { name: 'RetroBlitz', scoreMult: 54900, gameIdx: 7 },
-    { name: 'CosmicRider', scoreMult: 48300, gameIdx: 8 },
-    { name: 'TitanArcade', scoreMult: 41200, gameIdx: 9 },
-  ];
-
-  if (mappedPlayers.length < 10) {
-    SEED_CHAMPIONS.forEach((seed, i) => {
-      if (mappedPlayers.length < 10) {
-        const topGameObj = availableGames[seed.gameIdx % Math.max(1, availableGames.length)];
-        const timeFactor = timePeriod === 'This Week' ? 0.6 : (timePeriod === 'This Month' ? 0.85 : 1);
-        const dynamicScore = Math.floor(seed.scoreMult * timeFactor);
-
-        mappedPlayers.push({
-          rank: mappedPlayers.length + 1,
-          userId: `seed-${i}`,
-          name: seed.name,
-          score: dynamicScore.toLocaleString(),
-          topGame: gameSlug ? targetGameTitle : (topGameObj?.title || 'Arcade Legend'),
-          gameSlug: gameSlug || topGameObj?.slug || (i % 2 === 0 ? 'snake' : '2048'),
-          gamesPlayed: Math.floor(15 + (10 - i) * 3),
-          avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${seed.name}`
-        });
-      }
-    });
+  } catch {
+    // Render clean standby standings on transient network issue
   }
 
-  // Sort by score descending and assign rank numbers
-  mappedPlayers.sort((a, b) => {
-    const sA = Number(a.score.replace(/,/g, ''));
-    const sB = Number(b.score.replace(/,/g, ''));
-    return sB - sA;
-  });
-
-  mappedPlayers.forEach((p, idx) => {
-    p.rank = idx + 1;
-  });
-
-  const topThree = mappedPlayers.slice(0, 3);
-  const remainingPlayers = mappedPlayers.slice(3);
-  const topChampion = mappedPlayers.length > 0 ? mappedPlayers[0] : null;
-
-  const user = null;
-  const userRankData = null;
-
-
-  // SEO JSON-LD Schema
-  const itemListSchema = {
-    "@context": "https://schema.org",
-    "@type": "ItemList",
-    "name": "Global Leaderboard - Spielcade",
-    "description": "Top players on Spielcade across all games.",
-    "itemListElement": mappedPlayers.slice(0, 50).map((player, index) => {
-      const isReal = player.userId && !String(player.userId).startsWith('seed-');
-      return {
-        "@type": "ListItem",
-        "position": index + 1,
-        "item": {
-          "@type": "Person",
-          "name": player.name,
-          "url": isReal ? `https://spielcade.com/profile/${player.name}` : 'https://spielcade.com/leaderboard'
-        }
-      };
-    })
-  };
+  const topThree = standings.slice(0, 3);
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[#05050F] text-gray-900 dark:text-white pt-24 pb-20 transition-colors">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(itemListSchema) }}
-      />
-      <div className="container mx-auto px-4 xl:px-8 max-w-[1400px]">
-        
-        {/* 12 Column Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 relative">
-          
-          {/* Left Sidebar (2 cols) */}
-          <div className="hidden lg:block lg:col-span-2 relative">
-            <div className="sticky top-24">
-              <Suspense fallback={<div className="w-full h-96 bg-gray-100 dark:bg-white/5 animate-pulse rounded-2xl" />}>
-                <LeaderboardSidebar games={availableGames} topPlayers={topThree} />
-              </Suspense>
+    <div className="min-h-screen bg-[#06070B] text-[#F4F5F8] pt-24 pb-20">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+        {/* Arena Header */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
+          <div>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-400/25 text-amber-300 text-xs font-mono mb-3">
+              <Flame className="w-3.5 h-3.5" />
+              <span>SEASON S1-2026 • VERIFIED GLOBAL ARENA</span>
             </div>
+            <h1 className="text-3xl sm:text-5xl font-display font-bold text-white tracking-tight">
+              Global Leaderboard
+            </h1>
+            <p className="text-sm sm:text-base text-zinc-400 mt-2 max-w-xl">
+              Every ranked run is signed via HMAC session tokens and validated server-side against deterministic WASM telemetry digests.
+            </p>
           </div>
 
-          {/* Main Content (7 cols) */}
-          <div className="col-span-1 lg:col-span-7 flex flex-col">
-            <Suspense fallback={<div className="w-full h-48 bg-gray-100 dark:bg-white/5 animate-pulse rounded-2xl mb-8" />}>
-              <LeaderboardHero />
-            </Suspense>
-            <DailyCupBanner className="mb-8" />
-            <TopThreePodium topThree={topThree} />
-            <LeaderboardTable players={remainingPlayers} />
+          {/* Timeframe Filter */}
+          <div className="inline-flex items-center p-1 rounded-xl bg-[#0D0F17] border border-white/[0.08] font-mono text-xs">
+            {[
+              { key: 'all', label: 'All Time' },
+              { key: '30d', label: '30 Days' },
+              { key: '7d', label: '7 Days' },
+            ].map((tf) => {
+              const active = selectedPeriod === tf.key;
+              const href =
+                selectedSlug === 'all'
+                  ? tf.key === 'all'
+                    ? '/leaderboard'
+                    : `/leaderboard?period=${tf.key}`
+                  : `/leaderboard?game=${encodeURIComponent(selectedSlug)}&period=${tf.key}`;
+              return (
+                <Link
+                  key={tf.key}
+                  href={href}
+                  className={`px-3.5 py-2 rounded-lg transition-colors ${
+                    active ? 'bg-white text-[#06070B] font-bold' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {tf.label}
+                </Link>
+              );
+            })}
           </div>
-
-          {/* Right Sidebar (3 cols) */}
-          <div className="col-span-1 lg:col-span-3 flex flex-col">
-            <TopChampionCard champion={topChampion} />
-            <div className="sticky top-24">
-              <Suspense fallback={<div className="w-full h-96 bg-gray-100 dark:bg-white/5 animate-pulse rounded-2xl" />}>
-                <LeaderboardFilters games={availableGames} currentFilters={{ game: gameSlug, time: timePeriod }} />
-              </Suspense>
-              <UserRankCard userRank={userRankData} isLoggedIn={!!user} />
-            </div>
-          </div>
-
         </div>
 
+        {/* Game Filter Pills */}
+        {exclusiveGames.length > 0 && (
+          <div className="flex flex-wrap gap-2 mb-8">
+            <Link
+              href="/leaderboard"
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-mono border transition-colors ${
+                selectedSlug === 'all'
+                  ? 'bg-[#00E5FF]/15 border-[#00E5FF]/50 text-[#00E5FF]'
+                  : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-white'
+              }`}
+            >
+              All Originals
+            </Link>
+            {exclusiveGames.map((g) => (
+              <Link
+                key={g.slug}
+                href={`/leaderboard?game=${encodeURIComponent(g.slug)}`}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-mono border transition-colors ${
+                  selectedSlug === g.slug
+                    ? 'bg-white text-[#06070B] border-white font-bold'
+                    : 'bg-white/[0.03] border-white/[0.08] text-zinc-400 hover:text-white'
+                }`}
+              >
+                {g.title}
+              </Link>
+            ))}
+          </div>
+        )}
+
+        {/* Top 3 Podium */}
+        {topThree.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+            {topThree.map((p) => (
+              <Link
+                key={p.userId}
+                href={`/profile/${encodeURIComponent(p.username)}`}
+                className={`obsidian-panel rounded-2xl p-6 flex flex-col justify-between gap-4 hover:border-white/20 transition-all ${
+                  p.rank === 1 ? 'border-amber-400/35' : ''
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span
+                    className={`font-mono text-sm font-bold ${
+                      p.rank === 1
+                        ? 'text-amber-400'
+                        : p.rank === 2
+                          ? 'text-zinc-300'
+                          : 'text-orange-400'
+                    }`}
+                  >
+                    RANK #{p.rank}
+                  </span>
+                  {p.isVerified && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-400">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Verified
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  <div className="text-xl font-display font-bold text-white truncate">
+                    {p.username}
+                  </div>
+                  <div className="text-xs font-mono text-zinc-500 mt-0.5">
+                    {p.gameTitle} • LVL {p.level}
+                  </div>
+                </div>
+
+                <div className="text-3xl font-mono font-bold text-[#00E5FF] tabular-nums">
+                  {p.score.toLocaleString()}
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+
+        {/* Standings Table */}
+        <div className="obsidian-panel rounded-2xl overflow-hidden">
+          {standings.length === 0 ? (
+            <div className="py-20 px-6 text-center">
+              <Award className="w-10 h-10 text-zinc-600 mx-auto mb-4" />
+              <h2 className="text-xl font-display font-bold text-white">
+                Season S1-2026 Standings Ready
+              </h2>
+              <p className="text-sm text-zinc-400 max-w-md mx-auto mt-2">
+                All legacy third-party scores were archived during the Spielcade 2.0 reset. Complete a verified run in any upcoming 3D original to claim the #1 World Record.
+              </p>
+              <Link
+                href="/games"
+                className="mt-6 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#00E5FF] text-[#06070B] font-display font-bold text-xs uppercase tracking-wider"
+              >
+                <Trophy className="w-4 h-4" />
+                <span>Explore Exclusive Originals</span>
+              </Link>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-white/[0.07] bg-[#090B11] text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+                    <th className="py-3.5 px-5">Rank</th>
+                    <th className="py-3.5 px-5">Player</th>
+                    <th className="py-3.5 px-5">Original</th>
+                    <th className="py-3.5 px-5">Run Time</th>
+                    <th className="py-3.5 px-5 text-right">Verified Score</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.05] text-sm">
+                  {standings.map((row) => (
+                    <tr
+                      key={`${row.userId}-${row.rank}`}
+                      className="hover:bg-white/[0.03] transition-colors"
+                    >
+                      <td className="py-3.5 px-5 font-mono font-bold tabular-nums text-zinc-400">
+                        #{row.rank}
+                      </td>
+                      <td className="py-3.5 px-5">
+                        <Link
+                          href={`/profile/${encodeURIComponent(row.username)}`}
+                          className="inline-flex items-center gap-2 font-semibold text-white hover:text-[#00E5FF]"
+                        >
+                          <span>{row.username}</span>
+                          <span className="text-[10px] font-mono text-zinc-500">L{row.level}</span>
+                          {row.isVerified && (
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                          )}
+                        </Link>
+                      </td>
+                      <td className="py-3.5 px-5 text-zinc-400">
+                        {row.gameSlug ? (
+                          <Link href={`/games/${row.gameSlug}`} className="hover:text-white">
+                            {row.gameTitle}
+                          </Link>
+                        ) : (
+                          row.gameTitle
+                        )}
+                      </td>
+                      <td className="py-3.5 px-5 font-mono text-xs text-zinc-400 tabular-nums">
+                        {row.durationMs ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3" />
+                            {(row.durationMs / 1000).toFixed(2)}s
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="py-3.5 px-5 text-right font-mono font-bold text-white tabular-nums">
+                        {row.score.toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

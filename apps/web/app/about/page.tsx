@@ -17,7 +17,6 @@ import {
   Cpu
 } from 'lucide-react';
 
-export const runtime = 'edge';
 export const revalidate = 86400; // Cache for 24 hours
 
 export const metadata: Metadata = {

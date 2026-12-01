@@ -1,4 +1,3 @@
-export const runtime = 'edge';
 
 import { gamesRegistry } from '@spielcade/games/registry';
 import {

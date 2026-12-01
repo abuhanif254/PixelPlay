@@ -2,7 +2,6 @@ import { Metadata } from 'next';
 import NewGamesClient from './NewGamesClient';
 import { createPublicClient } from '@/lib/supabase/server';
 
-export const runtime = 'edge';
 export const revalidate = 300; // 5-minute Edge CDN caching
 
 export const metadata: Metadata = {

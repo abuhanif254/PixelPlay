@@ -6,8 +6,10 @@ node_modules
 # testing
 coverage
 
-# next.js
+# next.js & cloudflare opennext
 .next/
+.open-next/
+.wrangler/
 out/
 build
 

@@ -1,13 +1,14 @@
 import { Metadata } from 'next';
 import { getPlaylistBySlug } from '@/lib/playlists';
 
-export async function generateMetadata({ params }: { params: { slug: string } }): Promise<Metadata> {
-  const playlist = getPlaylistBySlug(params.slug);
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  const playlist = getPlaylistBySlug(slug);
   const title = playlist
     ? `${playlist.title} — Curated Game Playlist | Spielcade`
     : 'Game Playlist | Spielcade';
-  const description = playlist?.description || 'Play curated HTML5 game playlists with zero downloads on Spielcade.';
-  const canonicalUrl = `https://spielcade.com/playlists/${params.slug}`;
+  const description = playlist?.description || 'Play curated game playlists on Spielcade.';
+  const canonicalUrl = `https://spielcade.com/playlists/${slug}`;
 
   return {
     title,
