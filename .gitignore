@@ -12,6 +12,9 @@ coverage
 .wrangler/
 out/
 build
+dist/
+engines/target/
+apps/web/public/wasm-local/
 
 # turborepo
 .turbo

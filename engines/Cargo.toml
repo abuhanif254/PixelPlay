@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = [
+  "spielcade-abi",
+  "spielcade-engine",
+  "foundry-benchmark",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Spielcade Studio"]
+
+[workspace.dependencies]
+bytemuck = { version = "1.22", features = ["derive"] }
+glam = "0.29"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = "0.3"
+wgpu = { version = "24.0.5", default-features = false }
+
+# Aggressive size + speed optimization profile for sub-1MB Brotli WASM delivery
+# Note: Do NOT set `strip = true` here; `wasm-bindgen` reads the `target_features`
+# custom section and strips debug/DWARF sections cleanly during bindgen/wasm-opt.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[profile.release-fast]
+inherits = "release"
+opt-level = 3

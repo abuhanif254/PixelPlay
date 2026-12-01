@@ -1,0 +1,28 @@
+[package]
+name = "foundry-benchmark"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["webgpu"]
+webgpu = ["spielcade-engine/webgpu"]
+webgl-fallback = ["spielcade-engine/webgl-fallback"]
+
+[dependencies]
+spielcade-engine = { path = "../spielcade-engine", default-features = false }
+spielcade-abi = { path = "../spielcade-abi" }
+glam.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+js-sys.workspace = true
+web-sys = { workspace = true, features = [
+  "OffscreenCanvas",
+  "HtmlCanvasElement",
+  "Performance",
+  "DedicatedWorkerGlobalScope",
+  "Window",
+] }

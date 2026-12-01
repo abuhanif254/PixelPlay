@@ -36,7 +36,7 @@ export const metadata: Metadata = {
 };
 
 export default async function HomePage() {
-  const registeredGames = Object.values(gamesManifestRegistry);
+  const registeredGames = Object.values(gamesManifestRegistry).filter((g) => g.status === 'active');
   const featuredManifest = registeredGames[0] || null;
 
   // Fetch top global competitors from Supabase (non-blocking)

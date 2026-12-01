@@ -37,6 +37,8 @@ export const GameRuntimeConfigSchema = z.object({
   assetCdnBase: z.string().min(1),
   wasmEntrypoint: z.string().default('game.wasm'),
   jsGlueEntrypoint: z.string().default('game.js'),
+  webgl2WasmEntrypoint: z.string().optional(),
+  webgl2JsGlue: z.string().optional(),
   bootstrapBudgetKb: z.number().int().positive().max(2048).default(1536),
   isolationMode: IsolationModeSchema.default('offscreen-worker'),
   supportsWebGpu: z.boolean().default(true),

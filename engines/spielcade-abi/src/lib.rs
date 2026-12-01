@@ -1,0 +1,154 @@
+//! Spielcade 2.0 — Shared Polyglot WASM ABI (`spielcade_abi_v1`)
+//!
+//! Guarantees bit-exact parity between Rust (`spielcade-abi`), C++20 (`spielcade_abi.hpp`),
+//! and TypeScript (`@spielcade/wasm-abi`) for deterministic run telemetry verification,
+//! zero-allocation input handling, and 60fps telemetry reporting.
+
+/// Bitmask input state updated without heap allocations inside the 60fps loop.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct InputState {
+    pub bits: u32,
+    pub steer_axis: f32,
+    pub throttle_axis: f32,
+    pub pointer_dx: f32,
+    pub pointer_dy: f32,
+}
+
+impl InputState {
+    pub const KEY_UP: u32 = 1 << 0;
+    pub const KEY_DOWN: u32 = 1 << 1;
+    pub const KEY_LEFT: u32 = 1 << 2;
+    pub const KEY_RIGHT: u32 = 1 << 3;
+    pub const KEY_BOOST: u32 = 1 << 4;
+    pub const KEY_DRIFT: u32 = 1 << 5;
+    pub const KEY_ACTION: u32 = 1 << 6;
+
+    pub fn set_key_code(&mut self, code: &str, pressed: bool) {
+        let mask = match code {
+            "KeyW" | "ArrowUp" => Self::KEY_UP,
+            "KeyS" | "ArrowDown" => Self::KEY_DOWN,
+            "KeyA" | "ArrowLeft" => Self::KEY_LEFT,
+            "KeyD" | "ArrowRight" => Self::KEY_RIGHT,
+            "ShiftLeft" | "ShiftRight" => Self::KEY_BOOST,
+            "Space" => Self::KEY_DRIFT,
+            "KeyE" | "Enter" => Self::KEY_ACTION,
+            _ => 0,
+        };
+        if mask != 0 {
+            if pressed {
+                self.bits |= mask;
+            } else {
+                self.bits &= !mask;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn is_down(&self, mask: u32) -> bool {
+        (self.bits & mask) != 0
+    }
+
+    #[inline]
+    pub fn steer(&self) -> f32 {
+        let digital = (if self.is_down(Self::KEY_RIGHT) { 1.0 } else { 0.0 })
+            - (if self.is_down(Self::KEY_LEFT) { 1.0 } else { 0.0 });
+        if digital != 0.0 {
+            digital
+        } else {
+            self.steer_axis
+        }
+    }
+
+    #[inline]
+    pub fn throttle(&self) -> f32 {
+        let digital = (if self.is_down(Self::KEY_UP) { 1.0 } else { 0.0 })
+            - (if self.is_down(Self::KEY_DOWN) { 1.0 } else { 0.0 });
+        if digital != 0.0 {
+            digital
+        } else {
+            self.throttle_axis
+        }
+    }
+
+    #[inline]
+    pub fn consume_pointer_delta(&mut self) -> (f32, f32) {
+        let out = (self.pointer_dx, self.pointer_dy);
+        self.pointer_dx = 0.0;
+        self.pointer_dy = 0.0;
+        out
+    }
+}
+
+/// Telemetry snapshot mirrored to `<WasmGameHost />` HUD & Live Competitive Rail.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TelemetrySnapshot {
+    pub fps: u32,
+    pub frame_time_ms: f32,
+    pub score: u32,
+    pub speed_kmh: f32,
+    pub drift_multiplier: f32,
+    pub checkpoints: u32,
+    pub render_scale: f32,
+}
+
+/// Computes the deterministic run verification digest matching TypeScript's
+/// `computeDeterministicRunDigest` in `@spielcade/wasm-abi` and C++ `spielcade_abi.hpp`
+/// bit-for-bit.
+pub fn compute_deterministic_run_digest(
+    slug: &str,
+    run_seed: u64,
+    score: u64,
+    duration_ms: u64,
+    checkpoints: u64,
+) -> String {
+    let input = format!("{slug}|{run_seed}|{score}|{duration_ms}|{checkpoints}");
+    let bytes = input.as_bytes();
+    let len = bytes.len() as u32;
+
+    let mut h1: u32 = 0xdeadbeef ^ len;
+    let mut h2: u32 = 0x41c6ce57 ^ len;
+
+    for &b in bytes {
+        let ch = b as u32;
+        h1 = (h1 ^ ch).wrapping_mul(2654435761);
+        h2 = (h2 ^ ch).wrapping_mul(1597334677);
+    }
+
+    h1 = (h1 ^ (h1 >> 16))
+        .wrapping_mul(2246822507)
+        ^ (h2 ^ (h2 >> 13)).wrapping_mul(3266489909);
+    h2 = (h2 ^ (h2 >> 16))
+        .wrapping_mul(2246822507)
+        ^ (h1 ^ (h1 >> 13)).wrapping_mul(3266489909);
+
+    format!("v1_{h2:08x}{h1:08x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digest_is_deterministic_and_tamper_sensitive() {
+        let a = compute_deterministic_run_digest("cyber-canyon-drift", 12345, 48200, 62400, 14);
+        let b = compute_deterministic_run_digest("cyber-canyon-drift", 12345, 48200, 62400, 14);
+        let c = compute_deterministic_run_digest("cyber-canyon-drift", 12345, 48201, 62400, 14);
+
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(a, "v1_eafe91b0bf99ef1b");
+        assert!(a.starts_with("v1_"));
+        assert_eq!(a.len(), 19);
+    }
+
+    #[test]
+    fn input_state_tracks_steering_without_allocations() {
+        let mut input = InputState::default();
+        input.set_key_code("KeyD", true);
+        assert_eq!(input.steer(), 1.0);
+        input.set_key_code("KeyA", true);
+        assert_eq!(input.steer(), 0.0);
+        input.set_key_code("KeyD", false);
+        assert_eq!(input.steer(), -1.0);
+    }
+}

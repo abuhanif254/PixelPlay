@@ -1,0 +1,30 @@
+[package]
+name = "spielcade-engine"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[features]
+# Default: lean WebGPU-only build (~200-350 KB Brotli) for modern WebGPU browsers.
+# Enable `webgl-fallback` to compile an additional WebGL2 backend build for legacy browsers.
+default = ["webgpu"]
+webgpu = ["wgpu/webgpu", "wgpu/wgsl"]
+webgl-fallback = ["wgpu/webgl", "wgpu/wgsl"]
+
+[dependencies]
+spielcade-abi = { path = "../spielcade-abi" }
+bytemuck.workspace = true
+glam.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+js-sys.workspace = true
+web-sys = { workspace = true, features = [
+  "OffscreenCanvas",
+  "HtmlCanvasElement",
+  "Performance",
+  "Window",
+  "DedicatedWorkerGlobalScope",
+] }

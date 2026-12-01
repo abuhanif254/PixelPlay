@@ -16,7 +16,7 @@ export const metadata: Metadata = {
 };
 
 export default async function ExclusiveGamesCatalogPage() {
-  const games = Object.values(gamesManifestRegistry);
+  const games = Object.values(gamesManifestRegistry).filter((g) => g.status === 'active');
 
   return (
     <div className="min-h-screen bg-[#06070B] text-[#F4F5F8] pt-24 pb-20">

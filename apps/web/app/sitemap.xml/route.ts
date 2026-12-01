@@ -1,7 +1,7 @@
 export const revalidate = 3600;
 
 import { createClient } from '@supabase/supabase-js';
-import { gamesRegistry } from '@spielcade/games/registry';
+import { gamesManifestRegistry } from '@spielcade/games/registry';
 
 const BASE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://spielcade.com').replace(/\/+$/, '');
 
@@ -54,15 +54,17 @@ async function buildCleanSitemapXml(): Promise<string> {
     { loc: `${BASE_URL}/cookies`, lastmod: today, changefreq: 'yearly', priority: '0.3' },
   ];
 
-  // 2. Exclusive 3D WASM originals registered in @spielcade/games/registry
-  for (const [slug, { config }] of Object.entries(gamesRegistry)) {
-    const absImage = toAbsoluteUrl(config.image);
+  // 2. Active exclusive 3D WASM originals registered in @spielcade/games/registry
+  //    (Draft / beta benchmarks stay excluded from sitemap.xml until promoted to `active`.)
+  for (const [slug, manifest] of Object.entries(gamesManifestRegistry)) {
+    if (manifest.status !== 'active') continue;
+    const absImage = toAbsoluteUrl(manifest.coverImage);
     entries.push({
       loc: `${BASE_URL}/games/${encodeURIComponent(slug)}`,
       lastmod: today,
       changefreq: 'weekly',
       priority: '0.95',
-      ...(absImage ? { image: { loc: absImage, title: config.title } } : {}),
+      ...(absImage ? { image: { loc: absImage, title: manifest.title } } : {}),
     });
   }
 

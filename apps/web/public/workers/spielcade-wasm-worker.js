@@ -188,8 +188,19 @@ async function bootPluginEngine() {
   try {
     const base = manifest.runtime.assetCdnBase.replace(/\/+$/, '');
     const version = manifest.runtime.wasmVersion;
-    const jsUrl = `${base}/v${version}/${manifest.runtime.jsGlueEntrypoint}`;
-    const wasmUrl = `${base}/v${version}/${manifest.runtime.wasmEntrypoint}`;
+    // Smart dual-backend streaming: load tiny WebGPU-only WASM on WebGPU browsers,
+    // or fallback bundle if WebGPU adapter is unavailable.
+    const useFallbackBundle =
+      backend === 'webgl2' && manifest.runtime.supportsWebGl2Fallback && manifest.runtime.webgl2JsGlue;
+    const jsFile = useFallbackBundle
+      ? manifest.runtime.webgl2JsGlue
+      : manifest.runtime.jsGlueEntrypoint;
+    const wasmFile = useFallbackBundle
+      ? manifest.runtime.webgl2WasmEntrypoint
+      : manifest.runtime.wasmEntrypoint;
+
+    const jsUrl = `${base}/v${version}/${jsFile}`;
+    const wasmUrl = `${base}/v${version}/${wasmFile}`;
 
     self.postMessage({ type: 'BOOT_PROGRESS', phase: 'compiling', percent: 45 });
 
@@ -203,25 +214,43 @@ async function bootPluginEngine() {
     const wasmBytes = Number(wasmResponse.headers.get('content-length') || 0);
     self.postMessage({ type: 'BOOT_PROGRESS', phase: 'streaming', percent: 80 });
 
-    const wasmInstance = await glue.default(wasmResponse);
+    const wasmInstance = await glue.default({ module_or_path: wasmResponse });
     activeModule = glue;
 
+    const onEngineEvent = (eventType, payload) => {
+      if (eventType === 'TELEMETRY') {
+        self.postMessage({ type: 'TELEMETRY', frame: payload });
+      } else if (eventType === 'RUN_COMPLETE') {
+        self.postMessage({ type: 'RUN_COMPLETE', payload });
+      } else if (eventType === 'ACHIEVEMENT_UNLOCK') {
+        self.postMessage({ type: 'ACHIEVEMENT_UNLOCK', ...payload });
+      }
+    };
+
+    let activeBackend = backend;
     if (typeof glue.spielcade_init === 'function') {
-      await glue.spielcade_init(canvas, {
-        slug: manifest.slug,
-        width,
-        height,
-        dpr,
-        runSeed,
-        backend,
-        assetBase: `${base}/v${version}`,
-      });
+      const negotiated = await glue.spielcade_init(
+        canvas,
+        {
+          slug: manifest.slug,
+          width,
+          height,
+          dpr,
+          runSeed,
+          backend,
+          assetBase: `${base}/v${version}`,
+        },
+        onEngineEvent
+      );
+      if (typeof negotiated === 'string' && negotiated.length > 0) {
+        activeBackend = negotiated;
+      }
     }
 
     self.postMessage({ type: 'BOOT_PROGRESS', phase: 'ready', percent: 100 });
     self.postMessage({
       type: 'READY',
-      backend,
+      backend: activeBackend,
       bootTimeMs: Math.round(performance.now() - t0),
       wasmBytes,
     });
