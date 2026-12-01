@@ -1,7 +1,8 @@
+import { gamesRegistry } from '@spielcade/games/registry';
+
 /**
- * Google AdSense & Publisher Policy Compliance Guard
- * Protects platform against copyright strikes, trademark infringements, and broken iframe inventory.
- * Official Reference: https://support.google.com/adsense/answer/10502938
+ * Spielcade 2.0 Exclusive Original Content & Publisher Policy Guard
+ * Ensures only original, non-infringing first-party titles are surfaced.
  */
 
 export const FORBIDDEN_TRADEMARK_PATTERNS: readonly string[] = [
@@ -32,40 +33,27 @@ export const FORBIDDEN_TRADEMARK_PATTERNS: readonly string[] = [
   'angry birds',
 ];
 
-export const BUILT_IN_GAME_SLUGS: readonly string[] = [
-  'snake',
-  '2048',
-  'chess',
-  'minesweeper',
-  'solitaire',
-  'sudoku',
-  'tic-tac-toe',
-  'flappy-bird',
-];
-
-/**
- * Validates whether a game satisfies Google AdSense Programme Policies:
- * 1. Must not infringe on third-party intellectual property / trademarks.
- * 2. Must not have broken / empty source URLs (no content / under construction policy).
- */
-export function isPolicyCompliantGame(game: {
-  title?: string | null;
-  slug?: string | null;
-  source_url?: string | null;
-} | null | undefined): boolean {
+export function isPolicyCompliantGame(
+  game:
+    | {
+        title?: string | null;
+        slug?: string | null;
+        source_url?: string | null;
+      }
+    | null
+    | undefined
+): boolean {
   if (!game) return false;
 
   const titleLower = (game.title || '').toLowerCase();
   const slugLower = (game.slug || '').toLowerCase();
 
-  // 1. Intellectual Property check: prevent trademarked character & commercial game titles
   for (const pattern of FORBIDDEN_TRADEMARK_PATTERNS) {
     if (titleLower.includes(pattern) || slugLower.includes(pattern)) {
       return false;
     }
   }
 
-  // 2. Exact GTA & Sonic checks
   if (/\bgta\b/i.test(titleLower) || /\bgta\b/i.test(slugLower)) {
     return false;
   }
@@ -73,9 +61,9 @@ export function isPolicyCompliantGame(game: {
     return false;
   }
 
-  // 3. Broken / Empty source_url check (only evaluated when source_url is included in the query)
-  const isBuiltIn = BUILT_IN_GAME_SLUGS.includes(slugLower);
-  if (!isBuiltIn && game.source_url !== undefined) {
+  // First-party exclusive WASM games registered in @spielcade/games/registry do not require an external iframe source_url.
+  const isRegisteredOriginal = Boolean(slugLower && gamesRegistry[slugLower]);
+  if (!isRegisteredOriginal && game.source_url !== undefined) {
     if (typeof game.source_url !== 'string' || game.source_url.trim() === '') {
       return false;
     }

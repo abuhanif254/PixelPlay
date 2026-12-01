@@ -1,7 +1,7 @@
 {
-  "name": "Spielcade - Free Browser Games",
+  "name": "Spielcade — Exclusive 3D WebAssembly Games",
   "short_name": "Spielcade",
-  "description": "Play thousands of free online browser games instantly with zero downloads. Action, puzzle, racing, and unblocked games.",
+  "description": "Custom-built AAA 3D browser games powered by Rust, WebAssembly, and WebGPU with real-time global leaderboards.",
   "start_url": "/",
   "id": "/",
   "scope": "/",
@@ -12,17 +12,15 @@
     "minimal-ui",
     "browser"
   ],
-  "background_color": "#05050F",
-  "theme_color": "#6366F1",
+  "background_color": "#06070B",
+  "theme_color": "#06070B",
   "orientation": "any",
   "lang": "en-US",
   "dir": "ltr",
   "prefer_related_applications": false,
   "categories": [
     "games",
-    "entertainment",
-    "arcade",
-    "puzzle"
+    "entertainment"
   ],
   "icons": [
     {
@@ -40,10 +38,10 @@
   ],
   "shortcuts": [
     {
-      "name": "Neon Snake (Offline Ready)",
-      "short_name": "Snake",
-      "description": "Play Neon Snake with glowing trails and instant controls",
-      "url": "/games/snake",
+      "name": "Exclusive 3D Originals",
+      "short_name": "Games",
+      "description": "Browse exclusive custom-built 3D WebAssembly originals",
+      "url": "/games",
       "icons": [
         {
           "src": "/icons/icon-192x192.png",
@@ -53,49 +51,23 @@
       ]
     },
     {
-      "name": "2048 Classic (Offline Ready)",
-      "short_name": "2048",
-      "description": "Play 2048 Classic tile merger math puzzle",
-      "url": "/games/2048",
-      "icons": [
-        {
-          "src": "/icons/icon-192x192.png",
-          "sizes": "192x192",
-          "type": "image/png"
-        }
-      ]
-    },
-    {
-      "name": "Neon Flyer (Offline Ready)",
-      "short_name": "Flyer",
-      "description": "Play Neon Flyer tap-to-fly obstacle runner",
-      "url": "/games/flappy-bird",
-      "icons": [
-        {
-          "src": "/icons/icon-192x192.png",
-          "sizes": "192x192",
-          "type": "image/png"
-        }
-      ]
-    },
-    {
-      "name": "Offline Games Hub",
-      "short_name": "Offline",
-      "description": "Browse and launch offline-ready games without internet",
-      "url": "/offline",
-      "icons": [
-        {
-          "src": "/icons/icon-192x192.png",
-          "sizes": "192x192",
-          "type": "image/png"
-        }
-      ]
-    },
-    {
-      "name": "Global Leaderboards",
+      "name": "Global Leaderboard",
       "short_name": "Leaderboard",
-      "description": "View top scoring players and daily arcade rankings",
+      "description": "View verified global rankings and seasonal champions",
       "url": "/leaderboard",
+      "icons": [
+        {
+          "src": "/icons/icon-192x192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Offline Status",
+      "short_name": "Offline",
+      "description": "Offline fallback hub",
+      "url": "/offline",
       "icons": [
         {
           "src": "/icons/icon-192x192.png",

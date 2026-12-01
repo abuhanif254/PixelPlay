@@ -34,8 +34,8 @@ export function getLocalFallbackCatalog(): CatalogCachePayload {
     rating: item.config.rating || 4.9,
     image: item.config.image || '',
     image_url: item.config.image || '',
-    total_plays: 100000,
-    description: 'Instant free HTML5 browser game playable on any device.',
+    total_plays: 0,
+    description: item.config.description || 'Exclusive 3D WebAssembly original built for Spielcade.',
     created_at: new Date().toISOString(),
   }));
 
@@ -43,7 +43,7 @@ export function getLocalFallbackCatalog(): CatalogCachePayload {
     trending: fallbackGames,
     newGames: fallbackGames,
     topRated: fallbackGames,
-    totalActiveGames: 17125,
+    totalActiveGames: fallbackGames.length,
     cachedAt: Date.now(),
   };
 }
@@ -200,16 +200,7 @@ export async function getCachedCatalogData(): Promise<CatalogCachePayload> {
   return cache.revalidatingPromise;
 }
 
-const DEFAULT_CATEGORY_COUNTS: Record<string, number> = {
-  Action: 3250,
-  Arcade: 4120,
-  Racing: 1680,
-  Puzzle: 3450,
-  Adventure: 1340,
-  Sports: 1050,
-  Strategy: 1280,
-  Board: 520,
-};
+const DEFAULT_CATEGORY_COUNTS: Record<string, number> = {};
 
 interface CategoryCacheContainer {
   counts: Record<string, number> | null;

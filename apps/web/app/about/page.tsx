@@ -21,16 +21,14 @@ export const runtime = 'edge';
 export const revalidate = 86400; // Cache for 24 hours
 
 export const metadata: Metadata = {
-  title: 'About Spielcade | Founder & Platform Vision',
-  description: 'Learn about Spielcade, the high-performance instant browser gaming portal founded and engineered by MD Abu Hanif Mia. Play 17,000+ HTML5 games with zero installation.',
+  title: 'About Spielcade | Exclusive 3D WebAssembly Game Studio',
+  description: 'Learn about Spielcade, the independent 3D WebAssembly & WebGPU browser gaming platform founded and engineered by MD Abu Hanif Mia.',
   keywords: [
     'About Spielcade',
     'MD Abu Hanif Mia',
-    'PixelPlay',
-    'browser games platform',
-    'free online games developer',
-    'HTML5 web games',
-    'indie game portal'
+    '3D WebAssembly games',
+    'WebGPU gaming platform',
+    'Rust game engine'
   ],
   alternates: {
     canonical: 'https://spielcade.com/about',

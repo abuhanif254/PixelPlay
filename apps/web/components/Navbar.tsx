@@ -313,12 +313,12 @@ export default function Navbar() {
 
                           {/* Footer bar */}
                           <div className="mt-3 pt-3 border-t border-slate-100 dark:border-white/5 flex items-center justify-between px-2">
-                            <span className="text-[11px] text-slate-500 dark:text-slate-400">17,000+ instant HTML5 browser games</span>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">Exclusive 3D WebAssembly Originals</span>
                             <Link 
-                              href="/categories" 
+                              href="/games" 
                               className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline transition-colors"
                             >
-                              Explore All Genres →
+                              Explore Originals →
                             </Link>
                           </div>
                         </motion.div>
@@ -507,7 +507,7 @@ export default function Navbar() {
                       setIsSearchDropdownOpen(true);
                     }
                   }}
-                  placeholder="Search 17,000+ games..." 
+                  placeholder="Search exclusive 3D games..." 
                   className="bg-transparent text-base sm:text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none w-full"
                   aria-label="Search games"
                 />

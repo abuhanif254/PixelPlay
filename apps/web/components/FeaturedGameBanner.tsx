@@ -21,13 +21,15 @@ interface FeaturedGameProps {
 }
 
 export default function FeaturedGameBanner({ game }: FeaturedGameProps) {
-  const title = game?.title || 'Blade Merge';
-  const slug = game?.slug || 'blade-merge';
-  const imageUrl = game?.image_url || game?.image || 'https://img.gamemonetize.com/f8k0kn2o97v51uxbqkf0it3pvsbdw14s/512x384.jpg';
-  const category = game?.category || 'Strategy';
-  const rating = game?.rating || 4.8;
-  const description = game?.description || 'Strategically merge legendary blades, forge elemental powers, and conquer ruthless enemy waves in this addictive browser combat strategy game.';
-  const plays = game?.total_plays ? `${Math.floor(game.total_plays / 1000)}K+` : '100K+';
+  if (!game) return null;
+
+  const title = game.title;
+  const slug = game.slug;
+  const imageUrl = game.image_url || game.image || '';
+  const category = game.category || '3D Originals';
+  const rating = game.rating || 5.0;
+  const description = game.description || 'An exclusive custom-built 3D WebAssembly & WebGPU original crafted for Spielcade.';
+  const plays = game.total_plays ? `${game.total_plays.toLocaleString()}` : 'New Release';
 
   return (
     <section aria-labelledby="game-of-the-week-heading" className="w-full relative">

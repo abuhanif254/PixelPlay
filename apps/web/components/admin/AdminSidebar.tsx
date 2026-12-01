@@ -45,7 +45,6 @@ export default function AdminSidebar({
   const menuItems = [
     { icon: LayoutDashboard, label: 'Dashboard',    href: '/admin' },
     { icon: Gamepad2,        label: 'Games',        href: '/admin/games' },
-    { icon: Sparkles,        label: 'Import Games', href: '/admin/games/import' },
     { icon: FileText,        label: 'Blog',         href: '/admin/blog' },
     { icon: Users,           label: 'Users',        href: '/admin/users' },
     { icon: Settings,        label: 'Settings',     href: '/admin/settings' },

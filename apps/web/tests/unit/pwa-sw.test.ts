@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 
-describe('Offline Service Worker & PWA Subsystem (RFC-TEST-001)', () => {
+describe('Offline Service Worker & PWA Subsystem (Spielcade 2.0)', () => {
   const publicDir = path.resolve(__dirname, '../../public');
   const manifestPath = path.join(publicDir, 'manifest.json');
   const swPath = path.join(publicDir, 'sw.js');
@@ -23,8 +23,8 @@ describe('Offline Service Worker & PWA Subsystem (RFC-TEST-001)', () => {
       expect(manifest.display).toBe('standalone');
       expect(Array.isArray(manifest.display_override)).toBe(true);
       expect(manifest.display_override).toContain('standalone');
-      expect(manifest.theme_color).toBe('#6366F1');
-      expect(manifest.background_color).toBe('#05050F');
+      expect(manifest.theme_color).toBe('#06070B');
+      expect(manifest.background_color).toBe('#06070B');
       expect(Array.isArray(manifest.categories)).toBe(true);
       expect(manifest.categories).toContain('games');
     });
@@ -52,35 +52,37 @@ describe('Offline Service Worker & PWA Subsystem (RFC-TEST-001)', () => {
       });
     });
 
-    it('should define quick launch shortcuts for flagship games and offline hub', () => {
+    it('should define clean shortcuts without retired legacy 2D slugs', () => {
       const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
       expect(Array.isArray(manifest.shortcuts)).toBe(true);
       expect(manifest.shortcuts.length).toBeGreaterThanOrEqual(3);
 
       const urls = manifest.shortcuts.map((s: any) => s.url);
-      expect(urls).toContain('/games/snake');
-      expect(urls).toContain('/games/2048');
-      expect(urls).toContain('/games/flappy-bird');
+      expect(urls).toContain('/games');
+      expect(urls).toContain('/leaderboard');
       expect(urls).toContain('/offline');
+      expect(urls).not.toContain('/games/snake');
+      expect(urls).not.toContain('/games/2048');
+      expect(urls).not.toContain('/games/flappy-bird');
     });
   });
 
-  describe('2. Evergreen Service Worker v4 Invariants (public/sw.js)', () => {
+  describe('2. Evergreen Service Worker Invariants (public/sw.js)', () => {
     it('should have a physically valid public/sw.js', () => {
       expect(fs.existsSync(swPath)).toBe(true);
     });
 
-    it('should use spielcade-v4 cache identifier', () => {
+    it('should use spielcade-v6 cache identifier to flush legacy caches', () => {
       const swContent = fs.readFileSync(swPath, 'utf8');
-      expect(swContent).toContain("CACHE_NAME = 'spielcade-v4'");
+      expect(swContent).toContain("CACHE_NAME = 'spielcade-v6'");
     });
 
-    it('should precache critical offline routes and flagship games', () => {
+    it('should precache core offline assets without retired 2D games', () => {
       const swContent = fs.readFileSync(swPath, 'utf8');
       expect(swContent).toContain("'/offline'");
-      expect(swContent).toContain("'/games/snake'");
-      expect(swContent).toContain("'/games/2048'");
-      expect(swContent).toContain("'/games/flappy-bird'");
+      expect(swContent).not.toContain('/images/games/snake.svg');
+      expect(swContent).not.toContain('/images/games/2048.svg');
+      expect(swContent).not.toContain('/images/games/flappy-bird.svg');
     });
 
     it('should register install, activate, and fetch lifecycle listeners', () => {
@@ -113,9 +115,6 @@ describe('Offline Service Worker & PWA Subsystem (RFC-TEST-001)', () => {
         'logo.png',
         'icons/icon-192x192.png',
         'icons/icon-512x512.png',
-        'images/games/snake.svg',
-        'images/games/2048.svg',
-        'images/games/flappy-bird.svg',
       ];
 
       staticAssets.forEach((asset) => {

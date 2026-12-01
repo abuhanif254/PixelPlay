@@ -53,8 +53,8 @@ export async function generateMetadata({ params }: { params: { slug: string } })
   }
   
   const catTitle = category.title.endsWith('Games') ? category.title : `${category.title} Games`;
-  const seoTitle = `${catTitle} — Play Free Online Unblocked | Spielcade`;
-  const seoDesc = `Play the best free ${catTitle.toLowerCase()} unblocked on Spielcade! Enjoy top browser games with zero downloads, instant loading, and fullscreen mode on Chromebook or PC.`;
+  const seoTitle = `${catTitle} | Spielcade`;
+  const seoDesc = `Explore exclusive ${catTitle.toLowerCase()} engineered in WebAssembly and WebGPU on Spielcade.`;
 
   return {
     title: seoTitle,

@@ -4,15 +4,15 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search, X, Gamepad2, ArrowRight, Clock, Star, Sparkles, Smartphone, Keyboard, Flame, Zap } from 'lucide-react';
 import { arcadeAudio } from '@/lib/arcade-audio';
-const POPULAR_DEFAULT_GAMES = [
-  { slug: 'snake', title: 'Neon Snake', category: 'Arcade', rating: 4.9, image: '/images/games/snake.svg', isTouchFriendly: true, isOriginal: true },
-  { slug: '2048', title: '2048 Classic', category: 'Puzzle', rating: 4.9, image: '/images/games/2048.svg', isTouchFriendly: true, isOriginal: true },
-  { slug: 'flappy-bird', title: 'Neon Flyer', category: 'Arcade', rating: 4.9, image: '/images/games/flappy-bird.svg', isTouchFriendly: true, isOriginal: true },
-  { slug: 'pull-the-pin-3d-help-police', title: 'Pull The Pin 3D: Help Police', category: 'Strategy', rating: 4.8, image: 'https://img.gamemonetize.com/63oksceyfhlzq8pqrbjnwcxbz8tmga1t/512x384.jpg', isTouchFriendly: true },
-  { slug: 'blade-merge', title: 'Blade Merge', category: 'Strategy', rating: 4.8, image: 'https://img.gamemonetize.com/f8k0kn2o97v51uxbqkf0it3pvsbdw14s/512x384.jpg', isTouchFriendly: true },
-  { slug: 'catchy-ball', title: 'Catchy Ball', category: 'Sports', rating: 4.7, image: 'https://img.gamemonetize.com/ixwhz13h3za57hm3ke5g6abpm2aanxth/512x384.jpg', isTouchFriendly: true },
-  { slug: 'only-up-or-lava', title: 'Only Up Or Lava', category: 'Adventure', rating: 4.7, image: 'https://img.gamemonetize.com/cd2qifsgo6o682uu8vufmuxw7hk851gi/512x384.jpg', isTouchFriendly: true },
-];
+const POPULAR_DEFAULT_GAMES: Array<{
+  slug: string;
+  title: string;
+  category: string;
+  rating: number;
+  image: string;
+  isTouchFriendly?: boolean;
+  isOriginal?: boolean;
+}> = [];
 
 interface SpotlightSearchModalProps {
   isOpen: boolean;

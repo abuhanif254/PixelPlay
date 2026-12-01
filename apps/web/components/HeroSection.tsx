@@ -27,14 +27,7 @@ interface HeroSectionProps {
   spotlightGames?: HeroGameItem[];
 }
 
-const DEFAULT_SUGGESTIONS: HeroGameItem[] = [
-  { title: 'Neon Snake', category: 'Arcade', slug: 'snake', rating: 4.9, image_url: '/images/games/snake.svg' },
-  { title: 'Neon Flyer', category: 'Arcade', slug: 'flappy-bird', rating: 4.9, image_url: '/images/games/flappy-bird.svg' },
-  { title: '2048 Online', category: 'Puzzle', slug: '2048', rating: 4.9, image_url: '/images/games/2048.svg' },
-  { title: 'Blade Merge', category: 'Strategy', slug: 'blade-merge', rating: 4.8, image_url: 'https://img.gamemonetize.com/f8k0kn2o97v51uxbqkf0it3pvsbdw14s/512x384.jpg' },
-  { title: 'Only Up Or Lava', category: 'Adventure', slug: 'only-up-or-lava', rating: 4.7, image_url: 'https://img.gamemonetize.com/cd2qifsgo6o682uu8vufmuxw7hk851gi/512x384.jpg' },
-  { title: 'Catchy Ball', category: 'Sports', slug: 'catchy-ball', rating: 4.7, image_url: 'https://img.gamemonetize.com/ixwhz13h3za57hm3ke5g6abpm2aanxth/512x384.jpg' },
-];
+const DEFAULT_SUGGESTIONS: HeroGameItem[] = [];
 
 export const HeroSection: React.FC<HeroSectionProps> = ({ 
   totalGamesCount,
@@ -49,11 +42,11 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
   const activeFeatured = featuredGame || {
-    title: 'Blade Merge',
-    slug: 'blade-merge',
-    category: 'Strategy',
-    rating: 4.9,
-    image_url: 'https://img.gamemonetize.com/f8k0kn2o97v51uxbqkf0it3pvsbdw14s/512x384.jpg'
+    title: 'Cyber-Canyon Drift',
+    slug: '',
+    category: '3D Racing',
+    rating: 5.0,
+    image_url: '/og-default.jpg'
   };
 
   const suggestions = liveSuggestions && liveSuggestions.length > 0 ? liveSuggestions : DEFAULT_SUGGESTIONS;
@@ -127,33 +120,24 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
             {/* Sub-headline */}
             <p className="text-slate-600 dark:text-slate-300 text-sm sm:text-base lg:text-lg max-w-xl mb-7 leading-relaxed font-normal">
-              Dive into {totalGamesCount ? `${totalGamesCount.toLocaleString()}+` : '17,000+'} high-speed HTML5 games. Play instantly on PC, tablet, or phone with zero installs.
+              Exclusive AAA-grade 3D WebAssembly &amp; WebGPU originals engineered in Rust for instant loading, locked 60fps performance, and real-time global leaderboards.
             </p>
 
             {/* Call to Action Buttons */}
             <div className="flex flex-wrap items-center gap-3 sm:gap-4 mb-7">
               <Link
-                href={`/games/${activeFeatured.slug}`}
+                href={activeFeatured.slug ? `/games/${activeFeatured.slug}` : '/games'}
                 className="inline-flex items-center gap-2.5 px-6 sm:px-7 py-3 sm:py-3.5 rounded-full bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white font-bold text-xs sm:text-sm shadow-[0_4px_20px_rgba(99,102,241,0.4)] hover:shadow-[0_4px_28px_rgba(99,102,241,0.6)] hover:scale-105 active:scale-95 transition-all"
               >
                 <Play className="w-4 h-4 fill-current" />
-                <span>Play Featured Game</span>
+                <span>Explore Exclusive Originals</span>
               </Link>
 
-              <button
-                onClick={handleSurpriseMe}
-                className="inline-flex items-center gap-2 px-5 py-3 sm:py-3.5 rounded-full bg-white dark:bg-[#13142B] border border-slate-300 dark:border-white/10 text-slate-800 dark:text-slate-200 font-bold text-xs sm:text-sm hover:border-purple-500/50 hover:text-purple-600 dark:hover:text-purple-300 shadow-sm hover:shadow-md transition-all hover:scale-105 active:scale-95"
-                title="Launch a random top-rated game instantly"
-              >
-                <Dices className="w-4 h-4 text-purple-500" />
-                <span>Surprise Me</span>
-              </button>
-              
               <Link
-                href="/categories"
+                href="/leaderboard"
                 className="inline-flex items-center gap-1.5 px-4 py-3 rounded-full text-slate-600 dark:text-slate-400 font-bold text-xs sm:text-sm hover:text-purple-600 dark:hover:text-white transition-colors"
               >
-                <span>Browse 25+ Genres</span>
+                <span>Global Leaderboard</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
             </div>
@@ -172,7 +156,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onFocus={() => setIsSearchFocused(true)}
-                  placeholder="Search 17,000+ games (e.g. Car, 2048, Snake)..." 
+                  placeholder="Search exclusive 3D originals..." 
                   className="bg-transparent text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 w-full focus:outline-none text-base sm:text-sm py-2"
                   aria-label="Search free games"
                 />
@@ -260,27 +244,6 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               </AnimatePresence>
             </div>
 
-            {/* Popular Searches Canonical Cluster Hubs */}
-            <div className="flex flex-wrap items-center gap-2 mb-8">
-              <span className="text-slate-600 dark:text-slate-300 text-xs font-semibold">Popular:</span>
-              {[
-                { label: 'Car Games', href: '/categories/car-games' },
-                { label: 'Zombie Games', href: '/categories/zombie-games' },
-                { label: '2 Player', href: '/categories/2-player-games' },
-                { label: 'Action Games', href: '/categories/action-games' },
-                { label: 'Puzzle Games', href: '/categories/puzzle-games' },
-                { label: 'Unblocked', href: '/categories/unblocked-games' },
-              ].map(tag => (
-                <Link 
-                  key={tag.label} 
-                  href={tag.href}
-                  className="px-3 py-1 rounded-full bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/5 text-slate-700 dark:text-slate-300 text-xs font-medium hover:border-purple-500/40 hover:text-purple-600 dark:hover:text-purple-300 transition-colors"
-                >
-                  {tag.label}
-                </Link>
-              ))}
-            </div>
-
             {/* Stats Row */}
             <div className="flex flex-wrap items-center gap-6 sm:gap-10 pt-2 border-t border-slate-100 dark:border-white/5 w-full">
               <div className="flex items-center gap-3">
@@ -289,9 +252,9 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 </div>
                 <div>
                   <div className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
-                    {totalGamesCount ? `${totalGamesCount.toLocaleString()}+` : '17,000+'}
+                    60 FPS
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Free Games</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Rust + WebGPU</div>
                 </div>
               </div>
 
@@ -300,8 +263,8 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                   <Users className="w-5 h-5 fill-current" />
                 </div>
                 <div>
-                  <div className="text-base sm:text-lg font-black text-slate-900 dark:text-white">500K+</div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Active Players</div>
+                  <div className="text-base sm:text-lg font-black text-slate-900 dark:text-white">100%</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">Exclusive Originals</div>
                 </div>
               </div>
 

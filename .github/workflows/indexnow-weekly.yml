@@ -1,17 +1,14 @@
-name: Weekly IndexNow Ping
+name: IndexNow Manual Ping (Paused During Phase 1 Reboot)
 
+# Automated weekly bulk IndexNow pings are intentionally disabled during the
+# Spielcade 2.0 Phase 1 SEO reset so legacy URLs are not re-submitted.
+# Re-enable in Phase 5 after Flagship 3D titles launch.
 on:
-  schedule:
-    # Runs every Sunday at 00:00 UTC
-    - cron: '0 0 * * 0'
   workflow_dispatch:
 
 jobs:
   ping-indexnow:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping IndexNow Endpoint
-        run: |
-          curl -s -X POST "https://spielcade.com/api/cron/indexnow" \
-            -H "Content-Type: application/json" \
-            || echo "IndexNow Ping Completed"
+      - name: Notify paused status
+        run: echo "IndexNow automated pinging is paused during Spielcade 2.0 Phase 1-4."

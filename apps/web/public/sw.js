@@ -5,7 +5,7 @@
 //           Network-First Navigation with 2.5s Offline Fallback, Dynamic Cache Cleanup
 // ============================================================================
 
-const CACHE_NAME = 'spielcade-v5';
+const CACHE_NAME = 'spielcade-v6';
 
 // Critical static offline core assets precached on install (avoid dynamic SSR routes with no-cache)
 const PRECACHE_ASSETS = [
@@ -15,9 +15,6 @@ const PRECACHE_ASSETS = [
   '/logo.png',
   '/icons/icon-192x192.png',
   '/icons/icon-512x512.png',
-  '/images/games/snake.svg',
-  '/images/games/2048.svg',
-  '/images/games/flappy-bird.svg',
 ];
 
 // 1. Install: Precache offline core

@@ -1,35 +1,35 @@
 import { MetadataRoute } from 'next';
 import { siteConfig } from '@/lib/seo';
 
+/**
+ * Robots policy calibrated for Phase 1 SEO Reset & De-Indexing:
+ * - Retired public paths (/games/*, /categories/*, /embed/*, /sitemap/*) remain
+ *   crawlable so Googlebot observes HTTP 410 Gone and purges them from the index.
+ * - Private/authenticated/API/internal paths remain strictly disallowed.
+ */
 export default function robots(): MetadataRoute.Robots {
   const privateDisallowPaths = [
     '/api/',
     '/login',
     '/login/',
+    '/auth',
+    '/auth/',
+    '/admin',
+    '/admin/',
+    '/studio',
+    '/studio/',
     '/profile/achievements/',
     '/profile/activity/',
     '/profile/favorites/',
     '/profile/history/',
     '/profile/recent/',
     '/profile/settings/',
-    '/studio',
-    '/studio/',
-    '/admin',
-    '/admin/',
-    '/search',
-    '/search/',
-    '/auth',
-    '/auth/',
-    '/maintenance',
-    '/maintenance/',
-    '/cdn-cgi',
-    '/cdn-cgi/',
     '/settings',
     '/settings/',
     '/favorites',
     '/favorites/',
-    '/embed',
-    '/embed/',
+    '/maintenance',
+    '/maintenance/',
     '/*?challenger=*',
     '/*?score=*',
     '/*?playlist=*',
@@ -43,12 +43,10 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
       {
-        // Google AdSense Review & Ad Delivery Crawler: Unrestricted access
         userAgent: 'Mediapartners-Google',
         allow: '/',
       },
       {
-        // Googlebot Primary Search Indexer
         userAgent: 'Googlebot',
         allow: '/',
         disallow: privateDisallowPaths,

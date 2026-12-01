@@ -281,7 +281,7 @@ export default function CookieConsentBanner() {
                 <div className="min-w-0 pr-2">
                   <span className="text-xs font-bold text-slate-900 dark:text-white">Advertising & Personalization</span>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-tight">
-                    Enables verified sponsors and contextual ads that keep our 17,000+ games free to play.
+                    Enables verified sponsors and contextual ads that support our free-to-play exclusive 3D originals.
                   </p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0">

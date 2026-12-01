@@ -1,9 +1,7 @@
-import withPWAInit from "@ducanh2912/next-pwa";
-
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  transpilePackages: ["@spielcade/games"],
+  transpilePackages: ['@spielcade/games'],
   images: {
     unoptimized: true,
     formats: ['image/avif', 'image/webp'],
@@ -21,35 +19,15 @@ const nextConfig = {
       },
       {
         protocol: 'https',
+        hostname: 'cdn.spielcade.com',
+      },
+      {
+        protocol: 'https',
         hostname: '*.supabase.co',
       },
       {
         protocol: 'https',
         hostname: 'api.dicebear.com',
-      },
-      {
-        protocol: 'https',
-        hostname: 'img.gamemonetize.com',
-      },
-      {
-        protocol: 'https',
-        hostname: '*.gamemonetize.com',
-      },
-      {
-        protocol: 'https',
-        hostname: 'img.gamedistribution.com',
-      },
-      {
-        protocol: 'https',
-        hostname: '*.gamedistribution.com',
-      },
-      {
-        protocol: 'https',
-        hostname: '*.gamepix.com',
-      },
-      {
-        protocol: 'https',
-        hostname: 'images.unsplash.com',
       },
       {
         protocol: 'https',
@@ -91,7 +69,7 @@ const nextConfig = {
         ],
       },
       {
-        source: '/(games|popular|categories|categories/:slug*|games/:slug*)',
+        source: '/(games|leaderboard|games/:slug*)',
         headers: [
           {
             key: 'Cache-Control',
@@ -210,77 +188,15 @@ const nextConfig = {
           },
         ],
       },
-      {
-        source: '/sitemap/:path*',
-        headers: [
-          {
-            key: 'Content-Type',
-            value: 'application/xml; charset=utf-8',
-          },
-          {
-            key: 'Cache-Control',
-            value: 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800',
-          },
-        ],
-      },
     ];
   },
   async redirects() {
+    // Only keep non-legacy canonical pluralization aliases.
+    // All retired legacy game/category/tag URLs are handled single-hop as HTTP 410 Gone in middleware.ts.
     return [
-      // Core Route Aliases & Singular/Plural Normalization
-      {
-        source: '/search',
-        destination: '/games',
-        permanent: true,
-      },
       {
         source: '/leaderboards',
         destination: '/leaderboard',
-        permanent: true,
-      },
-      {
-        source: '/game/:slug',
-        destination: '/games/:slug',
-        permanent: true,
-      },
-      {
-        source: '/game',
-        destination: '/games',
-        permanent: true,
-      },
-      {
-        source: '/play/:slug',
-        destination: '/games/:slug',
-        permanent: true,
-      },
-      {
-        source: '/play',
-        destination: '/games',
-        permanent: true,
-      },
-      {
-        source: '/category',
-        destination: '/categories',
-        permanent: true,
-      },
-      {
-        source: '/genres',
-        destination: '/categories',
-        permanent: true,
-      },
-      {
-        source: '/tag/:tag',
-        destination: '/games/tags/:tag',
-        permanent: true,
-      },
-      {
-        source: '/tags/:tag',
-        destination: '/games/tags/:tag',
-        permanent: true,
-      },
-      {
-        source: '/tags',
-        destination: '/categories',
         permanent: true,
       },
       {
@@ -288,124 +204,8 @@ const nextConfig = {
         destination: '/developers',
         permanent: true,
       },
-      {
-        source: '/tournament',
-        destination: '/tournaments',
-        permanent: true,
-      },
-      {
-        source: '/party-games',
-        destination: '/party',
-        permanent: true,
-      },
-      {
-        source: '/playlist',
-        destination: '/playlists',
-        permanent: true,
-      },
-
-      // Short & Alternate Category Slugs
-      {
-        source: '/categories/board',
-        destination: '/categories/board-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/arcade',
-        destination: '/categories/arcade-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/puzzle',
-        destination: '/categories/puzzle-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/action',
-        destination: '/categories/action-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/racing',
-        destination: '/categories/racing-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/strategy',
-        destination: '/categories/strategy-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/sports',
-        destination: '/categories/sports-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/adventure',
-        destination: '/categories/adventure-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/car',
-        destination: '/categories/car-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/zombie',
-        destination: '/categories/zombie-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/shooting',
-        destination: '/categories/shooting-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/unblocked',
-        destination: '/categories/unblocked-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/multiplayer',
-        destination: '/categories/2-player-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/2-player',
-        destination: '/categories/2-player-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/stickman',
-        destination: '/categories/stickman-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/runner',
-        destination: '/categories/runner-games',
-        permanent: true,
-      },
-      {
-        source: '/categories/escape',
-        destination: '/categories/escape-games',
-        permanent: true,
-      },
     ];
-  }
-};
-
-const withPWA = withPWAInit({
-  dest: "public",
-  disable: true,
-  register: true,
-  skipWaiting: true,
-  fallbacks: {
-    document: "/offline",
   },
-  buildExcludes: [/middleware-manifest\.json$/, /_buildManifest\.js$/],
-  workboxOptions: {
-    maximumFileSizeToCacheInBytes: 5000000,
-  }
-});
+};
 
 export default nextConfig;

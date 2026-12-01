@@ -1,39 +1,36 @@
 export const runtime = 'edge';
 export const revalidate = 3600;
 
-import { getCachedCatalogData } from '@/lib/catalog-cache';
+import { createClient } from '@supabase/supabase-js';
+import { gamesRegistry } from '@spielcade/games/registry';
 
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://spielcade.com';
-const CHUNK_SIZE = 1000;
-const FALLBACK_TOTAL_GAMES = 20000;
+const BASE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://spielcade.com').replace(/\/+$/, '');
 
-function buildSitemapXml(gamesCount: number): string {
-  const numChunks = Math.max(1, Math.ceil(gamesCount / CHUNK_SIZE));
-  const lastmodDate = new Date().toISOString().split('T')[0]; // Format: YYYY-MM-DD (Google W3C Datetime)
+function escapeXml(unsafe: string): string {
+  if (!unsafe) return '';
+  return unsafe
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+}
 
-  const sitemaps = [
-    `${baseUrl}/sitemap/static.xml`,
-    `${baseUrl}/sitemap/categories.xml`,
-    `${baseUrl}/sitemap/tags.xml`,
-    `${baseUrl}/sitemap/blog.xml`,
-    `${baseUrl}/sitemap/all-games.xml`,
-  ];
+function toAbsoluteUrl(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+  return `${BASE_URL}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+}
 
-  for (let i = 1; i <= numChunks; i++) {
-    sitemaps.push(`${baseUrl}/sitemap/games/${i}.xml`);
-  }
-
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${sitemaps
-  .map(
-    (url) => `  <sitemap>
-    <loc>${url}</loc>
-    <lastmod>${lastmodDate}</lastmod>
-  </sitemap>`
-  )
-  .join('\n')}
-</sitemapindex>`;
+interface SitemapEntry {
+  loc: string;
+  lastmod: string;
+  changefreq: 'daily' | 'weekly' | 'monthly' | 'yearly';
+  priority: string;
+  image?: { loc: string; title: string };
 }
 
 const SITEMAP_HEADERS = {
@@ -43,29 +40,101 @@ const SITEMAP_HEADERS = {
   'Cloudflare-CDN-Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
 };
 
-export async function GET() {
-  let gamesCount = FALLBACK_TOTAL_GAMES;
+async function buildCleanSitemapXml(): Promise<string> {
+  const today = new Date().toISOString().split('T')[0];
 
-  try {
-    const catalog = await getCachedCatalogData();
-    if (catalog?.totalActiveGames && catalog.totalActiveGames > 0) {
-      gamesCount = catalog.totalActiveGames;
-    }
-  } catch (err) {
-    console.warn('[Sitemap] Failed to get cached catalog count, using fallback:', err);
+  // 1. Core verified platform routes only (zero thin hubs, zero tag/alphabetical spam)
+  const entries: SitemapEntry[] = [
+    { loc: `${BASE_URL}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
+    { loc: `${BASE_URL}/games`, lastmod: today, changefreq: 'daily', priority: '0.9' },
+    { loc: `${BASE_URL}/leaderboard`, lastmod: today, changefreq: 'daily', priority: '0.8' },
+    { loc: `${BASE_URL}/about`, lastmod: today, changefreq: 'monthly', priority: '0.7' },
+    { loc: `${BASE_URL}/contact`, lastmod: today, changefreq: 'monthly', priority: '0.5' },
+    { loc: `${BASE_URL}/privacy`, lastmod: today, changefreq: 'yearly', priority: '0.3' },
+    { loc: `${BASE_URL}/terms`, lastmod: today, changefreq: 'yearly', priority: '0.3' },
+    { loc: `${BASE_URL}/cookies`, lastmod: today, changefreq: 'yearly', priority: '0.3' },
+  ];
+
+  // 2. Exclusive 3D WASM originals registered in @spielcade/games/registry
+  for (const [slug, { config }] of Object.entries(gamesRegistry)) {
+    const absImage = toAbsoluteUrl(config.image);
+    entries.push({
+      loc: `${BASE_URL}/games/${encodeURIComponent(slug)}`,
+      lastmod: today,
+      changefreq: 'weekly',
+      priority: '0.95',
+      ...(absImage ? { image: { loc: absImage, title: config.title } } : {}),
+    });
   }
 
-  const xml = buildSitemapXml(gamesCount);
+  // 3. Published original devlogs / editorial articles from Supabase (best-effort, never 503)
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (supabaseUrl && supabaseAnonKey && !supabaseUrl.includes('placeholder')) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2000);
+      const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
 
-  return new Response(xml, {
-    status: 200,
-    headers: SITEMAP_HEADERS,
-  });
+      const { data: posts } = await supabase
+        .from('blog_posts')
+        .select('slug, title, cover_image, updated_at, created_at')
+        .eq('status', 'published')
+        .order('created_at', { ascending: false })
+        .limit(100)
+        .abortSignal(controller.signal);
+
+      clearTimeout(timeout);
+
+      if (posts && posts.length > 0) {
+        entries.push({
+          loc: `${BASE_URL}/blog`,
+          lastmod: today,
+          changefreq: 'weekly',
+          priority: '0.7',
+        });
+
+        for (const post of posts) {
+          if (!post.slug) continue;
+          const absImage = toAbsoluteUrl(post.cover_image);
+          const postDate = new Date(post.updated_at || post.created_at || Date.now())
+            .toISOString()
+            .split('T')[0];
+
+          entries.push({
+            loc: `${BASE_URL}/blog/${encodeURIComponent(post.slug)}`,
+            lastmod: postDate,
+            changefreq: 'monthly',
+            priority: '0.7',
+            ...(absImage ? { image: { loc: absImage, title: post.title || post.slug } } : {}),
+          });
+        }
+      }
+    } catch {
+      // Fail open: always return a valid 200 XML sitemap with core + registry URLs.
+    }
+  }
+
+  const body = entries
+    .map((entry) => {
+      const imageXml = entry.image
+        ? `\n    <image:image>\n      <image:loc>${escapeXml(entry.image.loc)}</image:loc>\n      <image:title>${escapeXml(entry.image.title)}</image:title>\n    </image:image>`
+        : '';
+
+      return `  <url>\n    <loc>${escapeXml(entry.loc)}</loc>\n    <lastmod>${entry.lastmod}</lastmod>\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>${imageXml}\n  </url>`;
+    })
+    .join('\n');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${body}\n</urlset>`;
+}
+
+export async function GET() {
+  const xml = await buildCleanSitemapXml();
+  return new Response(xml, { status: 200, headers: SITEMAP_HEADERS });
 }
 
 export async function HEAD() {
-  return new Response(null, {
-    status: 200,
-    headers: SITEMAP_HEADERS,
-  });
+  return new Response(null, { status: 200, headers: SITEMAP_HEADERS });
 }

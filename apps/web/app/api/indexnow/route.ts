@@ -1,104 +1,93 @@
 export const runtime = 'edge';
 
-import { createClient } from '@/lib/supabase/server';
-import { 
-  verifyIndexNowAuth, 
-  sanitizeAndFilterIndexNowUrls, 
-  submitUrlsToIndexNow, 
-  INDEXNOW_HOST 
+import { gamesRegistry } from '@spielcade/games/registry';
+import {
+  verifyIndexNowAuth,
+  sanitizeAndFilterIndexNowUrls,
+  submitUrlsToIndexNow,
+  INDEXNOW_HOST,
 } from '@/lib/indexnow';
 
 export async function POST(request: Request) {
+  if (process.env.INDEXNOW_ENABLED !== 'true') {
+    return Response.json(
+      { paused: true, message: 'IndexNow submissions are paused during Phase 1-4 reboot.' },
+      { status: 200 }
+    );
+  }
+
   try {
-    // 1. Authorization check (Secret token or Admin session required)
     const auth = await verifyIndexNowAuth(request);
     if (!auth.authorized) {
-      return Response.json(
-        { error: auth.reason || 'Unauthorized' }, 
-        { status: 401 }
-      );
+      return Response.json({ error: auth.reason || 'Unauthorized' }, { status: 401 });
     }
 
-    // 2. Parse & sanitize payload
     const body = await request.json().catch(() => ({}));
     const rawUrls = Array.isArray(body.urls) ? body.urls : [];
 
     if (rawUrls.length === 0) {
-      return Response.json(
-        { error: 'No URLs provided in payload' }, 
-        { status: 400 }
-      );
+      return Response.json({ error: 'No URLs provided in payload' }, { status: 400 });
     }
 
     const validUrls = sanitizeAndFilterIndexNowUrls(rawUrls);
     if (validUrls.length === 0) {
       return Response.json(
-        { error: `No valid https://${INDEXNOW_HOST} URLs provided in payload` }, 
+        { error: `No valid https://${INDEXNOW_HOST} URLs provided in payload` },
         { status: 400 }
       );
     }
 
-    // 3. Dispatch to IndexNow
     const result = await submitUrlsToIndexNow(validUrls);
-    return Response.json({
-      success: result.ok,
-      submitted: result.submitted,
-      indexnowStatus: result.status,
-      urls: validUrls,
-      error: result.error,
-    }, { status: result.ok ? 200 : (result.status >= 400 && result.status < 600 ? result.status : 500) });
-  } catch (error: any) {
     return Response.json(
-      { error: error.message || 'Submission failed' }, 
-      { status: 500 }
+      {
+        success: result.ok,
+        submitted: result.submitted,
+        indexnowStatus: result.status,
+        urls: validUrls,
+        error: result.error,
+      },
+      { status: result.ok ? 200 : result.status >= 400 && result.status < 600 ? result.status : 500 }
     );
+  } catch (error: any) {
+    return Response.json({ error: error.message || 'Submission failed' }, { status: 500 });
   }
 }
 
 export async function GET(request: Request) {
+  if (process.env.INDEXNOW_ENABLED !== 'true') {
+    return Response.json(
+      { paused: true, message: 'IndexNow submissions are paused during Phase 1-4 reboot.' },
+      { status: 200 }
+    );
+  }
+
   try {
-    // 1. Authorization check (Secret token or Admin session required)
     const auth = await verifyIndexNowAuth(request);
     if (!auth.authorized) {
-      return Response.json(
-        { error: auth.reason || 'Unauthorized' }, 
-        { status: 401 }
-      );
+      return Response.json({ error: auth.reason || 'Unauthorized' }, { status: 401 });
     }
 
-    const supabase = createClient();
-
-    const { data: latestGames } = await supabase
-      .from('games')
-      .select('slug')
-      .eq('status', 'active')
-      .order('created_at', { ascending: false })
-      .limit(25);
-
-    const rawUrls = (latestGames || []).map((g: any) => `https://${INDEXNOW_HOST}/games/${g.slug}`);
-
-    // Add root hubs
-    rawUrls.unshift(`https://${INDEXNOW_HOST}/`);
-    rawUrls.push(`https://${INDEXNOW_HOST}/categories/car-games`);
-    rawUrls.push(`https://${INDEXNOW_HOST}/categories/zombie-games`);
-    rawUrls.push(`https://${INDEXNOW_HOST}/categories/stickman-games`);
-    rawUrls.push(`https://${INDEXNOW_HOST}/categories/2-player-games`);
-    rawUrls.push(`https://${INDEXNOW_HOST}/categories/unblocked-games`);
+    const rawUrls = [
+      `https://${INDEXNOW_HOST}/`,
+      `https://${INDEXNOW_HOST}/games`,
+      `https://${INDEXNOW_HOST}/leaderboard`,
+      ...Object.keys(gamesRegistry).map((slug) => `https://${INDEXNOW_HOST}/games/${slug}`),
+    ];
 
     const validUrls = sanitizeAndFilterIndexNowUrls(rawUrls);
     const result = await submitUrlsToIndexNow(validUrls);
 
-    return Response.json({
-      success: result.ok,
-      submitted: result.submitted,
-      indexnowStatus: result.status,
-      urls: validUrls,
-      error: result.error,
-    }, { status: result.ok ? 200 : (result.status >= 400 && result.status < 600 ? result.status : 500) });
-  } catch (error: any) {
     return Response.json(
-      { error: error.message || 'Auto-submit failed' }, 
-      { status: 500 }
+      {
+        success: result.ok,
+        submitted: result.submitted,
+        indexnowStatus: result.status,
+        urls: validUrls,
+        error: result.error,
+      },
+      { status: result.ok ? 200 : result.status >= 400 && result.status < 600 ? result.status : 500 }
     );
+  } catch (error: any) {
+    return Response.json({ error: error.message || 'Auto-submit failed' }, { status: 500 });
   }
 }

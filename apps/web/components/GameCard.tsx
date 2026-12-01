@@ -7,19 +7,17 @@ import Link from 'next/link';
 import { arcadeAudio } from '@/lib/arcade-audio';
 import { isWhitelistedImage } from '@/lib/image-helpers';
 
-// Helper for speculative pre-warming of iframe CDN connections
+// Helper for speculative pre-warming of Spielcade R2 asset CDN
 function prewarmGameOrigins() {
   if (typeof document === 'undefined') return;
-  const origins = ['https://html5.gamedistribution.com', 'https://img.gamemonetize.com'];
-  origins.forEach((origin) => {
-    if (!document.querySelector(`link[rel="preconnect"][href="${origin}"]`)) {
-      const link = document.createElement('link');
-      link.rel = 'preconnect';
-      link.href = origin;
-      link.crossOrigin = 'anonymous';
-      document.head.appendChild(link);
-    }
-  });
+  const origin = 'https://cdn.spielcade.com';
+  if (!document.querySelector(`link[rel="preconnect"][href="${origin}"]`)) {
+    const link = document.createElement('link');
+    link.rel = 'preconnect';
+    link.href = origin;
+    link.crossOrigin = 'anonymous';
+    document.head.appendChild(link);
+  }
 }
 
 interface GameCardProps {
@@ -65,8 +63,7 @@ export default function GameCard({
     prewarmGameOrigins();
   };
 
-  const cleanSlug = slug.replace(/^\/games\//, '').replace(/^#/, '');
-  const isOfflineReady = cleanSlug === 'snake' || cleanSlug === '2048' || cleanSlug === 'flappy-bird' || category === 'Originals';
+  const isOfflineReady = category === 'Originals' || category === '3D Originals';
 
   return (
     <Link 

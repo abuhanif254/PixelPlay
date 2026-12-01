@@ -3,6 +3,8 @@ import { Inter, Outfit } from 'next/font/google';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import dynamic from 'next/dynamic';
+import { ThemeProvider } from '@/components/ThemeProvider';
+import Script from 'next/script';
 import './globals.css';
 
 const PwaInstallBanner = dynamic(() => import('@/components/PwaInstallBanner'), { ssr: false });
@@ -14,7 +16,9 @@ const ArcadePulse = dynamic(() => import('@/components/ArcadePulse'), { ssr: fal
 const SecretVaultModal = dynamic(() => import('@/components/SecretVaultModal'), { ssr: false });
 const CookieConsentBanner = dynamic(() => import('@/components/CookieConsentBanner'), { ssr: false });
 
-const inter = Inter({ 
+const ADSENSE_ENABLED = process.env.NEXT_PUBLIC_ADSENSE_ENABLED === 'true';
+
+const inter = Inter({
   subsets: ['latin'],
   display: 'swap',
   preload: true,
@@ -29,7 +33,7 @@ const outfit = Outfit({
 });
 
 export const viewport: Viewport = {
-  themeColor: '#0A0B1A',
+  themeColor: '#06070B',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
@@ -38,7 +42,7 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://spielcade.com'),
-  manifest: "/manifest.json",
+  manifest: '/manifest.json',
   icons: {
     icon: '/favicon.ico',
     apple: '/icons/icon-192x192.png',
@@ -49,25 +53,34 @@ export const metadata: Metadata = {
     title: 'Spielcade',
   },
   title: {
-    default: 'Spielcade | Best Free Online Browser Games',
+    default: 'Spielcade | Exclusive 3D WebAssembly Browser Games',
     template: '%s',
   },
-  description: 'Play the best free online browser games instantly. No downloads required. Join millions of players worldwide on Spielcade.',
-  keywords: ['browser games', 'free games', 'online games', 'html5 games', 'play now'],
-  authors: [{ name: 'Spielcade Team' }],
+  description:
+    'Play custom-built AAA 3D browser games powered by Rust, WebAssembly, and WebGPU. Instant loading, locked 60fps performance, and real-time global leaderboards.',
+  keywords: [
+    '3d browser games',
+    'webgpu games',
+    'webassembly games',
+    'rust wasm games',
+    'spielcade originals',
+  ],
+  authors: [{ name: 'Spielcade Studio' }],
   creator: 'Spielcade',
   openGraph: {
     type: 'website',
     locale: 'en_US',
     url: 'https://spielcade.com',
-    title: 'Spielcade | Best Free Online Browser Games',
-    description: 'Play the best free online browser games instantly. No downloads required.',
-    siteName: 'Spielcade Games',
+    title: 'Spielcade | Exclusive 3D WebAssembly Browser Games',
+    description:
+      'Custom-built AAA 3D browser games powered by Rust, WebAssembly, and WebGPU.',
+    siteName: 'Spielcade',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Spielcade | Best Free Online Browser Games',
-    description: 'Play the best free online browser games instantly. No downloads required.',
+    title: 'Spielcade | Exclusive 3D WebAssembly Browser Games',
+    description:
+      'Custom-built AAA 3D browser games powered by Rust, WebAssembly, and WebGPU.',
     creator: '@spielcade',
   },
   verification: {
@@ -87,77 +100,65 @@ const jsonLd = {
     {
       '@type': 'Organization',
       '@id': 'https://spielcade.com/#organization',
-      'name': 'Spielcade',
-      'url': 'https://spielcade.com',
-      'logo': {
+      name: 'Spielcade',
+      url: 'https://spielcade.com',
+      logo: {
         '@type': 'ImageObject',
         '@id': 'https://spielcade.com/#logo',
-        'url': 'https://spielcade.com/logo.png',
-        'caption': 'Spielcade'
+        url: 'https://spielcade.com/logo.png',
+        caption: 'Spielcade',
       },
-      'sameAs': [
+      sameAs: [
         'https://twitter.com/spielcade',
-        'https://www.youtube.com/@spielcade'
-      ]
+        'https://www.youtube.com/@spielcade',
+      ],
     },
     {
       '@type': 'WebSite',
       '@id': 'https://spielcade.com/#website',
-      'url': 'https://spielcade.com',
-      'name': 'Spielcade Games',
-      'description': 'Play the best free online browser games instantly with zero downloads.',
-      'publisher': {
-        '@id': 'https://spielcade.com/#organization'
+      url: 'https://spielcade.com',
+      name: 'Spielcade',
+      description:
+        'Exclusive custom-built 3D WebAssembly and WebGPU browser games with real-time global leaderboards.',
+      publisher: {
+        '@id': 'https://spielcade.com/#organization',
       },
-      'potentialAction': {
-        '@type': 'SearchAction',
-        target: {
-          '@type': 'EntryPoint',
-          urlTemplate: 'https://spielcade.com/games?search={search_term_string}'
-        },
-        'query-input': 'required name=search_term_string'
-      }
-    }
-  ]
+    },
+  ],
 };
-
-import { ThemeProvider } from '@/components/ThemeProvider';
-import Script from 'next/script';
 
 export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <link rel="preconnect" href="https://img.gamemonetize.com" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://img.gamemonetize.com" />
-        <link rel="preconnect" href="https://img.gamedistribution.com" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://img.gamedistribution.com" />
-        <link rel="preconnect" href="https://html5.gamedistribution.com" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://html5.gamedistribution.com" />
         <link rel="preconnect" href="https://uuaqdankeacxsivgqmly.supabase.co" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://uuaqdankeacxsivgqmly.supabase.co" />
-        <link rel="alternate" type="application/rss+xml" title="Spielcade Games RSS Feed" href="/feed.xml" />
-        <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://pagead2.googlesyndication.com" />
-                {/* Google AdSense Official Script */}
-        <Script
-          id="google-adsense"
-          async
-          src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9824094207004107"
-          crossOrigin="anonymous"
-          strategy="afterInteractive"
-        />
+        <link rel="alternate" type="application/rss+xml" title="Spielcade RSS Feed" href="/feed.xml" />
+        {ADSENSE_ENABLED && (
+          <>
+            <link rel="preconnect" href="https://pagead2.googlesyndication.com" crossOrigin="anonymous" />
+            <link rel="dns-prefetch" href="https://pagead2.googlesyndication.com" />
+            <Script
+              id="google-adsense"
+              async
+              src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9824094207004107"
+              crossOrigin="anonymous"
+              strategy="afterInteractive"
+            />
+          </>
+        )}
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
       </head>
-      <body className={`${inter.className} ${inter.variable} ${outfit.variable} bg-background text-foreground antialiased min-h-screen flex flex-col`}>
+      <body
+        className={`${inter.className} ${inter.variable} ${outfit.variable} bg-background text-foreground antialiased min-h-screen flex flex-col`}
+      >
         <ThemeProvider
           attribute="class"
           defaultTheme="dark"
@@ -180,6 +181,5 @@ export default function RootLayout({
         </ThemeProvider>
       </body>
     </html>
-
   );
 }

@@ -11,27 +11,25 @@ interface AdBannerProps {
   slotName?: string;
 }
 
+const ADSENSE_ENABLED = process.env.NEXT_PUBLIC_ADSENSE_ENABLED === 'true';
+
 /**
- * Policy-Compliant Google AdSense Banner Component
- * Adheres to Google AdSense Programme Policies & Better Ads Standards:
- * - Clean "ADVERTISEMENT" neutral labeling
- * - No deceptive overlays or disruptive pop-unders
- * - Safe aspect ratio containment to prevent Cumulative Layout Shift (CLS)
+ * Policy-Compliant Google AdSense Banner Component.
+ * Paused during Spielcade 2.0 Phase 1-4 rebuild until Phase 5 re-approval readiness.
+ * Set NEXT_PUBLIC_ADSENSE_ENABLED=true when re-enabling monetization.
  */
-export default function AdBanner({ 
-  id, 
-  width, 
-  height, 
-  className = '', 
-  gameId, 
-  slotName 
+export default function AdBanner({
+  id,
+  width,
+  height,
+  className = '',
 }: AdBannerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const adPushedRef = useRef(false);
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
 
   useEffect(() => {
-    if (!containerRef.current) return;
+    if (!ADSENSE_ENABLED || !containerRef.current) return;
     const updateWidth = () => {
       if (containerRef.current) {
         setContainerWidth(containerRef.current.clientWidth);
@@ -44,20 +42,26 @@ export default function AdBanner({
   }, []);
 
   useEffect(() => {
-    // Push ad request to Google AdSense when client script is ready
-    if (adPushedRef.current) return;
+    if (!ADSENSE_ENABLED || adPushedRef.current) return;
     try {
       if (typeof window !== 'undefined') {
         const adsbygoogle = (window as any).adsbygoogle || [];
         adsbygoogle.push({});
         adPushedRef.current = true;
       }
-    } catch (err) {
+    } catch {
       // Gracefully handle adblocker or pre-approval initialization
     }
   }, []);
 
-  const scale = containerWidth && containerWidth > 0 && containerWidth < width ? containerWidth / width : 1;
+  if (!ADSENSE_ENABLED) {
+    return null;
+  }
+
+  const scale =
+    containerWidth && containerWidth > 0 && containerWidth < width
+      ? containerWidth / width
+      : 1;
   const effectiveHeight = Math.round(height * scale);
 
   return (
@@ -69,7 +73,6 @@ export default function AdBanner({
         contain: 'layout',
       }}
     >
-      {/* Neutral, Policy-Compliant Ad Label (Google Policy: Only 'Advertisement' or 'Sponsored' permitted) */}
       <span className="text-[10px] tracking-widest uppercase font-semibold text-gray-400 dark:text-gray-500 mb-1 select-none pointer-events-none">
         Advertisement
       </span>
@@ -96,7 +99,6 @@ export default function AdBanner({
             flexShrink: 0,
           }}
         >
-          {/* Google AdSense Display Unit */}
           <ins
             className="adsbygoogle"
             style={{
@@ -105,7 +107,9 @@ export default function AdBanner({
               height: `${height}px`,
             }}
             data-ad-client="ca-pub-9824094207004107"
-            {...(id ? { 'data-ad-slot': id } : { 'data-ad-format': 'auto', 'data-full-width-responsive': 'true' })}
+            {...(id
+              ? { 'data-ad-slot': id }
+              : { 'data-ad-format': 'auto', 'data-full-width-responsive': 'true' })}
           />
         </div>
       </div>

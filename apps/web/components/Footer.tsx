@@ -37,7 +37,7 @@ export default function Footer() {
             </Link>
             
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-sm">
-              The premier web gaming portal. Play over 17,000 free online HTML5 games instantly with zero downloads. Built for gamers, powered by creators.
+              Exclusive custom-built 3D WebAssembly &amp; WebGPU games engineered in Rust and C++ for instant 60fps browser play and real-time global leaderboards.
             </p>
 
             {/* Platform Status Badge */}
@@ -79,12 +79,10 @@ export default function Footer() {
             </h3>
             <ul className="space-y-2.5">
               {[
-                { name: 'All Games', path: '/games' },
-                { name: 'Categories', path: '/categories' },
-                { name: 'New Releases', path: '/games/new' },
-                { name: 'Popular Hits', path: '/popular' },
-                { name: 'Leaderboard', path: '/leaderboard' },
-                { name: 'Developer Studio', path: '/developers' }
+                { name: 'Exclusive Games', path: '/games' },
+                { name: 'Global Leaderboard', path: '/leaderboard' },
+                { name: 'Engineering Devlogs', path: '/blog' },
+                { name: 'About Spielcade', path: '/about' }
               ].map((link) => (
                 <li key={link.name}>
                   <Link 
@@ -135,7 +133,7 @@ export default function Footer() {
               Stay Updated
             </h3>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mb-4 leading-relaxed">
-              Get weekly drops of trending unblocked web games and creator insights.
+              Get early access alerts for new exclusive 3D WebGPU releases and engine devlogs.
             </p>
             <div className="mb-6">
               <NewsletterForm />
@@ -145,76 +143,19 @@ export default function Footer() {
             <div className="flex flex-wrap gap-2 pt-2">
               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-200/60 dark:bg-white/5 text-slate-700 dark:text-slate-300 text-[11px] font-semibold">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                <span>SSL Encrypted</span>
+                <span>100% Original</span>
               </div>
               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-200/60 dark:bg-white/5 text-slate-700 dark:text-slate-300 text-[11px] font-semibold">
                 <Zap className="w-3.5 h-3.5 text-amber-500" />
-                <span>Instant WebGL</span>
+                <span>Rust + WebGPU</span>
               </div>
               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-200/60 dark:bg-white/5 text-slate-700 dark:text-slate-300 text-[11px] font-semibold">
                 <Globe className="w-3.5 h-3.5 text-blue-500" />
-                <span>Global Edge CDN</span>
+                <span>Cloudflare Edge</span>
               </div>
             </div>
           </div>
 
-        </div>
-
-        {/* Structured Category Hubs Directory for Google Crawlability & User Discovery */}
-        <div className="pt-8 mb-8 border-t border-slate-200 dark:border-white/10">
-          <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
-            Popular Categories & Cluster Hubs
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {[
-              { name: 'Car Games', path: '/categories/car-games' },
-              { name: 'Zombie Games', path: '/categories/zombie-games' },
-              { name: '2 Player Games', path: '/categories/2-player-games' },
-              { name: 'Action Games', path: '/categories/action-games' },
-              { name: 'Puzzle Games', path: '/categories/puzzle-games' },
-              { name: 'Racing Games', path: '/categories/racing-games' },
-              { name: 'Shooting Games', path: '/categories/shooting-games' },
-              { name: 'Arcade Games', path: '/categories/arcade-games' },
-              { name: 'Strategy Games', path: '/categories/strategy-games' },
-              { name: 'Board Games', path: '/categories/board-games' },
-              { name: 'Sports Games', path: '/categories/sports-games' },
-              { name: 'Adventure Games', path: '/categories/adventure-games' },
-              { name: 'Stickman Games', path: '/categories/stickman-games' },
-              { name: 'Unblocked Games', path: '/categories/unblocked-games' },
-              { name: 'Runner Games', path: '/categories/runner-games' },
-              { name: 'Escape Games', path: '/categories/escape-games' },
-            ].map(cat => (
-              <Link 
-                key={cat.name} 
-                href={cat.path} 
-                className="px-3 py-1 rounded-lg bg-white dark:bg-white/5 border border-slate-200 dark:border-white/5 text-slate-700 dark:text-slate-300 text-xs font-medium hover:border-indigo-500/50 hover:text-indigo-600 dark:hover:text-white transition-colors"
-              >
-                {cat.name}
-              </Link>
-            ))}
-          </div>
-        </div>
-
-        {/* A-Z Games Crawl Directory for Shallow Crawl Depth */}
-        <div className="pt-6 mb-8 border-t border-slate-200 dark:border-white/10">
-          <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
-            A–Z Games Directory
-          </p>
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            {[
-              'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j',
-              'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't',
-              'u', 'v', 'w', 'x', 'y', 'z', '0-9'
-            ].map(char => (
-              <Link
-                key={char}
-                href={`/games/alphabetical/${char}`}
-                className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-white dark:bg-white/5 border border-slate-200 dark:border-white/5 text-slate-700 dark:text-slate-300 text-xs font-bold uppercase hover:bg-indigo-600 hover:text-white dark:hover:bg-indigo-600 dark:hover:text-white transition-all shadow-sm"
-              >
-                {char === '0-9' ? '#' : char}
-              </Link>
-            ))}
-          </div>
         </div>
 
         {/* Bottom Bar: Copyright, Author & Compliance */}

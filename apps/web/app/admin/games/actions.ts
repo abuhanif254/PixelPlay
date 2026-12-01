@@ -163,8 +163,8 @@ export async function approveGame(id: string) {
     );
   }
 
-  // Trigger real-time search engine crawling via IndexNow
-  if (game?.slug) {
+  // Trigger search engine crawling via IndexNow only when explicitly re-enabled in Phase 5
+  if (process.env.INDEXNOW_ENABLED === 'true' && game?.slug) {
     submitUrlsToIndexNow([`https://${INDEXNOW_HOST}/games/${game.slug}`])
       .catch(err => console.warn('Background IndexNow ping on approveGame ignored:', err));
   }
