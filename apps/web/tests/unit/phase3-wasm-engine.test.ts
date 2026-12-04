@@ -48,15 +48,27 @@ describe('Phase 3 Exit Gate: Rust + wgpu Core, C++20 ABI Parity & R2 Pipeline', 
       expect(foundryCargo).toContain('crate-type = ["cdylib", "rlib"]');
     });
 
-    it('includes PBR WGSL shader with Cook-Torrance GGX, wet-asphalt reflection, and ACES Filmic tone mapping', () => {
+    it('includes PBR WGSL shader with Cook-Torrance GGX, wet-asphalt reflection, and HDR Bloom + ACES Filmic post-process', () => {
       const wgsl = fs.readFileSync(
         path.join(REPO_ROOT, 'engines/spielcade-engine/src/pbr_shader.wgsl'),
         'utf8'
       );
+      const postWgsl = fs.readFileSync(
+        path.join(REPO_ROOT, 'engines/spielcade-engine/src/post_process.wgsl'),
+        'utf8'
+      );
+      const skyWgsl = fs.readFileSync(
+        path.join(REPO_ROOT, 'engines/spielcade-engine/src/sky_shader.wgsl'),
+        'utf8'
+      );
       expect(wgsl).toContain('distribution_ggx');
       expect(wgsl).toContain('fresnel_schlick');
-      expect(wgsl).toContain('aces_filmic');
       expect(wgsl).toContain('puddle');
+      expect(postWgsl).toContain('aces_filmic');
+      expect(postWgsl).toContain('fs_bright_extract');
+      expect(postWgsl).toContain('fs_blur');
+      expect(postWgsl).toContain('fs_composite');
+      expect(skyWgsl).toContain('fs_sky');
     });
 
     it('exports all SpielcadeAbiV1 lifecycle & input symbols from foundry-benchmark', () => {

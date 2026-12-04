@@ -88,7 +88,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "0.1.1",
+      "wasmVersion": "0.2.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -120,6 +120,16 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime after a mistake for a zero-latency reset against your translucent holographic Ghost Rival."
       ],
       "changelog": [
+        {
+          "version": "0.2.0",
+          "date": "2026-12-04",
+          "notes": [
+            "Phase 4B AAA Visual Overhaul: Multi-pass offscreen HDR render pipeline with Separable Neon Bloom, Nitro speed vignette, and ACES Filmic tone mapping.",
+            "Sculpted smooth-shaded VX-09 Obsidian Viper Mk.II hypercar with automotive clearcoat PBR, forged carbon aero package, curved GT wing, 5-spoke concave alloy wheels, and soft under-car wet-asphalt contact shadow.",
+            "Added procedural stormy twilight skybox, 7-tier dark volcanic wet-basalt canyon cliffs, brushed steel guardrails with razor-thin embedded LED guides, and single-draw-call 3D VFX (hot drift sparks, wet tire spray, crimson tail-light trails, and monsoon rain streaks).",
+            "Added native binary glTF 2.0 (.glb) loader in spielcade-engine and automated Blender/Meshopt/KTX2 asset pipeline CLI."
+          ]
+        },
         {
           "version": "0.1.0",
           "date": "2026-12-04",

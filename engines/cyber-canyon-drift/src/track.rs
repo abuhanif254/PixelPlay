@@ -282,28 +282,32 @@ impl CyberCanyonTrack {
         MeshData { vertices, indices }
     }
 
-    /// Single-draw-call towering volcanic basalt canyon cliffs lining both sides of the circuit (material_type = 3.0).
+    /// Single-draw-call towering volcanic basalt canyon cliffs with 7 organic craggy tiers (material_type = 3.0).
     pub fn build_canyon_walls_mesh(&self) -> MeshData {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
 
         for &side in &[-1.0_f32, 1.0_f32] {
             let base_v = vertices.len() as u32;
-            let tiers = 4usize; // road shoulder -> lower cliff -> stepped crag -> towering peak
+            let tiers = 7usize;
 
             for i in 0..=TRACK_SEGMENTS {
                 let s = self.samples[i % TRACK_SEGMENTS];
-                let phase = (i as f32) * 0.21 + if side > 0.0 { 1.7 } else { 0.0 };
-                let ridge_noise = (phase * 1.4).sin() * 11.0 + (phase * 3.1).cos() * 6.5;
-                let height_peak = (44.0 + ridge_noise).clamp(24.0, 74.0);
-                let out_offset = ROAD_HALF_WIDTH + 1.6;
-                let inward_n = (-s.right * side + Vec3::Y * 0.32).normalize();
+                let p = (i as f32) * 0.14 + if side > 0.0 { 2.3 } else { 0.0 };
+                let macro_ridge = (p * 1.1).sin() * 14.0 + (p * 2.7).cos() * 8.5;
+                let crag = (p * 5.3).sin() * 4.2 + (p * 9.1).cos() * 2.1;
+                let height_peak = (52.0 + macro_ridge + crag * 0.6).clamp(28.0, 86.0);
+                let out_offset = ROAD_HALF_WIDTH + 1.4;
+                let inward_n = (-s.right * side + Vec3::Y * 0.28).normalize();
 
-                let profile: [(f32, f32, f32); 4] = [
-                    (out_offset, -2.5, 0.35),
-                    (out_offset + 2.8, 10.0 + ridge_noise * 0.25, 0.68),
-                    (out_offset + 12.0, height_peak * 0.62, 0.86),
-                    (out_offset + 26.0, height_peak, 1.0),
+                let profile: [(f32, f32, f32); 7] = [
+                    (out_offset, -3.5, 0.25),
+                    (out_offset + 1.8 + crag.abs() * 0.18, 5.5 + crag * 0.3, 0.52),
+                    (out_offset + 4.6 + crag * 0.28, 15.0 + macro_ridge * 0.2, 0.68),
+                    (out_offset + 8.5 - crag * 0.22, 26.0 + macro_ridge * 0.35, 0.78),
+                    (out_offset + 15.0 + crag * 0.35, height_peak * 0.68, 0.88),
+                    (out_offset + 23.0 - crag * 0.30, height_peak * 0.90, 0.95),
+                    (out_offset + 34.0, height_peak, 1.0),
                 ];
 
                 for &(lat_dist, h, ao) in &profile {
@@ -311,7 +315,7 @@ impl CyberCanyonTrack {
                     vertices.push(PbrVertex {
                         position: pos.to_array(),
                         normal: inward_n.to_array(),
-                        uv: [h * 0.05, s.s_meters * 0.05],
+                        uv: [h * 0.04, s.s_meters * 0.04],
                         baked_ao: ao,
                     });
                 }
@@ -431,14 +435,14 @@ impl CyberCanyonTrack {
         combined
     }
 
-    /// Reusable holographic checkpoint arch ribbon mesh (placed at each of the 12 sector gates).
+    /// Reusable slender holographic checkpoint laser portal arch (feeds HDR Bloom cleanly).
     pub fn build_checkpoint_arch_mesh() -> MeshData {
         let mut combined = MeshData::default();
-        let side_bar = build_monolith_box(0.24, 5.2, 0.24);
-        let top_bar = build_monolith_box(ROAD_HALF_WIDTH + 0.5, 0.32, 0.28);
-        combined.push_transformed(&side_bar, Mat4::from_translation(Vec3::new(-(ROAD_HALF_WIDTH + 0.2), 5.2, 0.0)));
-        combined.push_transformed(&side_bar, Mat4::from_translation(Vec3::new(ROAD_HALF_WIDTH + 0.2, 5.2, 0.0)));
-        combined.push_transformed(&top_bar, Mat4::from_translation(Vec3::new(0.0, 10.6, 0.0)));
+        let side_bar = build_monolith_box(0.14, 4.9, 0.14);
+        let top_bar = build_monolith_box(ROAD_HALF_WIDTH + 0.3, 0.16, 0.14);
+        combined.push_transformed(&side_bar, Mat4::from_translation(Vec3::new(-(ROAD_HALF_WIDTH + 0.15), 4.9, 0.0)));
+        combined.push_transformed(&side_bar, Mat4::from_translation(Vec3::new(ROAD_HALF_WIDTH + 0.15, 4.9, 0.0)));
+        combined.push_transformed(&top_bar, Mat4::from_translation(Vec3::new(0.0, 9.8, 0.0)));
         combined
     }
 

@@ -170,16 +170,21 @@ mod tests {
 
     #[test]
     fn pbr_wgsl_shader_avoids_invalid_wgsl_constructs() {
-        let wgsl = include_str!("../../spielcade-engine/src/pbr_shader.wgsl");
-        // WGSL does not allow Rust-style `if` expressions (`let x = if (...)`)
-        assert!(
-            !wgsl.contains("= if (") && !wgsl.contains("= if{"),
-            "pbr_shader.wgsl must not use Rust if-expression syntax"
-        );
-        // WGSL forbids smoothstep(low, high, x) where low >= high
-        assert!(!wgsl.contains("smoothstep(0.068, 0.042"));
-        assert!(!wgsl.contains("smoothstep(0.994, 0.978"));
-        // Avoid negative bases in pow()
-        assert!(!wgsl.contains("pow((u - 0.30)"));
+        let shaders = [
+            ("sky_shader.wgsl", include_str!("../../spielcade-engine/src/sky_shader.wgsl")),
+            ("pbr_shader.wgsl", include_str!("../../spielcade-engine/src/pbr_shader.wgsl")),
+            ("particle_shader.wgsl", include_str!("../../spielcade-engine/src/particle_shader.wgsl")),
+            ("post_process.wgsl", include_str!("../../spielcade-engine/src/post_process.wgsl")),
+        ];
+        for (name, wgsl) in shaders {
+            // WGSL does not allow Rust-style `if` expressions (`let x = if (...)`)
+            assert!(
+                !wgsl.contains("= if (") && !wgsl.contains("= if{"),
+                "{name} must not use Rust if-expression syntax"
+            );
+            assert!(!wgsl.contains("smoothstep(0.068, 0.042"), "{name} inverted smoothstep");
+            assert!(!wgsl.contains("smoothstep(0.994, 0.978"), "{name} inverted smoothstep");
+            assert!(!wgsl.contains("pow((u - 0.30)"), "{name} negative pow base");
+        }
     }
 }

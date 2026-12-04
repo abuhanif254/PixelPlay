@@ -85,4 +85,28 @@ describe('Phase 4 Exit Gate: Flagship #1 — Cyber-Canyon Drift', () => {
     expect(sql).toContain('image_url');
     expect(sql).toContain('ON CONFLICT (slug) DO UPDATE');
   });
+
+  it('ships Phase 4B AAA Visual Overhaul (HDR Bloom, Skybox, 3D VFX, Sculpted Car, glTF Loader & Asset Pipeline)', () => {
+    const manifest = gamesManifestRegistry['cyber-canyon-drift'];
+    expect(manifest.runtime.wasmVersion).toBe('0.2.0');
+
+    const requiredFiles = [
+      'engines/spielcade-engine/src/sky_shader.wgsl',
+      'engines/spielcade-engine/src/particle_shader.wgsl',
+      'engines/spielcade-engine/src/post_process.wgsl',
+      'engines/spielcade-engine/src/gltf_loader.rs',
+      'engines/cyber-canyon-drift/src/vfx.rs',
+      'tools/asset-pipeline.mjs',
+    ];
+    for (const rel of requiredFiles) {
+      expect(fs.existsSync(path.join(REPO_ROOT, rel)), `Missing ${rel}`).toBe(true);
+    }
+
+    const carSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'engines/cyber-canyon-drift/src/car_mesh.rs'),
+      'utf8'
+    );
+    expect(carSrc).toContain('build_sculpted_hypercar_body');
+    expect(carSrc).toContain('build_forged_alloy_rim');
+  });
 });
