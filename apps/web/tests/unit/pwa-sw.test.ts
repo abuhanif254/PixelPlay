@@ -72,9 +72,11 @@ describe('Offline Service Worker & PWA Subsystem (Spielcade 2.0)', () => {
       expect(fs.existsSync(swPath)).toBe(true);
     });
 
-    it('should use spielcade-v6 cache identifier to flush legacy caches', () => {
+    it('should use spielcade-v7 cache identifier and skipWaiting to flush legacy caches', () => {
       const swContent = fs.readFileSync(swPath, 'utf8');
-      expect(swContent).toContain("CACHE_NAME = 'spielcade-v6'");
+      expect(swContent).toContain("CACHE_NAME = 'spielcade-v7'");
+      expect(swContent).toContain('self.skipWaiting()');
+      expect(swContent).toContain('url.origin !== self.location.origin');
     });
 
     it('should precache core offline assets without retired 2D games', () => {

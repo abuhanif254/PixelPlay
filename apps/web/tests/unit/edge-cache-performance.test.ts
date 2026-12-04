@@ -99,12 +99,13 @@ describe('Edge CDN SWR & Clean-Slate Catalog Caching (Spielcade 2.0)', () => {
   });
 
   describe('3. Service Worker SWR Delivery & Non-blocking Auth', () => {
-    it('implements SWR caching strategy in public/sw.js', () => {
+    it('implements network-first HTML navigation and same-origin static SWR in public/sw.js', () => {
       const swContent = fs.readFileSync(swPath, 'utf8');
 
-      expect(swContent).toContain('isCatalogRoute');
+      expect(swContent).toContain("request.mode === 'navigate'");
       expect(swContent).toContain('caches.open(CACHE_NAME)');
-      expect(swContent).toContain('event.waitUntil(networkUpdatePromise)');
+      expect(swContent).toContain('self.skipWaiting()');
+      expect(swContent).toContain('url.origin !== self.location.origin');
     });
 
     it('Navbar defers auth check using requestIdleCallback to keep initial paint unblocked', () => {
