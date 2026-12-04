@@ -127,7 +127,7 @@ fn sample_procedural_ibl(r: vec3<f32>, accent: vec3<f32>, roughness: f32) -> vec
 
     // Crisp overhead canyon cloud break + cyber gantry strip reflections
     let softbox = pow(max(dot(normalize(r), normalize(vec3<f32>(0.15, 0.94, 0.28))), 0.0), mix(96.0, 5.0, roughness));
-    let neon_band = pow(1.0 - abs(r.y), mix(24.0, 3.0, roughness));
+    let neon_band = pow(max(1.0 - abs(r.y), 0.0), mix(24.0, 3.0, roughness));
     let gantry_ribbons = pow(max(0.0, sin(r.z * 14.0 + r.x * 6.0)), 6.0) * smoothstep(0.15, 0.65, r.y);
 
     return env
@@ -211,12 +211,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
         // Subtle asphalt aggregate variation & tire wear tracks at u=0.30 and u=0.70
         let grain = 0.5 + 0.5 * sin(s * 7.5 + u * 52.0);
-        let tire_track = exp(-pow((u - 0.30) * 10.0, 2.0)) + exp(-pow((u - 0.70) * 10.0, 2.0));
+        let td1 = (u - 0.30) * 10.0;
+        let td2 = (u - 0.70) * 10.0;
+        let tire_track = exp(-(td1 * td1)) + exp(-(td2 * td2));
 
-        albedo = vec3<f32>(0.026, 0.030, 0.044) * (0.85 + 0.25 * grain);
-        albedo = mix(albedo, vec3<f32>(0.015, 0.018, 0.028), clamp(tire_track * 0.55, 0.0, 0.65));
-        roughness = mix(0.48, 0.045, wetness);
-        metallic = mix(0.08, 0.46, wetness);
+        albedo = vec3<f32>(0.028, 0.034, 0.052) * (0.85 + 0.25 * grain);
+        albedo = mix(albedo, vec3<f32>(0.016, 0.020, 0.032), clamp(tire_track * 0.55, 0.0, 0.65));
+        roughness = mix(0.46, 0.045, wetness);
+        metallic = mix(0.10, 0.50, wetness);
 
         // Subtle animated raindrop ripple normal perturbation on wet puddles
         let ripple = sin(p.x * 3.8 + time * 5.2) * cos(p.y * 3.8 - time * 4.6) * wetness * 0.022;
@@ -227,9 +229,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let dash = step(0.42, fract(s * 0.095));
         let center_glow = center_line * dash;
 
-        // Edge apex curbing bands (Left Cyan, Right Crimson-Rose)
-        let left_curb = smoothstep(0.068, 0.042, u) * smoothstep(0.006, 0.022, u);
-        let right_curb = smoothstep(0.932, 0.958, u) * smoothstep(0.994, 0.978, u);
+        // Edge apex curbing bands (Left Cyan, Right Crimson-Rose) — strict low < high WGSL smoothstep
+        let left_curb = (1.0 - smoothstep(0.042, 0.068, u)) * smoothstep(0.006, 0.022, u);
+        let right_curb = smoothstep(0.932, 0.958, u) * (1.0 - smoothstep(0.978, 0.994, u));
         let curb_stripe = 0.45 + 0.55 * step(0.5, fract(s * 0.16));
 
         // Start/Finish checkered line near s = 0..4m
@@ -315,24 +317,23 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let env_diff = sample_procedural_ibl(n, accent, 0.95) * (1.0 - metallic);
     let ambient = (env_diff * albedo * 0.34 + env_spec * f_ibl * (1.0 - roughness * 0.52)) * in.baked_ao;
 
-    // 6. Emissive core / neon strips contribution
-    let emissive = if (material_type > 1.5) {
-        emissive_color * emissive_strength
-    } else {
-        albedo * obj.base_color.a
-    };
+    // 6. Emissive core / neon strips contribution (valid WGSL statement syntax)
+    var emissive = albedo * obj.base_color.a;
+    if (material_type > 1.5) {
+        emissive = emissive_color * emissive_strength;
+    }
 
     // 7. Atmospheric Distance & Canyon Depth Mist
     let cam_dist = length(frame.camera_pos.xyz - in.world_pos);
     let fog_density = max(frame.camera_pos.w, 0.001);
     let fog_factor = clamp(1.0 - exp(-cam_dist * fog_density), 0.0, 0.90);
-    let fog_color = mix(vec3<f32>(0.014, 0.018, 0.036), accent * 0.09, clamp(nitro * 0.4 + 0.12, 0.0, 0.6));
+    let fog_color = mix(vec3<f32>(0.016, 0.022, 0.048), accent * 0.11, clamp(nitro * 0.4 + 0.14, 0.0, 0.6));
 
     var hdr = ambient + lo + emissive;
     hdr = mix(hdr, fog_color, fog_factor);
 
-    // ACES Filmic Tone Mapping + sRGB Gamma
+    // ACES Filmic Tone Mapping + safe sRGB Gamma
     let mapped = aces_filmic(hdr);
-    let gamma = pow(mapped, vec3<f32>(1.0 / 2.2));
+    let gamma = pow(max(mapped, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
     return vec4<f32>(gamma, 1.0);
 }

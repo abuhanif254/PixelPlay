@@ -422,7 +422,7 @@ export default function WasmGameHost({
             <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg bg-[#06070B]/80 backdrop-blur-md border border-white/10 font-mono text-[11px] tabular-nums">
               <span className="text-emerald-400 font-bold">{telemetry.fps} FPS</span>
               <span className="text-zinc-600">|</span>
-              <span className="text-zinc-300">{telemetry.frameTimeMs}ms</span>
+              <span className="text-zinc-300">{Number(telemetry.frameTimeMs).toFixed(1)}ms</span>
               <span className="text-zinc-600">|</span>
               <span className="uppercase text-zinc-400">{backendInfo?.backend || telemetry.backend}</span>
               {typeof telemetry.lap === 'number' && typeof telemetry.totalLaps === 'number' && (

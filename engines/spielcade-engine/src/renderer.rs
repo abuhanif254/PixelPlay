@@ -132,11 +132,13 @@ impl PbrRenderer {
             .map_err(|e| format!("Failed to acquire GPU device: {e:?}"))?;
 
         let caps = surface.get_capabilities(&adapter);
+        // Prefer non-sRGB swapchain format since our PBR shader performs explicit ACES + 1/2.2 gamma
+        // (avoids double-gamma washout across both WebGPU and WebGL2 backends).
         let format = caps
             .formats
             .iter()
             .copied()
-            .find(|f| f.is_srgb())
+            .find(|f| !f.is_srgb())
             .unwrap_or(caps.formats[0]);
 
         let safe_w = width.max(1);
@@ -485,9 +487,9 @@ impl PbrRenderer {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.012,
-                            g: 0.015,
-                            b: 0.028,
+                            r: 0.025,
+                            g: 0.034,
+                            b: 0.068,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,

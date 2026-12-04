@@ -167,4 +167,19 @@ mod tests {
         input.set_key_code("KeyD", false);
         assert_eq!(input.steer(), -1.0);
     }
+
+    #[test]
+    fn pbr_wgsl_shader_avoids_invalid_wgsl_constructs() {
+        let wgsl = include_str!("../../spielcade-engine/src/pbr_shader.wgsl");
+        // WGSL does not allow Rust-style `if` expressions (`let x = if (...)`)
+        assert!(
+            !wgsl.contains("= if (") && !wgsl.contains("= if{"),
+            "pbr_shader.wgsl must not use Rust if-expression syntax"
+        );
+        // WGSL forbids smoothstep(low, high, x) where low >= high
+        assert!(!wgsl.contains("smoothstep(0.068, 0.042"));
+        assert!(!wgsl.contains("smoothstep(0.994, 0.978"));
+        // Avoid negative bases in pow()
+        assert!(!wgsl.contains("pow((u - 0.30)"));
+    }
 }

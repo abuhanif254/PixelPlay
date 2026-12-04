@@ -33,6 +33,7 @@ pub struct VehicleState {
     pub wall_hits: u32,
     pub shake_impulse: f32,
     pub pad_cooldown: f32,
+    pub run_started: bool,
     pub run_time_sec: f32,
     pub finished: bool,
     pub checkpoint_just_hit: bool,
@@ -70,6 +71,7 @@ impl VehicleState {
             wall_hits: 0,
             shake_impulse: 0.0,
             pad_cooldown: 0.0,
+            run_started: false,
             run_time_sec: 0.0,
             finished: false,
             checkpoint_just_hit: false,
@@ -127,12 +129,21 @@ impl VehicleState {
             return;
         }
 
-        self.run_time_sec += dt;
-
         let raw_steer = input.steer(); // -1.0 Left, +1.0 Right
         let raw_throttle = input.throttle(); // +1.0 Forward, -1.0 Brake/Reverse
         let want_drift = input.is_down(InputState::KEY_DRIFT);
         let want_boost = input.is_down(InputState::KEY_BOOST);
+
+        // Hold race clock & ghost rival at 00:00.0 until the pilot hits the gas!
+        if !self.run_started {
+            if raw_throttle.abs() > 0.05 || want_boost || want_drift {
+                self.run_started = true;
+            } else {
+                return;
+            }
+        }
+
+        self.run_time_sec += dt;
 
         // Smooth visual steering for front wheels & camera lead
         self.steer_visual += (raw_steer - self.steer_visual) * (dt * 12.0).min(1.0);
