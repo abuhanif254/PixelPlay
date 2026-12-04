@@ -244,6 +244,9 @@ impl FoundryScene {
 
         if !self.paused {
             let steps = self.pacer.advance(raw_dt.max(0.001));
+            if let Some(new_scale) = self.pacer.take_scale_update() {
+                self.renderer.set_render_scale(new_scale);
+            }
             for _ in 0..steps {
                 let dt = self.pacer.fixed_dt;
                 self.tick(dt);
@@ -386,7 +389,7 @@ pub fn spielcade_resize(width: u32, height: u32, dpr: f32) {
     ACTIVE_SCENE.with(|slot| {
         if let Some(scene) = slot.borrow().as_ref() {
             let mut s = scene.borrow_mut();
-            let scale = dpr.clamp(1.0, 2.0) * s.pacer.render_scale;
+            let scale = dpr.clamp(1.0, 2.0);
             let pw = ((width as f32) * scale).round().max(1.0) as u32;
             let ph = ((height as f32) * scale).round().max(1.0) as u32;
             s.camera.aspect = (pw as f32) / (ph.max(1) as f32);

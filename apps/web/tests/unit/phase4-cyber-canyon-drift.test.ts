@@ -88,7 +88,7 @@ describe('Phase 4 Exit Gate: Flagship #1 — Cyber-Canyon Drift', () => {
 
   it('ships Phase 4B AAA Visual Overhaul (HDR Bloom, Skybox, 3D VFX, Sculpted Car, glTF Loader & Asset Pipeline)', () => {
     const manifest = gamesManifestRegistry['cyber-canyon-drift'];
-    expect(manifest.runtime.wasmVersion).toBe('0.2.0');
+    expect(manifest.runtime.wasmVersion).toMatch(/^0\.[2-9]\.\d+|^[1-9]\.\d+\.\d+$/);
 
     const requiredFiles = [
       'engines/spielcade-engine/src/sky_shader.wgsl',

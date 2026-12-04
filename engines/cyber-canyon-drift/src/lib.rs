@@ -19,7 +19,8 @@ use std::rc::Rc;
 
 use glam::{Mat4, Quat, Vec3};
 use spielcade_engine::{
-    compute_deterministic_run_digest, Camera, FramePacer, InputState, PbrRenderer,
+    compute_deterministic_run_digest, Camera, FramePacer, InputState, MaterialTextureSlot,
+    MaterialUniforms, PbrRenderer,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -70,6 +71,15 @@ struct CyberCanyonGame {
     camera_mode: CameraMode,
     smooth_cam_eye: Vec3,
     smooth_cam_target: Vec3,
+
+    // Named PBR Material slots (populated off-main-thread via `spielcade_upload_texture`)
+    mat_asphalt: usize,
+    mat_basalt: usize,
+    mat_rail_left: usize,
+    mat_rail_right: usize,
+    mat_gantry: usize,
+    mat_car_paint: usize,
+    mat_car_carbon: usize,
 
     // Dynamic scene object indices
     car_chassis_obj: usize,
@@ -130,6 +140,72 @@ impl CyberCanyonGame {
 
         let track = CyberCanyonTrack::build();
 
+        // 0. Register 6 Engine v2.0 Textured PBR Material Slots (instant cohesive fallbacks
+        //    upgraded live to 1024px / 512px GPU-mipmapped WebP PBR maps during boot stream!)
+        let mat_asphalt = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [2.0, 0.09, 0.0, 0.0],
+                factors: [1.15, 1.0, 1.0, 0.95],
+                emissive_flags: [1.0, 1.0, 1.0, 2.0], // Mode 2.0: Wet highway + lane lines + car AO
+            },
+            [42, 46, 56, 255],
+            [220, 72, 24, 255],
+        );
+        let mat_basalt = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.4, 1.4, 0.0, 0.0],
+                factors: [1.35, 1.0, 1.0, 0.65],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Pure textured PBR (zero FBM!)
+            },
+            [48, 55, 68, 255],
+            [210, 196, 18, 255],
+        );
+        let mat_rail_left = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.8, 0.0, 0.0],
+                factors: [1.15, 1.0, 1.0, 0.25],
+                emissive_flags: [0.0, 0.90, 1.0, 5.0], // Mode 5.0: Steel W-beam + Cyan LED strip
+            },
+            [64, 72, 84, 255],
+            [230, 82, 215, 255],
+        );
+        let mat_rail_right = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.8, 0.0, 0.0],
+                factors: [1.15, 1.0, 1.0, 0.25],
+                emissive_flags: [1.0, 0.16, 0.32, 5.0], // Mode 5.0: Steel W-beam + Crimson LED strip
+            },
+            [64, 72, 84, 255],
+            [230, 82, 215, 255],
+        );
+        let mat_gantry = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [2.0, 3.0, 0.0, 0.0],
+                factors: [1.15, 1.0, 1.0, 0.30],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0],
+            },
+            [52, 60, 74, 255],
+            [220, 128, 160, 255],
+        );
+        let mat_car_paint = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [3.5, 4.5, 0.0, 0.0],
+                factors: [0.65, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0],
+            },
+            [62, 70, 92, 255],
+            [250, 52, 224, 255],
+        );
+        let mat_car_carbon = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [6.0, 6.0, 0.0, 0.0],
+                factors: [1.15, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0],
+            },
+            [44, 48, 56, 255],
+            [235, 76, 108, 255],
+        );
+
         // 1. Static environment (5 lean draw calls for the ENTIRE 1.8 km canyon!)
         let road_mesh = renderer.upload_mesh(&track.build_road_mesh());
         let cliffs_mesh = renderer.upload_mesh(&track.build_canyon_walls_mesh());
@@ -137,15 +213,55 @@ impl CyberCanyonGame {
         let right_rail_mesh = renderer.upload_mesh(&track.build_barrier_rail_mesh(1.0));
         let gantries_mesh = renderer.upload_mesh(&track.build_gantry_structures_mesh());
 
-        // Photorealistic monsoon wet-asphalt highway (material_type = 2.0)
-        renderer.add_object(road_mesh, Mat4::IDENTITY, [0.025, 0.030, 0.044, 0.0], 0.25, 0.18, 2.0);
-        // Dark volcanic wet-basalt canyon cliffs (material_type = 3.0)
-        renderer.add_object(cliffs_mesh, Mat4::IDENTITY, [0.04, 0.045, 0.06, 0.0], 0.08, 0.72, 3.0);
-        // Brushed dark-steel guardrails with thin embedded cyan/crimson LED strips (material_type = 6.0!)
-        renderer.add_object(left_rail_mesh, Mat4::IDENTITY, [0.0, 0.90, 1.0, 1.0], 0.84, 0.32, 6.0);
-        renderer.add_object(right_rail_mesh, Mat4::IDENTITY, [1.0, 0.16, 0.32, 1.0], 0.84, 0.32, 6.0);
-        // Dark structural titanium gantries & canyon rim monoliths
-        renderer.add_object(gantries_mesh, Mat4::IDENTITY, [0.04, 0.05, 0.075, 0.0], 0.75, 0.36, 0.0);
+        // Photorealistic 1024px textured monsoon wet-asphalt highway
+        renderer.add_object_with_material(
+            road_mesh,
+            mat_asphalt,
+            Mat4::IDENTITY,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+        );
+        // Dark 1024px textured volcanic wet-basalt canyon cliffs
+        renderer.add_object_with_material(
+            cliffs_mesh,
+            mat_basalt,
+            Mat4::IDENTITY,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+        );
+        // Textured brushed dark-steel W-beam guardrails with embedded cyan/crimson LED guides
+        renderer.add_object_with_material(
+            left_rail_mesh,
+            mat_rail_left,
+            Mat4::IDENTITY,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.15,
+        );
+        renderer.add_object_with_material(
+            right_rail_mesh,
+            mat_rail_right,
+            Mat4::IDENTITY,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.15,
+        );
+        // Textured dark structural titanium/concrete gantries & skyline monoliths
+        renderer.add_object_with_material(
+            gantries_mesh,
+            mat_gantry,
+            Mat4::IDENTITY,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.10,
+        );
 
         // 2. Slender HDR Holographic Checkpoint Arches (material_type = 4.0)
         let cp_mesh = renderer.upload_mesh(&CyberCanyonTrack::build_checkpoint_arch_mesh());
@@ -182,14 +298,14 @@ impl CyberCanyonGame {
         let car = VehicleState::spawn_at_start(&track);
         let car_xform = car.chassis_matrix();
 
-        // Deep obsidian satin-metallic hypercar body with automotive wet clearcoat (1.0)!
-        let car_chassis_obj = renderer.add_object_with_clearcoat(
+        // Deep obsidian metallic-flake hypercar body with automotive wet clearcoat (1.0)!
+        let car_chassis_obj = renderer.add_object_with_material(
             chassis_m,
+            mat_car_paint,
             car_xform,
-            [0.065, 0.075, 0.105, 0.0],
-            0.88,
-            0.22,
-            0.0,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
             1.0,
         );
         // Mirror-tinted seamless fighter-jet canopy glass
@@ -202,15 +318,15 @@ impl CyberCanyonGame {
             0.0,
             1.0,
         );
-        // Forged matte carbon-fiber splitter, diffuser & curved GT wing
-        let car_carbon_obj = renderer.add_object_with_clearcoat(
+        // 2x2 Twill Woven Forged Carbon-Fiber splitter, diffuser & curved GT wing
+        let car_carbon_obj = renderer.add_object_with_material(
             carbon_m,
+            mat_car_carbon,
             car_xform,
-            [0.032, 0.036, 0.044, 0.0],
-            0.42,
-            0.38,
-            0.0,
-            0.35,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.55,
         );
         // Cyan laser DRL headlights
         let car_trim_obj = renderer.add_object(
@@ -297,6 +413,13 @@ impl CyberCanyonGame {
             camera_mode: CameraMode::Chase,
             smooth_cam_eye: init_eye,
             smooth_cam_target: init_target,
+            mat_asphalt,
+            mat_basalt,
+            mat_rail_left,
+            mat_rail_right,
+            mat_gantry,
+            mat_car_paint,
+            mat_car_carbon,
             car_chassis_obj,
             car_canopy_obj,
             car_carbon_obj,
@@ -491,6 +614,9 @@ impl CyberCanyonGame {
 
         if !self.paused {
             let steps = self.pacer.advance(raw_dt.max(0.001));
+            if let Some(new_scale) = self.pacer.take_scale_update() {
+                self.renderer.set_render_scale(new_scale);
+            }
             for _ in 0..steps {
                 let dt = self.pacer.fixed_dt;
                 self.tick(dt);
@@ -560,6 +686,11 @@ impl CyberCanyonGame {
             );
             let _ = js_sys::Reflect::set(
                 &obj,
+                &"renderScale".into(),
+                &JsValue::from(((self.renderer.active_render_scale() as f64) * 100.0).round() / 100.0),
+            );
+            let _ = js_sys::Reflect::set(
+                &obj,
                 &"backend".into(),
                 &JsValue::from_str(self.renderer.backend_label),
             );
@@ -605,6 +736,45 @@ impl CyberCanyonGame {
         let _ = js_sys::Reflect::set(&obj, &"checkpoints".into(), &JsValue::from(cp as u32));
         let _ = js_sys::Reflect::set(&obj, &"telemetryHash".into(), &JsValue::from_str(&digest));
         emit_event(&self.on_event, "RUN_COMPLETE", obj.into());
+    }
+
+    fn upload_named_texture(
+        &mut self,
+        material_name: &str,
+        slot_name: &str,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        let slot = match slot_name {
+            "albedo" => MaterialTextureSlot::Albedo,
+            "normal" => MaterialTextureSlot::Normal,
+            "orm" => MaterialTextureSlot::Orm,
+            "emissive" => MaterialTextureSlot::Emissive,
+            _ => return,
+        };
+        match material_name {
+            "asphalt_wet" => {
+                let _ = self.renderer.upload_material_texture(self.mat_asphalt, slot, width, height, rgba);
+            }
+            "basalt_cliff" => {
+                let _ = self.renderer.upload_material_texture(self.mat_basalt, slot, width, height, rgba);
+            }
+            "guardrail_steel" => {
+                let _ = self.renderer.upload_material_texture(self.mat_rail_left, slot, width, height, rgba);
+                let _ = self.renderer.upload_material_texture(self.mat_rail_right, slot, width, height, rgba);
+            }
+            "concrete_gantry" => {
+                let _ = self.renderer.upload_material_texture(self.mat_gantry, slot, width, height, rgba);
+            }
+            "car_paint" => {
+                let _ = self.renderer.upload_material_texture(self.mat_car_paint, slot, width, height, rgba);
+            }
+            "car_carbon" => {
+                let _ = self.renderer.upload_material_texture(self.mat_car_carbon, slot, width, height, rgba);
+            }
+            _ => {}
+        }
     }
 
     fn restart(&mut self, new_seed: u64) {
@@ -705,11 +875,27 @@ pub fn spielcade_resize(width: u32, height: u32, dpr: f32) {
     ACTIVE_GAME.with(|slot| {
         if let Some(game) = slot.borrow().as_ref() {
             let mut g = game.borrow_mut();
-            let scale = dpr.clamp(1.0, 2.0) * g.pacer.render_scale;
+            let scale = dpr.clamp(1.0, 2.0);
             let pw = ((width as f32) * scale).round().max(1.0) as u32;
             let ph = ((height as f32) * scale).round().max(1.0) as u32;
             g.camera.aspect = (pw as f32) / (ph.max(1) as f32);
             g.renderer.resize(pw, ph);
+        }
+    });
+}
+
+#[wasm_bindgen]
+pub fn spielcade_upload_texture(
+    material_name: &str,
+    slot_name: &str,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) {
+    ACTIVE_GAME.with(|slot| {
+        if let Some(game) = slot.borrow().as_ref() {
+            game.borrow_mut()
+                .upload_named_texture(material_name, slot_name, width, height, rgba);
         }
     });
 }

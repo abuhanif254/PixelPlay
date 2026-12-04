@@ -1,10 +1,11 @@
-/// Fixed-timestep accumulator + dynamic quality scaler protecting locked 60 FPS.
+/// Fixed-timestep accumulator + dynamic resolution scaler protecting locked 60 FPS.
 pub struct FramePacer {
     pub fixed_dt: f32,
     accumulator: f32,
     rolling_frame_ms: f32,
     pub render_scale: f32,
     sample_count: u32,
+    scale_dirty: bool,
 }
 
 impl FramePacer {
@@ -15,6 +16,7 @@ impl FramePacer {
             rolling_frame_ms: 16.6,
             render_scale: 1.0,
             sample_count: 0,
+            scale_dirty: false,
         }
     }
 
@@ -24,17 +26,22 @@ impl FramePacer {
         let clamped_dt = raw_dt_sec.clamp(0.001, 0.05);
         self.accumulator += clamped_dt;
 
-        let frame_ms = raw_dt_sec * 1000.0;
-        self.rolling_frame_ms = self.rolling_frame_ms * 0.9 + frame_ms * 0.1;
+        let frame_ms = (raw_dt_sec * 1000.0).clamp(4.0, 100.0);
+        self.rolling_frame_ms = self.rolling_frame_ms * 0.90 + frame_ms * 0.10;
         self.sample_count += 1;
 
-        // Every ~60 frames, dynamically scale resolution if GPU frame time creeps above 18.5ms
-        if self.sample_count >= 60 {
+        // Every ~45 frames, smoothly step internal HDR render scale with hysteresis
+        // so integrated GPUs and mobile devices lock onto 60 FPS without oscillating.
+        if self.sample_count >= 45 {
             self.sample_count = 0;
-            if self.rolling_frame_ms > 18.5 && self.render_scale > 0.75 {
-                self.render_scale = (self.render_scale - 0.05).max(0.75);
-            } else if self.rolling_frame_ms < 14.0 && self.render_scale < 1.0 {
+            let prev = self.render_scale;
+            if self.rolling_frame_ms > 18.2 && self.render_scale > 0.70 {
+                self.render_scale = (self.render_scale - 0.05).max(0.70);
+            } else if self.rolling_frame_ms < 13.0 && self.render_scale < 1.0 {
                 self.render_scale = (self.render_scale + 0.05).min(1.0);
+            }
+            if (self.render_scale - prev).abs() > 0.001 {
+                self.scale_dirty = true;
             }
         }
 
@@ -44,6 +51,16 @@ impl FramePacer {
             steps += 1;
         }
         steps
+    }
+
+    /// Returns `Some(new_scale)` once whenever adaptive resolution stepped.
+    pub fn take_scale_update(&mut self) -> Option<f32> {
+        if self.scale_dirty {
+            self.scale_dirty = false;
+            Some(self.render_scale)
+        } else {
+            None
+        }
     }
 
     #[inline]

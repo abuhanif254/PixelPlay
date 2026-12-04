@@ -163,6 +163,73 @@ function startMockLoop(backend) {
   rafId = self.requestAnimationFrame(step);
 }
 
+/**
+ * Streams a game's optional PBR WebP texture pack (`assets/pbr-manifest.json`) off the main thread,
+ * decodes natively via `createImageBitmap`, and uploads raw RGBA8 texels to Rust `wgpu` for
+ * hardware GPU mipmap generation — adding 0 KB of image decoder bloat to `game.wasm`.
+ */
+async function streamPbrAssetPack(activeBase, glue) {
+  if (typeof glue.spielcade_upload_texture !== 'function') return;
+  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return;
+
+  const manifestUrl = `${activeBase}/assets/pbr-manifest.json`;
+  let pack;
+  try {
+    const res = await fetch(manifestUrl, { credentials: 'omit', mode: 'cors' });
+    if (!res.ok) return;
+    pack = await res.json();
+  } catch {
+    return;
+  }
+  if (!pack || !Array.isArray(pack.materials) || pack.materials.length === 0) return;
+
+  const jobs = [];
+  for (const mat of pack.materials) {
+    if (!mat?.name || !mat?.maps) continue;
+    for (const slot of ['albedo', 'normal', 'orm', 'emissive']) {
+      const file = mat.maps[slot];
+      if (file) {
+        jobs.push({ matName: mat.name, slot, url: `${activeBase}/assets/${file}` });
+      }
+    }
+  }
+  if (jobs.length === 0) return;
+
+  const scratch = new OffscreenCanvas(1, 1);
+  const ctx = scratch.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+
+  let completed = 0;
+  const decodeAndUpload = async (job) => {
+    const res = await fetch(job.url, { credentials: 'omit', mode: 'cors' });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const bmp = await createImageBitmap(blob, {
+      colorSpaceConversion: 'none',
+      premultiplyAlpha: 'none',
+    });
+    const w = bmp.width;
+    const h = bmp.height;
+    if (scratch.width !== w || scratch.height !== h) {
+      scratch.width = w;
+      scratch.height = h;
+    }
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(bmp, 0, 0);
+    bmp.close();
+    const imgData = ctx.getImageData(0, 0, w, h);
+    glue.spielcade_upload_texture(job.matName, job.slot, w, h, new Uint8Array(imgData.data.buffer));
+
+    completed++;
+    const pct = 82 + Math.round((completed / jobs.length) * 16);
+    self.postMessage({ type: 'BOOT_PROGRESS', phase: 'streaming', percent: Math.min(98, pct) });
+  };
+
+  // Parallel fetch with fast safety timeout so flaky connections never stall launch
+  const timeout = new Promise((resolve) => setTimeout(resolve, 4500));
+  await Promise.race([Promise.allSettled(jobs.map(decodeAndUpload)), timeout]);
+}
+
 async function bootPluginEngine() {
   const t0 = performance.now();
   self.postMessage({ type: 'BOOT_PROGRESS', phase: 'fetching', percent: 15 });
@@ -277,6 +344,9 @@ async function bootPluginEngine() {
         activeBackend = negotiated;
       }
     }
+
+    // Stream high-craft PBR textures (Albedo + Normal + ORM) off-main-thread into GPU mipmaps
+    await streamPbrAssetPack(activeBase, glue);
 
     self.postMessage({ type: 'BOOT_PROGRESS', phase: 'ready', percent: 100 });
     self.postMessage({

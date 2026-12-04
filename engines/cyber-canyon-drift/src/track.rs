@@ -258,12 +258,12 @@ impl CyberCanyonTrack {
                 let lat = (u * 2.0 - 1.0) * ROAD_HALF_WIDTH;
                 let crown = (1.0 - (u * 2.0 - 1.0).powi(2)) * 0.08;
                 let pos = s.pos + s.right * lat + s.up * crown;
-                vertices.push(PbrVertex {
-                    position: pos.to_array(),
-                    normal: s.up.to_array(),
-                    uv: [u, s_uv],
-                    baked_ao: ao_stops[c],
-                });
+                vertices.push(PbrVertex::new(
+                    pos.to_array(),
+                    s.up.to_array(),
+                    [u, s_uv],
+                    ao_stops[c],
+                ));
             }
         }
 
@@ -279,7 +279,9 @@ impl CyberCanyonTrack {
             }
         }
 
-        MeshData { vertices, indices }
+        let mut mesh = MeshData { vertices, indices };
+        mesh.compute_tangents();
+        mesh
     }
 
     /// Single-draw-call towering volcanic basalt canyon cliffs with 7 organic craggy tiers (material_type = 3.0).
@@ -312,12 +314,12 @@ impl CyberCanyonTrack {
 
                 for &(lat_dist, h, ao) in &profile {
                     let pos = s.pos + s.right * (side * lat_dist) + Vec3::Y * h;
-                    vertices.push(PbrVertex {
-                        position: pos.to_array(),
-                        normal: inward_n.to_array(),
-                        uv: [h * 0.04, s.s_meters * 0.04],
-                        baked_ao: ao,
-                    });
+                    vertices.push(PbrVertex::new(
+                        pos.to_array(),
+                        inward_n.to_array(),
+                        [h * 0.04, s.s_meters * 0.04],
+                        ao,
+                    ));
                 }
             }
 
@@ -340,7 +342,9 @@ impl CyberCanyonTrack {
             }
         }
 
-        MeshData { vertices, indices }
+        let mut mesh = MeshData { vertices, indices };
+        mesh.compute_tangents();
+        mesh
     }
 
     /// Glowing neon side guardrails (side = -1.0 Left Cyan, +1.0 Right Crimson-Rose).
@@ -358,24 +362,24 @@ impl CyberCanyonTrack {
             let p_top = s.pos + s.right * lat_inner + s.up * 1.15;
             let p_cap = s.pos + s.right * lat_outer + s.up * 1.15;
 
-            vertices.push(PbrVertex {
-                position: p_bot.to_array(),
-                normal: inward.to_array(),
-                uv: [0.0, s.s_meters * 0.1],
-                baked_ao: 0.72,
-            });
-            vertices.push(PbrVertex {
-                position: p_top.to_array(),
-                normal: inward.to_array(),
-                uv: [1.0, s.s_meters * 0.1],
-                baked_ao: 1.0,
-            });
-            vertices.push(PbrVertex {
-                position: p_cap.to_array(),
-                normal: s.up.to_array(),
-                uv: [1.0, s.s_meters * 0.1],
-                baked_ao: 0.95,
-            });
+            vertices.push(PbrVertex::new(
+                p_bot.to_array(),
+                inward.to_array(),
+                [0.0, s.s_meters * 0.1],
+                0.72,
+            ));
+            vertices.push(PbrVertex::new(
+                p_top.to_array(),
+                inward.to_array(),
+                [1.0, s.s_meters * 0.1],
+                1.0,
+            ));
+            vertices.push(PbrVertex::new(
+                p_cap.to_array(),
+                s.up.to_array(),
+                [1.0, s.s_meters * 0.1],
+                0.95,
+            ));
         }
 
         let stride = 3u32;
@@ -393,7 +397,9 @@ impl CyberCanyonTrack {
             }
         }
 
-        MeshData { vertices, indices }
+        let mut mesh = MeshData { vertices, indices };
+        mesh.compute_tangents();
+        mesh
     }
 
     /// Merged structural dark-titanium overhead gantries and megastructure spires framing the canyon.

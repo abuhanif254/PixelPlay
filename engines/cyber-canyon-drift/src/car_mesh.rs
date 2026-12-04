@@ -245,19 +245,21 @@ fn build_smooth_mesh(
     let mut vertices = Vec::with_capacity(positions.len());
     for i in 0..positions.len() {
         let n = normals[i].normalize_or_zero();
-        vertices.push(PbrVertex {
-            position: positions[i].to_array(),
-            normal: if n.length_squared() > 0.0001 {
+        vertices.push(PbrVertex::new(
+            positions[i].to_array(),
+            if n.length_squared() > 0.0001 {
                 n.to_array()
             } else {
                 [0.0, 1.0, 0.0]
             },
-            uv: uvs[i],
-            baked_ao: aos[i],
-        });
+            uvs[i],
+            aos[i],
+        ));
     }
 
-    MeshData { vertices, indices }
+    let mut mesh = MeshData { vertices, indices };
+    mesh.compute_tangents();
+    mesh
 }
 
 /// Builds the complete multi-material VX-09 Obsidian Viper Mk.II hyper-coupe.

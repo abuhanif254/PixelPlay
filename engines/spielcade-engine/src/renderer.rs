@@ -4,6 +4,7 @@ use wgpu::util::DeviceExt;
 
 use crate::camera::Camera;
 use crate::mesh::{MeshData, PbrVertex};
+use crate::texture::{MaterialTextureSlot, MaterialUniforms, MipKind, PbrMaterial, TextureSystem};
 
 const MAX_PARTICLE_VERTICES: usize = 7200; // 1,200 simultaneous 3D VFX quads in 1 draw call
 
@@ -25,7 +26,7 @@ pub struct FrameUniforms {
 pub struct ObjectUniforms {
     pub model: [[f32; 4]; 4],
     pub base_color: [f32; 4],
-    pub pbr_params: [f32; 4], // metallic, roughness, material_type, clearcoat
+    pub pbr_params: [f32; 4], // metallic, roughness, material_mode_hint, clearcoat
 }
 
 #[repr(C)]
@@ -55,7 +56,7 @@ impl ParticleVertex {
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct PostParams {
-    texel_dir: [f32; 4], // xy = step, z = bloom_strength, w = nitro_intensity
+    texel_dir: [f32; 4], // xy = texel size (1/w, 1/h), z = bloom_strength, w = nitro_intensity
 }
 
 pub struct GpuMesh {
@@ -66,6 +67,7 @@ pub struct GpuMesh {
 
 pub struct DrawableObject {
     pub mesh_idx: usize,
+    pub material_idx: usize,
     pub uniform_buffer: wgpu::Buffer,
     pub bind_group: wgpu::BindGroup,
     pub uniform: ObjectUniforms,
@@ -73,16 +75,18 @@ pub struct DrawableObject {
 }
 
 struct PostTargets {
+    scene_w: u32,
+    scene_h: u32,
     hdr_view: wgpu::TextureView,
-    bloom_a_view: wgpu::TextureView,
-    bloom_b_view: wgpu::TextureView,
-    bloom_w: u32,
-    bloom_h: u32,
-    bg_bright: wgpu::BindGroup,
-    bg_blur_h: wgpu::BindGroup,
-    bg_blur_v: wgpu::BindGroup,
-    bg_comp_scene: wgpu::BindGroup,
-    bg_comp_bloom: wgpu::BindGroup,
+    bloom_q_view: wgpu::TextureView,
+    bloom_e_view: wgpu::TextureView,
+    ldr_view: wgpu::TextureView,
+    bg_bright_down: wgpu::BindGroup,
+    bg_kawase_down: wgpu::BindGroup,
+    bg_kawase_up: wgpu::BindGroup,
+    bg_tonemap_scene: wgpu::BindGroup,
+    bg_tonemap_bloom: wgpu::BindGroup,
+    bg_fxaa: wgpu::BindGroup,
 }
 
 pub struct PbrRenderer {
@@ -90,6 +94,7 @@ pub struct PbrRenderer {
     pub fog_density: f32,
     pub sky_enabled: bool,
     pub bloom_strength: f32,
+    render_scale: f32,
     car_shadow_pos: Vec3,
     car_shadow_yaw: f32,
 
@@ -99,12 +104,17 @@ pub struct PbrRenderer {
     config: wgpu::SurfaceConfiguration,
     hdr_format: wgpu::TextureFormat,
 
+    texture_system: TextureSystem,
+    materials: Vec<PbrMaterial>,
+
     sky_pipeline: wgpu::RenderPipeline,
     pbr_pipeline: wgpu::RenderPipeline,
     particle_pipeline: wgpu::RenderPipeline,
-    bright_pipeline: wgpu::RenderPipeline,
-    blur_pipeline: wgpu::RenderPipeline,
-    composite_pipeline: wgpu::RenderPipeline,
+    bright_down_pipeline: wgpu::RenderPipeline,
+    kawase_down_pipeline: wgpu::RenderPipeline,
+    kawase_up_pipeline: wgpu::RenderPipeline,
+    tonemap_pipeline: wgpu::RenderPipeline,
+    fxaa_pipeline: wgpu::RenderPipeline,
 
     depth_view: wgpu::TextureView,
     frame_buffer: wgpu::Buffer,
@@ -118,9 +128,10 @@ pub struct PbrRenderer {
     post_src_layout: wgpu::BindGroupLayout,
     post_bloom_layout: wgpu::BindGroupLayout,
     bright_params_buf: wgpu::Buffer,
-    blur_h_params_buf: wgpu::Buffer,
-    blur_v_params_buf: wgpu::Buffer,
-    comp_params_buf: wgpu::Buffer,
+    kawase_down_params_buf: wgpu::Buffer,
+    kawase_up_params_buf: wgpu::Buffer,
+    tonemap_params_buf: wgpu::Buffer,
+    fxaa_params_buf: wgpu::Buffer,
     post_targets: PostTargets,
 
     meshes: Vec<GpuMesh>,
@@ -194,7 +205,7 @@ impl PbrRenderer {
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
-                    label: Some("Spielcade PBR Device"),
+                    label: Some("Spielcade Engine v2 PBR Device"),
                     required_features: wgpu::Features::empty(),
                     required_limits: limits,
                     memory_hints: wgpu::MemoryHints::Performance,
@@ -212,7 +223,7 @@ impl PbrRenderer {
             .find(|f| !f.is_srgb())
             .unwrap_or(caps.formats[0]);
 
-        // Negotiate true Rgba16Float HDR render target on WebGPU; safely fall back to Rgba8Unorm on WebGL2 if needed
+        // Negotiate true Rgba16Float HDR render target on WebGPU; safely fall back on WebGL2 if needed
         let hdr_format = if backend_label == "webgpu" {
             wgpu::TextureFormat::Rgba16Float
         } else {
@@ -243,14 +254,45 @@ impl PbrRenderer {
         };
         surface.configure(&device, &config);
 
+        let texture_system = TextureSystem::new(&device, &queue, backend_label);
+
+        // Built-in standard fallback materials (indices 0..3):
+        //   0: Standard Neutral PBR
+        //   1: Foundry Benchmark Studio Floor (shader_mode = 1.0)
+        //   2: Holographic Checkpoint Arch / Boost Pad (shader_mode = 3.0)
+        //   3: Translucent Fresnel Ghost Rival (shader_mode = 4.0)
+        let mut materials = Vec::with_capacity(12);
+        materials.push(texture_system.create_material(&device, MaterialUniforms::default()));
+        materials.push(texture_system.create_material(
+            &device,
+            MaterialUniforms {
+                emissive_flags: [1.0, 1.0, 1.0, 1.0],
+                ..Default::default()
+            },
+        ));
+        materials.push(texture_system.create_material(
+            &device,
+            MaterialUniforms {
+                emissive_flags: [1.0, 1.0, 1.0, 3.0],
+                ..Default::default()
+            },
+        ));
+        materials.push(texture_system.create_material(
+            &device,
+            MaterialUniforms {
+                emissive_flags: [1.0, 1.0, 1.0, 4.0],
+                ..Default::default()
+            },
+        ));
+
         let depth_view = Self::create_depth_view(&device, safe_w, safe_h);
 
         let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Spielcade Sky WGSL"),
+            label: Some("Spielcade Early-Z Sky WGSL"),
             source: wgpu::ShaderSource::Wgsl(include_str!("sky_shader.wgsl").into()),
         });
         let pbr_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Spielcade PBR WGSL"),
+            label: Some("Spielcade Textured Tangent PBR WGSL"),
             source: wgpu::ShaderSource::Wgsl(include_str!("pbr_shader.wgsl").into()),
         });
         let particle_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -258,7 +300,7 @@ impl PbrRenderer {
             source: wgpu::ShaderSource::Wgsl(include_str!("particle_shader.wgsl").into()),
         });
         let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Spielcade Post-Process Bloom WGSL"),
+            label: Some("Spielcade Kawase Bloom + ACES + FXAA WGSL"),
             source: wgpu::ShaderSource::Wgsl(include_str!("post_process.wgsl").into()),
         });
 
@@ -364,14 +406,14 @@ impl PbrRenderer {
             }],
         });
 
-        // 1. Stormy Twilight Skybox Pipeline (renders into HDR target)
+        // 1. Early-Z Skybox Pipeline (rendered AFTER opaque PBR with depth_compare = LessEqual!)
         let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Sky Layout"),
             bind_group_layouts: &[&frame_bind_group_layout],
             push_constant_ranges: &[],
         });
         let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Spielcade Sky Pipeline"),
+            label: Some("Spielcade Early-Z Sky Pipeline"),
             layout: Some(&sky_layout),
             vertex: wgpu::VertexState {
                 module: &sky_shader,
@@ -397,7 +439,7 @@ impl PbrRenderer {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
                 depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::Always,
+                depth_compare: wgpu::CompareFunction::LessEqual,
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -406,14 +448,18 @@ impl PbrRenderer {
             cache: None,
         });
 
-        // 2. Opaque Linear HDR PBR Pipeline
+        // 2. Opaque Textured Tangent-Space PBR Pipeline (@group(0) frame, @group(1) obj, @group(2) mat)
         let pbr_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("PBR Pipeline Layout"),
-            bind_group_layouts: &[&frame_bind_group_layout, &object_bind_group_layout],
+            label: Some("Textured PBR Pipeline Layout"),
+            bind_group_layouts: &[
+                &frame_bind_group_layout,
+                &object_bind_group_layout,
+                &texture_system.material_bind_group_layout,
+            ],
             push_constant_ranges: &[],
         });
         let pbr_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Spielcade PBR Render Pipeline"),
+            label: Some("Spielcade v2 PBR Render Pipeline"),
             layout: Some(&pbr_layout),
             vertex: wgpu::VertexState {
                 module: &pbr_shader,
@@ -449,7 +495,7 @@ impl PbrRenderer {
             cache: None,
         });
 
-        // 3. Additive HDR 3D Particle / VFX Pipeline (Sparks, Tire Spray, Light Trails, Rain)
+        // 3. Additive HDR 3D Particle / VFX Pipeline
         let particle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Spielcade Additive Particle Pipeline"),
             layout: Some(&sky_layout),
@@ -504,7 +550,7 @@ impl PbrRenderer {
             mapped_at_creation: false,
         });
 
-        // 4. Multi-Pass HDR Bloom + ACES Composite Pipelines
+        // 4. Quarter-Res Dual-Kawase Bloom + ACES Tonemap + FXAA 3.11 Pipelines
         let post_single_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Post Single Layout"),
             bind_group_layouts: &[&post_src_layout],
@@ -516,83 +562,67 @@ impl PbrRenderer {
             push_constant_ranges: &[],
         });
 
-        let bright_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Bloom Bright Extract Pipeline"),
-            layout: Some(&post_single_layout),
-            vertex: wgpu::VertexState {
-                module: &post_shader,
-                entry_point: Some("vs_fullscreen"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &post_shader,
-                entry_point: Some("fs_bright_extract"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: hdr_format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
+        let make_post = |label: &str,
+                         layout: &wgpu::PipelineLayout,
+                         entry: &str,
+                         target_format: wgpu::TextureFormat| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: &post_shader,
+                    entry_point: Some("vs_fullscreen"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &post_shader,
+                    entry_point: Some(entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: target_format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
 
-        let blur_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Bloom Separable Blur Pipeline"),
-            layout: Some(&post_single_layout),
-            vertex: wgpu::VertexState {
-                module: &post_shader,
-                entry_point: Some("vs_fullscreen"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &post_shader,
-                entry_point: Some("fs_blur"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: hdr_format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
-
-        let composite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Post ACES Composite Pipeline"),
-            layout: Some(&post_comp_layout),
-            vertex: wgpu::VertexState {
-                module: &post_shader,
-                entry_point: Some("vs_fullscreen"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &post_shader,
-                entry_point: Some("fs_composite"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: swap_format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
+        let bright_down_pipeline = make_post(
+            "Bloom Bright Down (1/4 Res)",
+            &post_single_layout,
+            "fs_bright_down",
+            hdr_format,
+        );
+        let kawase_down_pipeline = make_post(
+            "Dual-Kawase Down (1/8 Res)",
+            &post_single_layout,
+            "fs_kawase_down",
+            hdr_format,
+        );
+        let kawase_up_pipeline = make_post(
+            "Dual-Kawase Up (1/4 Res)",
+            &post_single_layout,
+            "fs_kawase_up",
+            hdr_format,
+        );
+        let tonemap_pipeline = make_post(
+            "ACES Tonemap + Luma -> LDR",
+            &post_comp_layout,
+            "fs_tonemap_aces",
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
+        let fxaa_pipeline = make_post(
+            "FXAA 3.11 -> Swapchain",
+            &post_single_layout,
+            "fs_fxaa",
+            swap_format,
+        );
 
         let post_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Post Linear Sampler"),
@@ -604,17 +634,20 @@ impl PbrRenderer {
         });
 
         let make_post_buf = |label: &str| {
-            let p = PostParams { texel_dir: [0.001, 0.001, 0.45, 0.0] };
+            let p = PostParams {
+                texel_dir: [0.001, 0.001, 0.45, 0.0],
+            };
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
                 contents: bytemuck::bytes_of(&p),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             })
         };
-        let bright_params_buf = make_post_buf("Bright Params");
-        let blur_h_params_buf = make_post_buf("Blur H Params");
-        let blur_v_params_buf = make_post_buf("Blur V Params");
-        let comp_params_buf = make_post_buf("Comp Params");
+        let bright_params_buf = make_post_buf("Bright Down Params");
+        let kawase_down_params_buf = make_post_buf("Kawase Down Params");
+        let kawase_up_params_buf = make_post_buf("Kawase Up Params");
+        let tonemap_params_buf = make_post_buf("Tonemap Params");
+        let fxaa_params_buf = make_post_buf("FXAA Params");
 
         let post_targets = Self::create_post_targets(
             &device,
@@ -622,13 +655,16 @@ impl PbrRenderer {
             hdr_format,
             safe_w,
             safe_h,
+            safe_w,
+            safe_h,
             &post_sampler,
             &post_src_layout,
             &post_bloom_layout,
             &bright_params_buf,
-            &blur_h_params_buf,
-            &blur_v_params_buf,
-            &comp_params_buf,
+            &kawase_down_params_buf,
+            &kawase_up_params_buf,
+            &tonemap_params_buf,
+            &fxaa_params_buf,
             0.46,
         );
 
@@ -637,6 +673,7 @@ impl PbrRenderer {
             fog_density: 0.032,
             sky_enabled: false,
             bloom_strength: 0.46,
+            render_scale: 1.0,
             car_shadow_pos: Vec3::new(0.0, -999.0, 0.0),
             car_shadow_yaw: 0.0,
             surface,
@@ -644,12 +681,16 @@ impl PbrRenderer {
             queue,
             config,
             hdr_format,
+            texture_system,
+            materials,
             sky_pipeline,
             pbr_pipeline,
             particle_pipeline,
-            bright_pipeline,
-            blur_pipeline,
-            composite_pipeline,
+            bright_down_pipeline,
+            kawase_down_pipeline,
+            kawase_up_pipeline,
+            tonemap_pipeline,
+            fxaa_pipeline,
             depth_view,
             frame_buffer,
             frame_bind_group,
@@ -660,9 +701,10 @@ impl PbrRenderer {
             post_src_layout,
             post_bloom_layout,
             bright_params_buf,
-            blur_h_params_buf,
-            blur_v_params_buf,
-            comp_params_buf,
+            kawase_down_params_buf,
+            kawase_up_params_buf,
+            tonemap_params_buf,
+            fxaa_params_buf,
             post_targets,
             meshes: Vec::new(),
             objects: Vec::new(),
@@ -674,18 +716,21 @@ impl PbrRenderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         hdr_format: wgpu::TextureFormat,
-        width: u32,
-        height: u32,
+        swap_w: u32,
+        swap_h: u32,
+        scene_w: u32,
+        scene_h: u32,
         sampler: &wgpu::Sampler,
         src_layout: &wgpu::BindGroupLayout,
         bloom_layout: &wgpu::BindGroupLayout,
         bright_buf: &wgpu::Buffer,
-        blur_h_buf: &wgpu::Buffer,
-        blur_v_buf: &wgpu::Buffer,
-        comp_buf: &wgpu::Buffer,
+        kawase_down_buf: &wgpu::Buffer,
+        kawase_up_buf: &wgpu::Buffer,
+        tonemap_buf: &wgpu::Buffer,
+        fxaa_buf: &wgpu::Buffer,
         bloom_strength: f32,
     ) -> PostTargets {
-        let make_rt = |label: &str, w: u32, h: u32| {
+        let make_rt = |label: &str, w: u32, h: u32, format: wgpu::TextureFormat| {
             let tex = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -696,19 +741,23 @@ impl PbrRenderer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: hdr_format,
+                format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
             tex.create_view(&wgpu::TextureViewDescriptor::default())
         };
 
-        let bloom_w = (width / 2).max(1);
-        let bloom_h = (height / 2).max(1);
+        // Quarter-res & eighth-res Dual-Kawase bloom pyramid (75% less pixel fill than half-res!)
+        let bloom_q_w = (scene_w / 4).max(1);
+        let bloom_q_h = (scene_h / 4).max(1);
+        let bloom_e_w = (scene_w / 8).max(1);
+        let bloom_e_h = (scene_h / 8).max(1);
 
-        let hdr_view = make_rt("HDR Scene RT", width, height);
-        let bloom_a_view = make_rt("Bloom A RT", bloom_w, bloom_h);
-        let bloom_b_view = make_rt("Bloom B RT", bloom_w, bloom_h);
+        let hdr_view = make_rt("HDR Scene RT", scene_w, scene_h, hdr_format);
+        let bloom_q_view = make_rt("Bloom Quarter RT", bloom_q_w, bloom_q_h, hdr_format);
+        let bloom_e_view = make_rt("Bloom Eighth RT", bloom_e_w, bloom_e_h, hdr_format);
+        let ldr_view = make_rt("LDR FXAA Input RT", swap_w, swap_h, wgpu::TextureFormat::Rgba8Unorm);
 
         let make_src_bg = |label: &str, view: &wgpu::TextureView, buf: &wgpu::Buffer| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -731,56 +780,78 @@ impl PbrRenderer {
             })
         };
 
-        let bg_bright = make_src_bg("BG Bright", &hdr_view, bright_buf);
-        let bg_blur_h = make_src_bg("BG Blur H", &bloom_a_view, blur_h_buf);
-        let bg_blur_v = make_src_bg("BG Blur V", &bloom_b_view, blur_v_buf);
-        let bg_comp_scene = make_src_bg("BG Comp Scene", &hdr_view, comp_buf);
-        let bg_comp_bloom = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("BG Comp Bloom"),
+        let bg_bright_down = make_src_bg("BG Bright Down", &hdr_view, bright_buf);
+        let bg_kawase_down = make_src_bg("BG Kawase Down", &bloom_q_view, kawase_down_buf);
+        let bg_kawase_up = make_src_bg("BG Kawase Up", &bloom_e_view, kawase_up_buf);
+        let bg_tonemap_scene = make_src_bg("BG Tonemap Scene", &hdr_view, tonemap_buf);
+        let bg_tonemap_bloom = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("BG Tonemap Bloom"),
             layout: bloom_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::TextureView(&bloom_a_view),
+                resource: wgpu::BindingResource::TextureView(&bloom_q_view),
             }],
         });
+        let bg_fxaa = make_src_bg("BG FXAA", &ldr_view, fxaa_buf);
 
-        let inv_w = 1.0 / (width.max(1) as f32);
-        let inv_h = 1.0 / (height.max(1) as f32);
-        let inv_bw = 1.0 / (bloom_w as f32);
-        let inv_bh = 1.0 / (bloom_h as f32);
+        let inv_sw = 1.0 / (scene_w.max(1) as f32);
+        let inv_sh = 1.0 / (scene_h.max(1) as f32);
+        let inv_qw = 1.0 / (bloom_q_w as f32);
+        let inv_qh = 1.0 / (bloom_q_h as f32);
+        let inv_ew = 1.0 / (bloom_e_w as f32);
+        let inv_eh = 1.0 / (bloom_e_h as f32);
+        let inv_nat_w = 1.0 / (swap_w.max(1) as f32);
+        let inv_nat_h = 1.0 / (swap_h.max(1) as f32);
 
         queue.write_buffer(
             bright_buf,
             0,
-            bytemuck::bytes_of(&PostParams { texel_dir: [inv_w, inv_h, bloom_strength, 0.0] }),
+            bytemuck::bytes_of(&PostParams {
+                texel_dir: [inv_sw, inv_sh, bloom_strength, 0.0],
+            }),
         );
         queue.write_buffer(
-            blur_h_buf,
+            kawase_down_buf,
             0,
-            bytemuck::bytes_of(&PostParams { texel_dir: [inv_bw * 1.65, 0.0, bloom_strength, 0.0] }),
+            bytemuck::bytes_of(&PostParams {
+                texel_dir: [inv_qw, inv_qh, bloom_strength, 0.0],
+            }),
         );
         queue.write_buffer(
-            blur_v_buf,
+            kawase_up_buf,
             0,
-            bytemuck::bytes_of(&PostParams { texel_dir: [0.0, inv_bh * 1.65, bloom_strength, 0.0] }),
+            bytemuck::bytes_of(&PostParams {
+                texel_dir: [inv_ew, inv_eh, bloom_strength, 0.0],
+            }),
         );
         queue.write_buffer(
-            comp_buf,
+            tonemap_buf,
             0,
-            bytemuck::bytes_of(&PostParams { texel_dir: [inv_w, inv_h, bloom_strength, 0.0] }),
+            bytemuck::bytes_of(&PostParams {
+                texel_dir: [inv_sw, inv_sh, bloom_strength, 0.0],
+            }),
+        );
+        queue.write_buffer(
+            fxaa_buf,
+            0,
+            bytemuck::bytes_of(&PostParams {
+                texel_dir: [inv_nat_w, inv_nat_h, 0.0, 0.0],
+            }),
         );
 
         PostTargets {
+            scene_w,
+            scene_h,
             hdr_view,
-            bloom_a_view,
-            bloom_b_view,
-            bloom_w,
-            bloom_h,
-            bg_bright,
-            bg_blur_h,
-            bg_blur_v,
-            bg_comp_scene,
-            bg_comp_bloom,
+            bloom_q_view,
+            bloom_e_view,
+            ldr_view,
+            bg_bright_down,
+            bg_kawase_down,
+            bg_kawase_up,
+            bg_tonemap_scene,
+            bg_tonemap_bloom,
+            bg_fxaa,
         }
     }
 
@@ -819,12 +890,118 @@ impl PbrRenderer {
         self.car_shadow_yaw = yaw_rad;
     }
 
+    pub fn active_render_scale(&self) -> f32 {
+        self.render_scale
+    }
+
+    /// Dynamically scales internal HDR scene resolution (0.70..1.0) without touching
+    /// the native swapchain — preserves crisp FXAA output while locking 60 FPS on iGPUs.
+    pub fn set_render_scale(&mut self, scale: f32) {
+        let clamped = scale.clamp(0.70, 1.0);
+        let new_scene_w = ((self.config.width as f32) * clamped).round().max(64.0) as u32;
+        let new_scene_h = ((self.config.height as f32) * clamped).round().max(64.0) as u32;
+        self.render_scale = clamped;
+        if new_scene_w == self.post_targets.scene_w && new_scene_h == self.post_targets.scene_h {
+            return;
+        }
+        self.depth_view = Self::create_depth_view(&self.device, new_scene_w, new_scene_h);
+        self.post_targets = Self::create_post_targets(
+            &self.device,
+            &self.queue,
+            self.hdr_format,
+            self.config.width,
+            self.config.height,
+            new_scene_w,
+            new_scene_h,
+            &self.post_sampler,
+            &self.post_src_layout,
+            &self.post_bloom_layout,
+            &self.bright_params_buf,
+            &self.kawase_down_params_buf,
+            &self.kawase_up_params_buf,
+            &self.tonemap_params_buf,
+            &self.fxaa_params_buf,
+            self.bloom_strength,
+        );
+    }
+
     pub fn set_particles(&mut self, vertices: &[ParticleVertex]) {
         let count = vertices.len().min(MAX_PARTICLE_VERTICES);
         self.particle_vertex_count = count as u32;
         if count > 0 {
             self.queue
                 .write_buffer(&self.particle_vb, 0, bytemuck::cast_slice(&vertices[..count]));
+        }
+    }
+
+    /// Registers a new textured PBR material with instant 1x1 fallback color & ORM texels.
+    pub fn create_material_with_fallback(
+        &mut self,
+        uniform: MaterialUniforms,
+        fallback_albedo_srgb: [u8; 4],
+        fallback_orm_rgba: [u8; 4],
+    ) -> usize {
+        let mat = self.texture_system.create_material_with_fallback(
+            &self.device,
+            &self.queue,
+            uniform,
+            fallback_albedo_srgb,
+            fallback_orm_rgba,
+        );
+        let idx = self.materials.len();
+        self.materials.push(mat);
+        idx
+    }
+
+    /// Uploads an RGBA8 texture decoded in the Web Worker to the specified material slot,
+    /// generates its full hardware GPU mipmap chain, and hot-swaps the material bind group.
+    pub fn upload_material_texture(
+        &mut self,
+        mat_idx: usize,
+        slot: MaterialTextureSlot,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<(), String> {
+        let mat = self
+            .materials
+            .get_mut(mat_idx)
+            .ok_or_else(|| format!("Invalid material index {mat_idx}"))?;
+
+        let (label, kind) = match slot {
+            MaterialTextureSlot::Albedo => ("PBR Albedo", MipKind::SrgbColor),
+            MaterialTextureSlot::Normal => ("PBR Normal", MipKind::NormalMap),
+            MaterialTextureSlot::Orm => ("PBR ORM", MipKind::LinearData),
+            MaterialTextureSlot::Emissive => ("PBR Emissive", MipKind::SrgbColor),
+        };
+
+        let gpu_tex = self.texture_system.upload_rgba8_with_mipmaps(
+            &self.device,
+            &self.queue,
+            label,
+            width,
+            height,
+            rgba,
+            kind,
+        )?;
+
+        match slot {
+            MaterialTextureSlot::Albedo => mat.albedo = Some(gpu_tex),
+            MaterialTextureSlot::Normal => mat.normal = Some(gpu_tex),
+            MaterialTextureSlot::Orm => mat.orm = Some(gpu_tex),
+            MaterialTextureSlot::Emissive => mat.emissive = Some(gpu_tex),
+        }
+
+        self.texture_system
+            .rebuild_material_bind_group(&self.device, mat);
+        Ok(())
+    }
+
+    pub fn set_object_material(&mut self, obj_idx: usize, mat_idx: usize) {
+        if mat_idx < self.materials.len() {
+            if let Some(obj) = self.objects.get_mut(obj_idx) {
+                obj.material_idx = mat_idx;
+            }
         }
     }
 
@@ -883,10 +1060,47 @@ impl PbrRenderer {
         material_type: f32,
         clearcoat: f32,
     ) -> usize {
+        // Map legacy procedural material hints to built-in default material slots
+        let default_mat = if material_type > 0.5 && material_type < 1.5 {
+            1 // Foundry studio floor
+        } else if material_type > 3.5 && material_type < 4.5 {
+            2 // Holographic arch / boost pad
+        } else if material_type > 4.5 && material_type < 5.5 {
+            3 // Fresnel ghost rival
+        } else {
+            0 // Standard PBR
+        };
+        self.add_object_with_material(
+            mesh_idx,
+            default_mat,
+            model,
+            base_color,
+            metallic,
+            roughness,
+            clearcoat,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_object_with_material(
+        &mut self,
+        mesh_idx: usize,
+        material_idx: usize,
+        model: Mat4,
+        base_color: [f32; 4],
+        metallic: f32,
+        roughness: f32,
+        clearcoat: f32,
+    ) -> usize {
+        let safe_mat = if material_idx < self.materials.len() {
+            material_idx
+        } else {
+            0
+        };
         let uniform = ObjectUniforms {
             model: model.to_cols_array_2d(),
             base_color,
-            pbr_params: [metallic, roughness, material_type, clearcoat],
+            pbr_params: [metallic, roughness, 0.0, clearcoat],
         };
         let uniform_buffer = self
             .device
@@ -906,6 +1120,7 @@ impl PbrRenderer {
         let idx = self.objects.len();
         self.objects.push(DrawableObject {
             mesh_idx,
+            material_idx: safe_mat,
             uniform_buffer,
             bind_group,
             uniform,
@@ -954,20 +1169,26 @@ impl PbrRenderer {
         self.config.width = safe_w;
         self.config.height = safe_h;
         self.surface.configure(&self.device, &self.config);
-        self.depth_view = Self::create_depth_view(&self.device, safe_w, safe_h);
+
+        let scene_w = ((safe_w as f32) * self.render_scale).round().max(64.0) as u32;
+        let scene_h = ((safe_h as f32) * self.render_scale).round().max(64.0) as u32;
+        self.depth_view = Self::create_depth_view(&self.device, scene_w, scene_h);
         self.post_targets = Self::create_post_targets(
             &self.device,
             &self.queue,
             self.hdr_format,
             safe_w,
             safe_h,
+            scene_w,
+            scene_h,
             &self.post_sampler,
             &self.post_src_layout,
             &self.post_bloom_layout,
             &self.bright_params_buf,
-            &self.blur_h_params_buf,
-            &self.blur_v_params_buf,
-            &self.comp_params_buf,
+            &self.kawase_down_params_buf,
+            &self.kawase_up_params_buf,
+            &self.tonemap_params_buf,
+            &self.fxaa_params_buf,
             self.bloom_strength,
         );
     }
@@ -1035,14 +1256,13 @@ impl PbrRenderer {
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniform));
 
-        // Update composite post params with live nitro intensity & bloom strength
-        let inv_w = 1.0 / (self.config.width.max(1) as f32);
-        let inv_h = 1.0 / (self.config.height.max(1) as f32);
+        let inv_sw = 1.0 / (self.post_targets.scene_w.max(1) as f32);
+        let inv_sh = 1.0 / (self.post_targets.scene_h.max(1) as f32);
         self.queue.write_buffer(
-            &self.comp_params_buf,
+            &self.tonemap_params_buf,
             0,
             bytemuck::bytes_of(&PostParams {
-                texel_dir: [inv_w, inv_h, self.bloom_strength, nitro_intensity.clamp(0.0, 1.0)],
+                texel_dir: [inv_sw, inv_sh, self.bloom_strength, nitro_intensity.clamp(0.0, 1.0)],
             }),
         );
 
@@ -1061,10 +1281,10 @@ impl PbrRenderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Spielcade HDR Frame Encoder"),
+                label: Some("Spielcade Engine v2 HDR Frame Encoder"),
             });
 
-        // PASS 1: Main 3D Scene (Sky + Opaque PBR + Additive HDR Particles) -> Offscreen HDR Target
+        // PASS 1: Opaque Textured PBR -> Early-Z Skybox -> Additive HDR VFX -> Offscreen HDR Target
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Spielcade HDR Scene Pass"),
@@ -1093,12 +1313,7 @@ impl PbrRenderer {
                 occlusion_query_set: None,
             });
 
-            if self.sky_enabled {
-                pass.set_pipeline(&self.sky_pipeline);
-                pass.set_bind_group(0, &self.frame_bind_group, &[]);
-                pass.draw(0..3, 0..1);
-            }
-
+            // 1a. Draw all opaque textured PBR meshes first to populate depth buffer for Early-Z!
             pass.set_pipeline(&self.pbr_pipeline);
             pass.set_bind_group(0, &self.frame_bind_group, &[]);
             for obj in &self.objects {
@@ -1106,12 +1321,22 @@ impl PbrRenderer {
                     continue;
                 }
                 let mesh = &self.meshes[obj.mesh_idx];
+                let mat = &self.materials[obj.material_idx];
                 pass.set_bind_group(1, &obj.bind_group, &[]);
+                pass.set_bind_group(2, &mat.bind_group, &[]);
                 pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                 pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
 
+            // 1b. Early-Z Skybox (only shades visible sky pixels — ~80% pixels rejected by GPU depth!)
+            if self.sky_enabled {
+                pass.set_pipeline(&self.sky_pipeline);
+                pass.set_bind_group(0, &self.frame_bind_group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+
+            // 1c. Additive HDR 3D Particles (Sparks, Wet Tire Spray, Tail Trails, Rain)
             if self.particle_vertex_count > 0 {
                 pass.set_pipeline(&self.particle_pipeline);
                 pass.set_bind_group(0, &self.frame_bind_group, &[]);
@@ -1120,12 +1345,12 @@ impl PbrRenderer {
             }
         }
 
-        // PASS 2: Bloom Bright-Pass Extract -> Half-Res Bloom A
+        // PASS 2: Bloom Bright-Pass Extract + Box Downsample -> 1/4 Res Bloom Q
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Bloom Bright Extract Pass"),
+                label: Some("Bloom Bright Down Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.post_targets.bloom_a_view,
+                    view: &self.post_targets.bloom_q_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
@@ -1136,17 +1361,17 @@ impl PbrRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.bright_pipeline);
-            pass.set_bind_group(0, &self.post_targets.bg_bright, &[]);
+            pass.set_pipeline(&self.bright_down_pipeline);
+            pass.set_bind_group(0, &self.post_targets.bg_bright_down, &[]);
             pass.draw(0..3, 0..1);
         }
 
-        // PASS 3: Horizontal Separable Blur (Bloom A -> Bloom B)
+        // PASS 3: Dual-Kawase Downsample (1/4 Res -> 1/8 Res)
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Bloom Blur H Pass"),
+                label: Some("Kawase Down Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.post_targets.bloom_b_view,
+                    view: &self.post_targets.bloom_e_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
@@ -1157,17 +1382,17 @@ impl PbrRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.blur_pipeline);
-            pass.set_bind_group(0, &self.post_targets.bg_blur_h, &[]);
+            pass.set_pipeline(&self.kawase_down_pipeline);
+            pass.set_bind_group(0, &self.post_targets.bg_kawase_down, &[]);
             pass.draw(0..3, 0..1);
         }
 
-        // PASS 4: Vertical Separable Blur (Bloom B -> Bloom A)
+        // PASS 4: Dual-Kawase Tent Upsample (1/8 Res -> 1/4 Res)
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Bloom Blur V Pass"),
+                label: Some("Kawase Up Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.post_targets.bloom_a_view,
+                    view: &self.post_targets.bloom_q_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
@@ -1178,15 +1403,37 @@ impl PbrRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.blur_pipeline);
-            pass.set_bind_group(0, &self.post_targets.bg_blur_v, &[]);
+            pass.set_pipeline(&self.kawase_up_pipeline);
+            pass.set_bind_group(0, &self.post_targets.bg_kawase_up, &[]);
             pass.draw(0..3, 0..1);
         }
 
-        // PASS 5: Final HDR + Bloom + Nitro Vignette + ACES Filmic -> Swapchain
+        // PASS 5: HDR + Bloom + ACES Filmic + Luma Pack -> Native-Res LDR Target
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Post ACES Composite Pass"),
+                label: Some("ACES Tonemap Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.post_targets.ldr_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.tonemap_pipeline);
+            pass.set_bind_group(0, &self.post_targets.bg_tonemap_scene, &[]);
+            pass.set_bind_group(1, &self.post_targets.bg_tonemap_bloom, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        // PASS 6: FXAA 3.11 Edge Smoothing -> Swapchain
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("FXAA 3.11 Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &swap_view,
                     resolve_target: None,
@@ -1199,13 +1446,11 @@ impl PbrRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            pass.set_pipeline(&self.composite_pipeline);
-            pass.set_bind_group(0, &self.post_targets.bg_comp_scene, &[]);
-            pass.set_bind_group(1, &self.post_targets.bg_comp_bloom, &[]);
+            pass.set_pipeline(&self.fxaa_pipeline);
+            pass.set_bind_group(0, &self.post_targets.bg_fxaa, &[]);
             pass.draw(0..3, 0..1);
         }
 
-        let _ = (self.post_targets.bloom_w, self.post_targets.bloom_h);
         self.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
     }

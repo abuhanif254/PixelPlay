@@ -1,7 +1,7 @@
-//! Zero-Bloat Binary glTF 2.0 (`.glb`) Mesh Loader for Spielcade Engine
+//! Zero-Bloat Binary glTF 2.0 (`.glb`) Mesh Loader for Spielcade Engine v2.0
 //!
 //! Decodes standard `.glb` assets exported from Blender / `gltfpack` directly into
-//! `MeshData` (`PbrVertex` + `u32` indices) with zero external JSON parser bloat.
+//! `MeshData` (`PbrVertex` with MikkTSpace tangents + dual UV/AO + `u32` indices).
 
 use glam::Vec3;
 
@@ -27,6 +27,7 @@ struct Accessor {
 }
 
 /// Parses the first triangle mesh primitive from a binary `.glb` buffer into `MeshData`.
+/// Preserves exported `TANGENT` attributes when present, or auto-computes orthogonal tangents.
 pub fn load_glb_first_mesh(bytes: &[u8]) -> Result<MeshData, String> {
     if bytes.len() < 20 {
         return Err("GLB buffer too short".to_string());
@@ -67,15 +68,26 @@ pub fn load_glb_first_mesh(bytes: &[u8]) -> Result<MeshData, String> {
     let pos_acc = extract_named_int(json, "\"POSITION\"")
         .ok_or_else(|| "GLB missing POSITION attribute".to_string())?;
     let norm_acc = extract_named_int(json, "\"NORMAL\"");
+    let tan_acc = extract_named_int(json, "\"TANGENT\"");
     let uv_acc = extract_named_int(json, "\"TEXCOORD_0\"");
+    let uv1_acc = extract_named_int(json, "\"TEXCOORD_1\"");
     let idx_acc = extract_named_int(json, "\"indices\"");
 
-    let positions = read_vec3_accessor(bin, &views, *accessors.get(pos_acc).ok_or("Bad POSITION accessor")?)?;
+    let positions =
+        read_vec3_accessor(bin, &views, *accessors.get(pos_acc).ok_or("Bad POSITION accessor")?)?;
     let normals = match norm_acc.and_then(|i| accessors.get(i)) {
         Some(acc) => read_vec3_accessor(bin, &views, *acc).unwrap_or_default(),
         None => Vec::new(),
     };
+    let tangents = match tan_acc.and_then(|i| accessors.get(i)) {
+        Some(acc) => read_vec4_accessor(bin, &views, *acc).unwrap_or_default(),
+        None => Vec::new(),
+    };
     let uvs = match uv_acc.and_then(|i| accessors.get(i)) {
+        Some(acc) => read_vec2_accessor(bin, &views, *acc).unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let uv1s = match uv1_acc.and_then(|i| accessors.get(i)) {
         Some(acc) => read_vec2_accessor(bin, &views, *acc).unwrap_or_default(),
         None => Vec::new(),
     };
@@ -85,7 +97,6 @@ pub fn load_glb_first_mesh(bytes: &[u8]) -> Result<MeshData, String> {
         None => (0..positions.len() as u32).collect(),
     };
 
-    // Compute smooth vertex normals automatically if omitted by exporter
     let final_normals = if normals.len() == positions.len() {
         normals
     } else {
@@ -100,6 +111,7 @@ pub fn load_glb_first_mesh(bytes: &[u8]) -> Result<MeshData, String> {
     }
     let y_span = (max_y - min_y).max(0.01);
 
+    let has_authored_tangents = tangents.len() == positions.len();
     let mut vertices = Vec::with_capacity(positions.len());
     for i in 0..positions.len() {
         let p = positions[i];
@@ -107,15 +119,26 @@ pub fn load_glb_first_mesh(bytes: &[u8]) -> Result<MeshData, String> {
         let uv = uvs.get(i).copied().unwrap_or([0.0, 0.0]);
         let height_norm = ((p[1] - min_y) / y_span).clamp(0.0, 1.0);
         let baked_ao = 0.52 + 0.48 * height_norm;
+        let uv1_ao = uv1s.get(i).copied().unwrap_or([baked_ao, 0.0]);
+        let tangent = if has_authored_tangents {
+            tangents[i]
+        } else {
+            [1.0, 0.0, 0.0, 1.0]
+        };
         vertices.push(PbrVertex {
             position: p,
             normal: n,
+            tangent,
             uv,
-            baked_ao,
+            uv1_ao,
         });
     }
 
-    Ok(MeshData { vertices, indices })
+    let mut mesh = MeshData { vertices, indices };
+    if !has_authored_tangents {
+        mesh.compute_tangents();
+    }
+    Ok(mesh)
 }
 
 fn compute_smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
@@ -158,6 +181,26 @@ fn read_u16_le(b: &[u8], off: usize) -> u16 {
     u16::from_le_bytes([b[off], b[off + 1]])
 }
 
+fn read_vec4_accessor(bin: &[u8], views: &[BufferView], acc: Accessor) -> Result<Vec<[f32; 4]>, String> {
+    let bv = views.get(acc.buffer_view).ok_or("Missing bufferView")?;
+    let stride = if bv.byte_stride > 0 { bv.byte_stride } else { 16 };
+    let base = bv.byte_offset + acc.byte_offset;
+    let mut out = Vec::with_capacity(acc.count);
+    for i in 0..acc.count {
+        let p = base + i * stride;
+        if p + 16 > bin.len() || p + 16 > bv.byte_offset + bv.byte_length {
+            break;
+        }
+        out.push([
+            read_f32_le(bin, p),
+            read_f32_le(bin, p + 4),
+            read_f32_le(bin, p + 8),
+            read_f32_le(bin, p + 12),
+        ]);
+    }
+    Ok(out)
+}
+
 fn read_vec3_accessor(bin: &[u8], views: &[BufferView], acc: Accessor) -> Result<Vec<[f32; 3]>, String> {
     let bv = views.get(acc.buffer_view).ok_or("Missing bufferView")?;
     let stride = if bv.byte_stride > 0 { bv.byte_stride } else { 12 };
@@ -194,7 +237,6 @@ fn read_index_accessor(bin: &[u8], views: &[BufferView], acc: Accessor) -> Resul
     let mut out = Vec::with_capacity(acc.count);
     match acc.component_type {
         5123 => {
-            // UNSIGNED_SHORT
             for i in 0..acc.count {
                 let p = base + i * 2;
                 if p + 2 <= bin.len() {
@@ -203,7 +245,6 @@ fn read_index_accessor(bin: &[u8], views: &[BufferView], acc: Accessor) -> Resul
             }
         }
         5125 => {
-            // UNSIGNED_INT
             for i in 0..acc.count {
                 let p = base + i * 4;
                 if p + 4 <= bin.len() {
@@ -212,7 +253,6 @@ fn read_index_accessor(bin: &[u8], views: &[BufferView], acc: Accessor) -> Resul
             }
         }
         5121 => {
-            // UNSIGNED_BYTE
             for i in 0..acc.count {
                 let p = base + i;
                 if p < bin.len() {

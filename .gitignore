@@ -13,6 +13,7 @@ coverage
 out/
 build
 dist/
+assets-raw/
 engines/target/
 apps/web/public/wasm-local/
 
