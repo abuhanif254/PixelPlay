@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "slug": "cyber-canyon-drift",
+  "title": "Cyber-Canyon Drift",
+  "category": "3D Racing",
+  "status": "active",
+  "developer": "Spielcade Studio",
+  "releaseDate": "2026-12-04",
+  "aspectRatio": "16:9",
+  "orientation": "landscape",
+  "coverImage": "/games/cyber-canyon-drift/cover.webp",
+  "screenshots": [
+    "/games/cyber-canyon-drift/cover.webp"
+  ],
+  "tags": [
+    "3D Racing",
+    "Drift",
+    "WebGPU",
+    "Rust",
+    "Time-Trial",
+    "60FPS",
+    "Ghost Racing"
+  ],
+  "keyboardControls": {
+    "W / ↑": "Accelerate",
+    "S / ↓": "Brake / Reverse",
+    "A / D or ← / →": "Precision Steer",
+    "Space": "Initiate & Hold Drift",
+    "Shift": "Nitro Overdrive",
+    "C": "Switch Camera View",
+    "R": "Instant Run Restart",
+    "Esc": "Pause / Resume"
+  },
+  "gamepadControls": {
+    "RT / LT": "Throttle / Brake",
+    "Left Stick": "Analog Steering",
+    "A / X": "Hold Drift",
+    "B / RB": "Nitro Overdrive"
+  },
+  "touchControls": {
+    "◀ / ▶": "Left / Right Steering",
+    "GAS": "Full Throttle",
+    "DRIFT": "Initiate Rear Slip",
+    "NITRO": "Engage Overdrive"
+  },
+  "theme": {
+    "accent": "#00E5FF",
+    "accentGlow": "rgba(0, 229, 255, 0.35)"
+  },
+  "runtime": {
+    "engine": "rust-wgpu",
+    "wasmVersion": "0.1.0",
+    "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
+    "wasmEntrypoint": "game.wasm",
+    "jsGlueEntrypoint": "game.js",
+    "webgl2WasmEntrypoint": "game_webgl2.wasm",
+    "webgl2JsGlue": "game_webgl2.js",
+    "bootstrapBudgetKb": 1536,
+    "isolationMode": "offscreen-worker",
+    "supportsWebGpu": true,
+    "supportsWebGl2Fallback": true,
+    "requiresPointerLock": false,
+    "supportsGamepad": true,
+    "targetFps": 60
+  },
+  "antiCheat": {
+    "scoreMode": "higher-is-better",
+    "minRunDurationMs": 15000,
+    "maxScorePerSecond": 2500,
+    "maxAbsoluteScore": 250000
+  },
+  "editorial": {
+    "tagline": "Monsoon wet-asphalt 3D drift time-trial powered by Rust, WebAssembly & WebGPU. Chase holographic ghosts at 60 FPS.",
+    "lore": "Loaded from content/lore.md",
+    "mechanics": "Loaded from content/mechanics.md",
+    "tips": [
+      "Initiate drifts early before apex entry with Space to build a 4.0x multiplier while recharging Nitro Overdrive.",
+      "Straighten your nose cleanly after each corner to bank your unbanked drift chain before risking a high-speed barrier scrape.",
+      "Save Nitro Overdrive for straight exits and chain it directly across the 6 glowing razor-lime Apex Boost Pads.",
+      "Press C to test Low Drift Cam or Hood Cam — Hood Cam offers the sharpest sightlines for clipping Sector 4-6 hairpins.",
+      "Hit R anytime after a mistake for a zero-latency reset against your translucent holographic Ghost Rival."
+    ],
+    "changelog": [
+      {
+        "version": "0.1.0",
+        "date": "2026-12-04",
+        "notes": [
+          "Flagship 1.0 launch of Cyber-Canyon Drift on Spielcade's custom Rust + wgpu 3D PBR core.",
+          "1.8 km monsoon wet-asphalt circuit with dynamic rain-puddle specular reflections, 12 holographic sector gates, and 6 apex boost pads.",
+          "Added VX-09 Obsidian Viper hyper-coupe with animated steering wheels, brake/drift lighting, and twin Nitro Overdrive exhaust plumes.",
+          "Launched Holographic Ghost Rival system (built-in Studio Par Ghost + Supabase Cloud Save Personal Best replay) and zero-download WebAudio synth engine."
+        ]
+      }
+    ]
+  }
+}

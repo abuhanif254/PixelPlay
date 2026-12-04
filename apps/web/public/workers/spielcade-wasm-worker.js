@@ -201,14 +201,39 @@ async function bootPluginEngine() {
 
     const jsUrl = `${base}/v${version}/${jsFile}`;
     const wasmUrl = `${base}/v${version}/${wasmFile}`;
+    const isLocalDev =
+      typeof self !== 'undefined' &&
+      self.location &&
+      (self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1');
 
     self.postMessage({ type: 'BOOT_PROGRESS', phase: 'compiling', percent: 45 });
 
-    // Dynamic ESM import of compiled Rust (wasm-bindgen) or C++ (Emscripten) module glue
-    const glue = await import(/* webpackIgnore: true */ jsUrl);
-    const wasmResponse = await fetch(wasmUrl, { credentials: 'omit', mode: 'cors' });
-    if (!wasmResponse.ok) {
-      throw new Error(`Failed to stream WASM binary (${wasmResponse.status}): ${wasmUrl}`);
+    // Dynamic ESM import of compiled Rust (wasm-bindgen) or C++ (Emscripten) module glue.
+    // On localhost dev, falls back to `/wasm-local/<slug>/v<version>` if R2 isn't published yet.
+    let glue;
+    let wasmResponse;
+    let activeBase = `${base}/v${version}`;
+    try {
+      glue = await import(/* webpackIgnore: true */ jsUrl);
+      wasmResponse = await fetch(wasmUrl, { credentials: 'omit', mode: 'cors' });
+      if (!wasmResponse.ok) {
+        throw new Error(`HTTP ${wasmResponse.status}`);
+      }
+    } catch (primaryErr) {
+      if (!isLocalDev) {
+        throw new Error(
+          `Failed to stream WASM runtime (${wasmUrl}): ${
+            primaryErr instanceof Error ? primaryErr.message : String(primaryErr)
+          }`
+        );
+      }
+      const localBase = `/wasm-local/${manifest.slug}/v${version}`;
+      activeBase = localBase;
+      glue = await import(/* webpackIgnore: true */ `${localBase}/${jsFile}`);
+      wasmResponse = await fetch(`${localBase}/${wasmFile}`);
+      if (!wasmResponse.ok) {
+        throw new Error(`Failed to stream local WASM binary (${wasmResponse.status}): ${localBase}/${wasmFile}`);
+      }
     }
 
     const wasmBytes = Number(wasmResponse.headers.get('content-length') || 0);
@@ -224,6 +249,12 @@ async function bootPluginEngine() {
         self.postMessage({ type: 'RUN_COMPLETE', payload });
       } else if (eventType === 'ACHIEVEMENT_UNLOCK') {
         self.postMessage({ type: 'ACHIEVEMENT_UNLOCK', ...payload });
+      } else if (eventType === 'SAVE_REQUEST' && payload?.slotKey && payload?.payload) {
+        self.postMessage({
+          type: 'SAVE_REQUEST',
+          slotKey: payload.slotKey,
+          payload: payload.payload,
+        });
       }
     };
 
@@ -238,7 +269,7 @@ async function bootPluginEngine() {
           dpr,
           runSeed,
           backend,
-          assetBase: `${base}/v${version}`,
+          assetBase: activeBase,
         },
         onEngineEvent
       );
@@ -366,6 +397,12 @@ self.onmessage = async (event) => {
     case 'SET_AUDIO':
       if (activeModule?.spielcade_set_audio) {
         activeModule.spielcade_set_audio(msg.muted, msg.volume);
+      }
+      break;
+
+    case 'LOAD_SAVE_RESPONSE':
+      if (msg.payload && activeModule?.spielcade_load_save) {
+        activeModule.spielcade_load_save(msg.slotKey, msg.payload);
       }
       break;
 

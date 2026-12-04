@@ -4,6 +4,7 @@ members = [
   "spielcade-abi",
   "spielcade-engine",
   "foundry-benchmark",
+  "cyber-canyon-drift",
 ]
 
 [workspace.package]

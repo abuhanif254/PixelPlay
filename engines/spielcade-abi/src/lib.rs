@@ -71,6 +71,22 @@ impl InputState {
     }
 
     #[inline]
+    pub fn set_gamepad(&mut self, steer: f32, throttle: f32, drift: bool, boost: bool) {
+        self.steer_axis = steer.clamp(-1.0, 1.0);
+        self.throttle_axis = throttle.clamp(-1.0, 1.0);
+        if drift {
+            self.bits |= Self::KEY_DRIFT;
+        } else {
+            self.bits &= !Self::KEY_DRIFT;
+        }
+        if boost {
+            self.bits |= Self::KEY_BOOST;
+        } else {
+            self.bits &= !Self::KEY_BOOST;
+        }
+    }
+
+    #[inline]
     pub fn consume_pointer_delta(&mut self) -> (f32, f32) {
         let out = (self.pointer_dx, self.pointer_dy);
         self.pointer_dx = 0.0;

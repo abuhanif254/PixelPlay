@@ -1,0 +1,26 @@
+[package]
+name = "cyber-canyon-drift"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Spielcade 2.0 Flagship #1 — Cyber-Canyon Drift 3D Wet-Asphalt Time-Trial (Rust + wgpu -> WASM)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["webgpu"]
+webgpu = ["spielcade-engine/webgpu"]
+webgl-fallback = ["spielcade-engine/webgl-fallback"]
+
+[dependencies]
+glam = { workspace = true }
+spielcade-engine = { path = "../spielcade-engine", default-features = false }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = [
+  "OffscreenCanvas",
+  "HtmlCanvasElement",
+  "Performance",
+] }

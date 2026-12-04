@@ -113,6 +113,14 @@ export interface TelemetryFrame {
   lapTimeMs?: number;
   speedKmh?: number;
   driftMultiplier?: number;
+  lap?: number;
+  totalLaps?: number;
+  checkpoints?: number;
+  totalCheckpoints?: number;
+  nitroPct?: number;
+  driftScore?: number;
+  isDrifting?: boolean;
+  isBoosting?: boolean;
   backend: RenderBackend;
   vramMb?: number;
   state: 'booting' | 'ready' | 'playing' | 'paused' | 'finished';

@@ -12,7 +12,10 @@ export async function GET(
   context: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await context.params;
-  const slotKey = request.nextUrl.searchParams.get('slot') || 'primary';
+  const slotKey =
+    request.nextUrl.searchParams.get('slot') ||
+    request.nextUrl.searchParams.get('slotKey') ||
+    'primary';
 
   const supabase = await createClient();
   const {

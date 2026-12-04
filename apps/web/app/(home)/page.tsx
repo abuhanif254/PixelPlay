@@ -118,7 +118,19 @@ export default async function HomePage() {
             {/* Right Flagship Telemetry Card */}
             <div className="lg:col-span-5">
               <div className="obsidian-panel rounded-2xl p-6 sm:p-7 relative overflow-hidden">
-                <div className="flex items-center justify-between mb-5">
+                {featuredManifest?.coverImage && (
+                  <div className="relative aspect-video rounded-xl overflow-hidden mb-5 border border-white/10 bg-[#06070B]">
+                    <img
+                      src={featuredManifest.coverImage}
+                      alt={featuredManifest.title}
+                      fetchPriority="high"
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#06070B]/80 via-transparent to-transparent" />
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between mb-4">
                   <span className="text-[11px] font-mono uppercase tracking-widest text-[#00E5FF]">
                     {featuredManifest ? 'Featured Release' : 'Flagship #1 • In Foundry'}
                   </span>

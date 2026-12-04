@@ -27,6 +27,16 @@ import {
   SpielcadeHostBridge,
   type VerifiedSubmissionResult,
 } from '@/lib/wasm/spielcade-host-bridge';
+import { SpielcadeSynthAudio } from '@/lib/audio/spielcade-synth-audio';
+
+function formatRunClock(ms?: number): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '00:00.0';
+  const totalSec = Math.max(0, ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = Math.floor(totalSec % 60);
+  const tenths = Math.floor((totalSec * 10) % 10);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
 
 interface WasmGameHostProps {
   manifest: GamePluginManifest;
@@ -46,6 +56,7 @@ export default function WasmGameHost({
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const bridgeRef = useRef<SpielcadeHostBridge | null>(null);
+  const audioRef = useRef<SpielcadeSynthAudio | null>(null);
 
   const [phase, setPhase] = useState<'idle' | 'booting' | 'playing' | 'paused' | 'finished' | 'error'>('idle');
   const [bootStep, setBootStep] = useState<{ label: string; percent: number }>({
@@ -74,10 +85,19 @@ export default function WasmGameHost({
       bridgeRef.current.destroy();
       bridgeRef.current = null;
     }
+    if (audioRef.current) {
+      audioRef.current.destroy();
+      audioRef.current = null;
+    }
   }, []);
 
   const launchEngine = useCallback(async () => {
     cleanupBridge();
+    const synth = new SpielcadeSynthAudio();
+    synth.setMuted(isMuted);
+    synth.start();
+    audioRef.current = synth;
+
     setErrorState(null);
     setLastRun(null);
     setPhase('booting');
@@ -108,6 +128,7 @@ export default function WasmGameHost({
       },
       onTelemetry: (frame) => {
         setTelemetry(frame);
+        audioRef.current?.update(frame);
         onTelemetry?.(frame);
       },
       onRunComplete: (payload, verification) => {
@@ -124,7 +145,7 @@ export default function WasmGameHost({
 
     bridgeRef.current = bridge;
     await bridge.mount(canvas);
-  }, [cleanupBridge, manifest, onRunVerified, onTelemetry]);
+  }, [cleanupBridge, isMuted, manifest, onRunVerified, onTelemetry]);
 
   const handleRestart = useCallback(async () => {
     if (phase === 'error' || !bridgeRef.current) {
@@ -141,9 +162,11 @@ export default function WasmGameHost({
     if (!bridgeRef.current) return;
     if (phase === 'playing') {
       bridgeRef.current.send({ type: 'PAUSE' });
+      audioRef.current?.setPaused(true);
       setPhase('paused');
     } else if (phase === 'paused') {
       bridgeRef.current.send({ type: 'RESUME' });
+      audioRef.current?.setPaused(false);
       setPhase('playing');
     }
   }, [phase]);
@@ -151,6 +174,7 @@ export default function WasmGameHost({
   const toggleMute = useCallback(() => {
     setIsMuted((prev) => {
       const next = !prev;
+      audioRef.current?.setMuted(next);
       bridgeRef.current?.send({ type: 'SET_AUDIO', muted: next, volume: next ? 0 : 1 });
       return next;
     });
@@ -252,6 +276,26 @@ export default function WasmGameHost({
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [phase, handleRestart, onToggleTheater, toggleFullscreen, togglePause]);
+
+  // Gamepad API polling when a controller is connected
+  useEffect(() => {
+    if (phase !== 'playing' || !manifest.runtime.supportsGamepad) return;
+    let raf = 0;
+    const poll = () => {
+      const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+      const pad = pads?.[0];
+      if (pad && bridgeRef.current) {
+        bridgeRef.current.send({
+          type: 'INPUT_GAMEPAD',
+          axes: Array.from(pad.axes),
+          buttons: pad.buttons.map((b) => b.value),
+        });
+      }
+      raf = requestAnimationFrame(poll);
+    };
+    raf = requestAnimationFrame(poll);
+    return () => cancelAnimationFrame(raf);
+  }, [manifest.runtime.supportsGamepad, phase]);
 
   // Cleanup worker on unmount
   useEffect(() => cleanupBridge, [cleanupBridge]);
@@ -373,34 +417,158 @@ export default function WasmGameHost({
 
       {/* LIVE TELEMETRY HUD OVERLAY */}
       {(phase === 'playing' || phase === 'paused') && showHud && telemetry && (
-        <div className="absolute top-3 left-3 right-3 flex items-start justify-between pointer-events-none">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#06070B]/80 backdrop-blur-md border border-white/10 font-mono text-[11px] tabular-nums">
-            <span className="text-emerald-400 font-bold">{telemetry.fps} FPS</span>
-            <span className="text-zinc-600">|</span>
-            <span className="text-zinc-300">{telemetry.frameTimeMs}ms</span>
-            <span className="text-zinc-600">|</span>
-            <span className="uppercase text-zinc-400">{backendInfo?.backend || telemetry.backend}</span>
-            {backendInfo && (
-              <>
-                <span className="text-zinc-600">|</span>
-                <span className="text-zinc-400">TTFF {backendInfo.bootTimeMs}ms</span>
-              </>
-            )}
-          </div>
+        <>
+          <div className="absolute top-3 left-3 right-3 flex items-start justify-between gap-2 pointer-events-none">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg bg-[#06070B]/80 backdrop-blur-md border border-white/10 font-mono text-[11px] tabular-nums">
+              <span className="text-emerald-400 font-bold">{telemetry.fps} FPS</span>
+              <span className="text-zinc-600">|</span>
+              <span className="text-zinc-300">{telemetry.frameTimeMs}ms</span>
+              <span className="text-zinc-600">|</span>
+              <span className="uppercase text-zinc-400">{backendInfo?.backend || telemetry.backend}</span>
+              {typeof telemetry.lap === 'number' && typeof telemetry.totalLaps === 'number' && (
+                <>
+                  <span className="text-zinc-600">|</span>
+                  <span className="text-white font-bold">
+                    LAP {telemetry.lap}/{telemetry.totalLaps}
+                  </span>
+                </>
+              )}
+              {typeof telemetry.lapTimeMs === 'number' && (
+                <>
+                  <span className="text-zinc-600">|</span>
+                  <span className="text-cyan-300">{formatRunClock(telemetry.lapTimeMs)}</span>
+                </>
+              )}
+            </div>
 
-          <div className="flex items-center gap-3 px-3.5 py-1.5 rounded-lg bg-[#06070B]/80 backdrop-blur-md border border-white/10 font-mono tabular-nums">
-            {typeof telemetry.speedKmh === 'number' && (
+            <div className="flex items-center gap-3 px-3.5 py-1.5 rounded-lg bg-[#06070B]/80 backdrop-blur-md border border-white/10 font-mono tabular-nums">
+              {typeof telemetry.speedKmh === 'number' && (
+                <div className="text-right">
+                  <div className="text-[10px] uppercase text-zinc-500">Speed</div>
+                  <div className="text-sm font-bold text-white">{telemetry.speedKmh} KM/H</div>
+                </div>
+              )}
               <div className="text-right">
-                <div className="text-[10px] uppercase text-zinc-500">Speed</div>
-                <div className="text-sm font-bold text-white">{telemetry.speedKmh} KM/H</div>
-              </div>
-            )}
-            <div className="text-right">
-              <div className="text-[10px] uppercase text-zinc-500">Score</div>
-              <div className="text-sm font-bold" style={{ color: accent }}>
-                {telemetry.score.toLocaleString()}
+                <div className="text-[10px] uppercase text-zinc-500">Score</div>
+                <div className="text-sm font-bold" style={{ color: accent }}>
+                  {telemetry.score.toLocaleString()}
+                </div>
               </div>
             </div>
+          </div>
+
+          {/* Active Drift Chain & Nitro Overdrive Telemetry Pill */}
+          {(typeof telemetry.nitroPct === 'number' || (telemetry.driftScore ?? 0) > 0) && (
+            <div className="absolute bottom-14 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none">
+              {(telemetry.driftScore ?? 0) > 10 && (
+                <div className="px-3 py-1 rounded-full bg-[#06070B]/85 border border-[#C8FF00]/40 backdrop-blur-md font-mono text-xs font-bold text-[#C8FF00] tabular-nums shadow-[0_0_24px_rgba(200,255,0,0.28)]">
+                  x{(telemetry.driftMultiplier ?? 1).toFixed(1)} DRIFT +{telemetry.driftScore?.toLocaleString()}
+                </div>
+              )}
+              {typeof telemetry.nitroPct === 'number' && (
+                <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-[#06070B]/80 border border-white/10 backdrop-blur-md">
+                  <span className="text-[10px] font-mono font-bold tracking-wider uppercase text-zinc-400">
+                    {telemetry.isBoosting ? 'OVERDRIVE' : 'NITRO'}
+                  </span>
+                  <div className="w-28 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-100"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, telemetry.nitroPct))}%`,
+                        backgroundColor: telemetry.isBoosting ? '#C8FF00' : accent,
+                      }}
+                    />
+                  </div>
+                  <span className="text-[10px] font-mono tabular-nums text-zinc-300 w-7 text-right">
+                    {telemetry.nitroPct}%
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* TOUCH CONTROLS OVERLAY (Visible on touch / narrow viewports during active play) */}
+      {phase === 'playing' && (
+        <div className="md:hidden absolute inset-x-3 bottom-14 flex items-end justify-between pointer-events-none">
+          <div className="flex items-center gap-2 pointer-events-auto">
+            {[
+              { code: 'KeyA', label: '◀' },
+              { code: 'KeyD', label: '▶' },
+            ].map((btn) => (
+              <button
+                key={btn.code}
+                type="button"
+                onPointerDown={() =>
+                  bridgeRef.current?.send({
+                    type: 'INPUT_KEY',
+                    code: btn.code,
+                    pressed: true,
+                    timestamp: performance.now(),
+                  })
+                }
+                onPointerUp={() =>
+                  bridgeRef.current?.send({
+                    type: 'INPUT_KEY',
+                    code: btn.code,
+                    pressed: false,
+                    timestamp: performance.now(),
+                  })
+                }
+                onPointerCancel={() =>
+                  bridgeRef.current?.send({
+                    type: 'INPUT_KEY',
+                    code: btn.code,
+                    pressed: false,
+                    timestamp: performance.now(),
+                  })
+                }
+                className="w-12 h-12 rounded-xl bg-[#06070B]/75 border border-white/15 text-white font-bold text-lg active:bg-white/20 backdrop-blur-md"
+              >
+                {btn.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 pointer-events-auto">
+            {[
+              { code: 'Space', label: 'DRIFT' },
+              { code: 'ShiftLeft', label: 'NITRO' },
+              { code: 'KeyW', label: 'GAS' },
+            ].map((btn) => (
+              <button
+                key={btn.code}
+                type="button"
+                onPointerDown={() =>
+                  bridgeRef.current?.send({
+                    type: 'INPUT_KEY',
+                    code: btn.code,
+                    pressed: true,
+                    timestamp: performance.now(),
+                  })
+                }
+                onPointerUp={() =>
+                  bridgeRef.current?.send({
+                    type: 'INPUT_KEY',
+                    code: btn.code,
+                    pressed: false,
+                    timestamp: performance.now(),
+                  })
+                }
+                onPointerCancel={() =>
+                  bridgeRef.current?.send({
+                    type: 'INPUT_KEY',
+                    code: btn.code,
+                    pressed: false,
+                    timestamp: performance.now(),
+                  })
+                }
+                className="px-3 h-12 rounded-xl bg-[#06070B]/75 border border-white/15 text-white font-mono font-bold text-[11px] active:bg-white/20 backdrop-blur-md"
+              >
+                {btn.label}
+              </button>
+            ))}
           </div>
         </div>
       )}

@@ -124,6 +124,7 @@ export class SpielcadeHostBridge {
           bootTimeMs: msg.bootTimeMs,
           wasmBytes: msg.wasmBytes,
         });
+        void this.hydrateCloudSave('pb_ghost_v1');
         break;
 
       case 'TELEMETRY':
@@ -176,6 +177,23 @@ export class SpielcadeHostBridge {
       return json as VerifiedSubmissionResult;
     } catch {
       return { success: false, verified: false, error: 'Network error submitting run' };
+    }
+  }
+
+  private async hydrateCloudSave(slotKey: string) {
+    try {
+      const res = await fetch(
+        `/api/saves/${encodeURIComponent(this.manifest.slug)}?slot=${encodeURIComponent(slotKey)}`
+      );
+      if (!res.ok) return;
+      const json = await res.json();
+      const rawPayload = json?.save?.payload;
+      if (rawPayload) {
+        const serialized = typeof rawPayload === 'string' ? rawPayload : JSON.stringify(rawPayload);
+        this.send({ type: 'LOAD_SAVE_RESPONSE', slotKey, payload: serialized });
+      }
+    } catch {
+      // Guest or no existing cloud save — fall back to built-in Studio Par Ghost
     }
   }
 

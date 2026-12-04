@@ -9,9 +9,11 @@ use crate::mesh::{MeshData, PbrVertex};
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct FrameUniforms {
     pub view_proj: [[f32; 4]; 4],
-    pub camera_pos: [f32; 4],
-    pub accent_color: [f32; 4],
-    pub point_light: [f32; 4],
+    pub camera_pos: [f32; 4],      // xyz = eye, w = fog_density
+    pub accent_color: [f32; 4],    // rgb = accent, w = elapsed_sec
+    pub point_light: [f32; 4],     // xyz = primary dynamic light pos, w = intensity
+    pub secondary_light: [f32; 4], // xyz = secondary light pos, w = intensity
+    pub secondary_color: [f32; 4], // rgb = secondary light color, w = nitro_intensity
 }
 
 #[repr(C)]
@@ -33,10 +35,12 @@ pub struct DrawableObject {
     pub uniform_buffer: wgpu::Buffer,
     pub bind_group: wgpu::BindGroup,
     pub uniform: ObjectUniforms,
+    pub visible: bool,
 }
 
 pub struct PbrRenderer {
     pub backend_label: &'static str,
+    pub fog_density: f32,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -189,9 +193,11 @@ impl PbrRenderer {
 
         let init_frame = FrameUniforms {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
-            camera_pos: [0.0, 2.0, 6.0, 1.0],
+            camera_pos: [0.0, 2.0, 6.0, 0.032],
             accent_color: [0.0, 0.9, 1.0, 0.0],
             point_light: [0.0, 3.0, 0.0, 18.0],
+            secondary_light: [0.0, 1.0, 0.0, 0.0],
+            secondary_color: [1.0, 0.18, 0.34, 0.0],
         };
 
         let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -257,6 +263,7 @@ impl PbrRenderer {
 
         Ok(Self {
             backend_label,
+            fog_density: 0.032,
             surface,
             device,
             queue,
@@ -287,6 +294,10 @@ impl PbrRenderer {
             view_formats: &[],
         });
         tex.create_view(&wgpu::TextureViewDescriptor::default())
+    }
+
+    pub fn set_fog_density(&mut self, density: f32) {
+        self.fog_density = density.clamp(0.001, 0.2);
     }
 
     pub fn upload_mesh(&mut self, data: &MeshData) -> usize {
@@ -348,6 +359,7 @@ impl PbrRenderer {
             uniform_buffer,
             bind_group,
             uniform,
+            visible: true,
         });
         idx
     }
@@ -357,6 +369,28 @@ impl PbrRenderer {
             obj.uniform.model = model.to_cols_array_2d();
             self.queue
                 .write_buffer(&obj.uniform_buffer, 0, bytemuck::bytes_of(&obj.uniform));
+        }
+    }
+
+    pub fn update_object_appearance(
+        &mut self,
+        obj_idx: usize,
+        base_color: [f32; 4],
+        metallic: f32,
+        roughness: f32,
+        material_type: f32,
+    ) {
+        if let Some(obj) = self.objects.get_mut(obj_idx) {
+            obj.uniform.base_color = base_color;
+            obj.uniform.pbr_params = [metallic, roughness, material_type, 0.0];
+            self.queue
+                .write_buffer(&obj.uniform_buffer, 0, bytemuck::bytes_of(&obj.uniform));
+        }
+    }
+
+    pub fn set_object_visible(&mut self, obj_idx: usize, visible: bool) {
+        if let Some(obj) = self.objects.get_mut(obj_idx) {
+            obj.visible = visible;
         }
     }
 
@@ -372,13 +406,55 @@ impl PbrRenderer {
         self.depth_view = Self::create_depth_view(&self.device, safe_w, safe_h);
     }
 
-    pub fn render(&mut self, camera: &Camera, elapsed_sec: f32, accent_rgb: [f32; 3], point_light: Vec3) {
+    pub fn render(
+        &mut self,
+        camera: &Camera,
+        elapsed_sec: f32,
+        accent_rgb: [f32; 3],
+        point_light: Vec3,
+    ) {
+        self.render_with_lights(
+            camera,
+            elapsed_sec,
+            accent_rgb,
+            (point_light, 22.0),
+            (Vec3::ZERO, [1.0, 0.18, 0.34], 0.0),
+            0.0,
+        );
+    }
+
+    pub fn render_with_lights(
+        &mut self,
+        camera: &Camera,
+        elapsed_sec: f32,
+        accent_rgb: [f32; 3],
+        primary_light: (Vec3, f32),
+        secondary_light: (Vec3, [f32; 3], f32),
+        nitro_intensity: f32,
+    ) {
         let eye = camera.eye_position();
         let frame_uniform = FrameUniforms {
             view_proj: camera.view_projection().to_cols_array_2d(),
-            camera_pos: [eye.x, eye.y, eye.z, 1.0],
+            camera_pos: [eye.x, eye.y, eye.z, self.fog_density],
             accent_color: [accent_rgb[0], accent_rgb[1], accent_rgb[2], elapsed_sec],
-            point_light: [point_light.x, point_light.y, point_light.z, 22.0],
+            point_light: [
+                primary_light.0.x,
+                primary_light.0.y,
+                primary_light.0.z,
+                primary_light.1,
+            ],
+            secondary_light: [
+                secondary_light.0.x,
+                secondary_light.0.y,
+                secondary_light.0.z,
+                secondary_light.2,
+            ],
+            secondary_color: [
+                secondary_light.1[0],
+                secondary_light.1[1],
+                secondary_light.1[2],
+                nitro_intensity.clamp(0.0, 1.0),
+            ],
         };
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniform));
@@ -411,7 +487,7 @@ impl PbrRenderer {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: 0.012,
                             g: 0.015,
-                            b: 0.025,
+                            b: 0.028,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -433,6 +509,9 @@ impl PbrRenderer {
             pass.set_bind_group(0, &self.frame_bind_group, &[]);
 
             for obj in &self.objects {
+                if !obj.visible {
+                    continue;
+                }
                 let mesh = &self.meshes[obj.mesh_idx];
                 pass.set_bind_group(1, &obj.bind_group, &[]);
                 pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
