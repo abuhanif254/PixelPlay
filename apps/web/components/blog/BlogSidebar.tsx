@@ -10,33 +10,31 @@ export default function BlogSidebar() {
   const [isPending, startTransition] = useTransition();
 
   const categories = [
-    { name: 'All Posts', count: 128, icon: '🗂️' },
-    { name: 'Guides', count: 42, icon: '📘' },
-    { name: 'Tips & Tricks', count: 28, icon: '💡' },
-    { name: 'News', count: 24, icon: '📰' },
-    { name: 'Game Reviews', count: 18, icon: '⭐' },
-    { name: 'Walkthroughs', count: 10, icon: '🎮' },
-    { name: 'Updates', count: 6, icon: '🔄' },
+    { name: 'All Posts', count: 4, icon: '🗂️' },
+    { name: 'Engine Engineering', count: 1, icon: '⚙️' },
+    { name: 'Web Performance', count: 1, icon: '⚡' },
+    { name: 'Security & Backend', count: 1, icon: '🛡️' },
+    { name: 'Game Design', count: 1, icon: '🏎️' },
   ];
 
   const popularPosts = [
     {
-      slug: 'top-10-adventure-games-2024',
-      title: 'Top 10 Adventure Games You Should Play',
-      date: 'May 12, 2024',
-      image: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?q=80&w=150&auto=format&fit=crop'
+      slug: 'building-sub-150kb-rust-webgpu-racing-engine',
+      title: 'How We Built a 118 KB WebGPU 3D Racing Engine in Rust',
+      date: 'Dec 4, 2026',
+      image: '/games/cyber-canyon-drift/cover.webp',
     },
     {
-      slug: 'beginners-guide-rpg-games',
-      title: "Beginner's Guide to RPG Games",
-      date: 'May 10, 2024',
-      image: 'https://images.unsplash.com/photo-1511512578047-dfb367046420?q=80&w=150&auto=format&fit=crop'
+      slug: 'offscreen-canvas-web-workers-zero-stutter-60fps',
+      title: 'Zero Main-Thread Stutter With OffscreenCanvas WebGPU Workers',
+      date: 'Dec 3, 2026',
+      image: '/games/cyber-canyon-drift/cover.webp',
     },
     {
-      slug: 'improve-reflexes-action-games',
-      title: 'How Action Games Improve Your Reflexes',
-      date: 'May 8, 2024',
-      image: 'https://images.unsplash.com/photo-1552820728-8b83bb6b773f?q=80&w=150&auto=format&fit=crop'
+      slug: 'hmac-anti-cheat-verified-browser-leaderboards',
+      title: 'Defeating DevTools Cheats With HMAC-SHA256 & WASM Digests',
+      date: 'Dec 2, 2026',
+      image: '/games/cyber-canyon-drift/cover-og.jpg',
     },
   ];
 

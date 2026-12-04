@@ -2,6 +2,7 @@ export const revalidate = 3600;
 
 import { createClient } from '@supabase/supabase-js';
 import { gamesManifestRegistry } from '@spielcade/games/registry';
+import { getAllBlogPosts } from '@/lib/blogData';
 
 const BASE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://spielcade.com').replace(/\/+$/, '');
 
@@ -68,7 +69,32 @@ async function buildCleanSitemapXml(): Promise<string> {
     });
   }
 
-  // 3. Published original devlogs / editorial articles from Supabase (best-effort, never 503)
+  // 3. Curated First-Party Engineering Devlogs + Published Supabase Articles (deduplicated, never 503)
+  const seenBlogSlugs = new Set<string>();
+  const curatedPosts = getAllBlogPosts();
+
+  if (curatedPosts.length > 0) {
+    entries.push({
+      loc: `${BASE_URL}/blog`,
+      lastmod: today,
+      changefreq: 'weekly',
+      priority: '0.8',
+    });
+
+    for (const post of curatedPosts) {
+      seenBlogSlugs.add(post.slug);
+      const absImage = toAbsoluteUrl(post.coverImage);
+      const postDate = new Date(post.date || Date.now()).toISOString().split('T')[0];
+      entries.push({
+        loc: `${BASE_URL}/blog/${encodeURIComponent(post.slug)}`,
+        lastmod: postDate,
+        changefreq: 'monthly',
+        priority: '0.8',
+        ...(absImage ? { image: { loc: absImage, title: post.title } } : {}),
+      });
+    }
+  }
+
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (supabaseUrl && supabaseAnonKey && !supabaseUrl.includes('placeholder')) {
@@ -90,15 +116,18 @@ async function buildCleanSitemapXml(): Promise<string> {
       clearTimeout(timeout);
 
       if (posts && posts.length > 0) {
-        entries.push({
-          loc: `${BASE_URL}/blog`,
-          lastmod: today,
-          changefreq: 'weekly',
-          priority: '0.7',
-        });
+        if (curatedPosts.length === 0) {
+          entries.push({
+            loc: `${BASE_URL}/blog`,
+            lastmod: today,
+            changefreq: 'weekly',
+            priority: '0.7',
+          });
+        }
 
         for (const post of posts) {
-          if (!post.slug) continue;
+          if (!post.slug || seenBlogSlugs.has(post.slug)) continue;
+          seenBlogSlugs.add(post.slug);
           const absImage = toAbsoluteUrl(post.cover_image);
           const postDate = new Date(post.updated_at || post.created_at || Date.now())
             .toISOString()
@@ -114,7 +143,7 @@ async function buildCleanSitemapXml(): Promise<string> {
         }
       }
     } catch {
-      // Fail open: always return a valid 200 XML sitemap with core + registry URLs.
+      // Fail open: always return a valid 200 XML sitemap with core + registry + curated devlogs.
     }
   }
 

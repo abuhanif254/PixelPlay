@@ -20,6 +20,7 @@ import { createPublicClient } from '@/lib/supabase/server';
 import { notFound } from 'next/navigation';
 import { getComments, getLikeCount } from '../actions';
 import { getBlogPost, getAllBlogPosts } from '@/lib/blogData';
+import AdBanner from '@/components/AdBanner';
 
 type Props = {
   params: Promise<{ slug: string }>;
@@ -62,7 +63,7 @@ const getPostData = cache(async (slug: string) => {
       excerpt: curated.description,
       cover_image: curated.coverImage,
       tags: curated.keywords,
-      read_time: 5,
+      read_time: curated.readTime ?? 6,
       created_at: curated.date,
       status: 'published',
       author: curated.author.name,
@@ -86,7 +87,7 @@ export async function generateMetadata(
     };
   }
 
-  const defaultImage = 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=1200&q=80';
+  const defaultImage = '/games/cyber-canyon-drift/cover-og.jpg';
   const coverImage = post.cover_image || defaultImage;
 
   return {
@@ -191,10 +192,13 @@ export default async function SingleArticlePage({ params }: Props) {
     cover_image: allCurated[0].coverImage,
   } : null));
 
-  const coverImage = post.cover_image || 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=1200&q=80';
+  const coverImage = post.cover_image || '/games/cyber-canyon-drift/cover-og.jpg';
+  const absCoverImage = coverImage.startsWith('http')
+    ? coverImage
+    : `https://spielcade.com${coverImage.startsWith('/') ? '' : '/'}${coverImage}`;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[#05050F] text-gray-900 dark:text-white pt-24 pb-20 transition-colors">
+    <div className="min-h-screen bg-[#06070B] text-[#F4F5F8] pt-24 pb-20 transition-colors">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
@@ -203,12 +207,27 @@ export default async function SingleArticlePage({ params }: Props) {
               "@context": "https://schema.org",
               "@type": "BlogPosting",
               "headline": post.title,
-              "image": [coverImage],
+              "description": post.excerpt,
+              "image": [absCoverImage],
               "datePublished": post.created_at,
               "dateModified": post.created_at,
+              "mainEntityOfPage": {
+                "@type": "WebPage",
+                "@id": `https://spielcade.com/blog/${post.slug}`
+              },
+              "publisher": {
+                "@type": "Organization",
+                "name": "Spielcade",
+                "url": "https://spielcade.com",
+                "logo": {
+                  "@type": "ImageObject",
+                  "url": "https://spielcade.com/logo.png"
+                }
+              },
               "author": [{
                   "@type": "Person",
-                  "name": post.author
+                  "name": post.author,
+                  "url": "https://spielcade.com/about"
               }]
             },
             {
@@ -249,6 +268,8 @@ export default async function SingleArticlePage({ params }: Props) {
             {/* Hiding InThisArticle for now since ToC usually relies on parsing markdown */}
             {/* <InThisArticle /> */}
             <ArticleContent content={post.content} />
+            {/* Policy-Safe Below-Content Ad Container (renders null until NEXT_PUBLIC_ADSENSE_ENABLED=true) */}
+            <AdBanner width={728} height={90} slotName="blog-below-article" />
             <ArticleCTA />
             <PostNavigation prev={prevPost} next={nextPost} />
             <CommentsSection postId={post.id} comments={comments} />

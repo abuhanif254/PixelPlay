@@ -11,14 +11,16 @@ import { createPublicClient } from '@/lib/supabase/server';
 import { getAllBlogPosts } from '@/lib/blogData';
 
 export const metadata: Metadata = {
-  title: 'Blog & Guides — Gaming Tips, Walkthroughs & News',
-  description: 'Tips, guides, news and strategies to level up your gaming experience on Spielcade.',
+  title: 'Engineering Devlogs & 3D Game Guides | Spielcade',
+  description:
+    'In-depth engineering devlogs on Rust, WebAssembly, WebGPU, HDR rendering, anti-cheat leaderboards, and strategy guides for exclusive Spielcade 3D originals.',
   alternates: {
     canonical: 'https://spielcade.com/blog',
   },
   openGraph: {
-    title: 'Blog & Guides | Spielcade Games',
-    description: 'Tips, guides, news and strategies to level up your gaming experience on Spielcade.',
+    title: 'Engineering Devlogs & 3D Game Guides | Spielcade',
+    description:
+      'In-depth engineering devlogs on Rust, WebAssembly, WebGPU, HDR rendering, and competitive strategy for Spielcade 3D originals.',
     url: 'https://spielcade.com/blog',
     siteName: 'Spielcade',
     type: 'website',
@@ -93,7 +95,7 @@ export default async function BlogPage({ searchParams }: BlogPageProps) {
       cover_image: p.coverImage,
       tags: p.keywords,
       categoryName: (p as any).category || '',
-      read_time: 5,
+      read_time: p.readTime ?? 6,
       author: p.author.name,
       author_avatar: p.author.avatar || '',
       created_at: p.date,

@@ -111,11 +111,11 @@ export default function AboutPage() {
               <Sparkles className="w-3.5 h-3.5" />
               <span>Next-Gen Web Entertainment</span>
             </div>
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black font-outfit text-white tracking-tight leading-tight">
-              Reinventing Instant Gaming for the Modern Web
+            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-display font-bold text-white tracking-tight leading-tight">
+              Console-Grade 3D Originals. Engineered for Instant Web Speed.
             </h1>
-            <p className="text-slate-300 text-base sm:text-lg leading-relaxed font-normal">
-              Spielcade was conceived with a single, uncompromising vision: to bring high-framerate, frictionless browser entertainment to every screen on Earth with zero downloads, zero paywalls, and ultra-low latency.
+            <p className="text-zinc-300 text-base sm:text-lg leading-relaxed font-normal">
+              Spielcade 2.0 is an independent 3D browser game studio built on a strict &ldquo;Quality over Quantity&rdquo; engineering philosophy: exclusive custom-built Rust, C++, WebAssembly, and WebGPU titles with zero downloads, zero third-party clutter, and cryptographically verified global leaderboards.
             </p>
           </div>
         </div>
@@ -126,9 +126,9 @@ export default function AboutPage() {
             <div className="w-12 h-12 rounded-xl bg-indigo-500/10 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
               <Zap className="w-6 h-6" />
             </div>
-            <h2 className="text-xl font-bold font-outfit text-slate-900 dark:text-white">Zero Download Latency</h2>
+            <h2 className="text-xl font-display font-bold text-slate-900 dark:text-white">Sub-150 KB WebGPU Bootstraps</h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Every title executes natively in the browser via HTML5 Canvas, WebGL, and WebAssembly. No 50GB patches, no waiting—just instant play.
+              Every Spielcade original is engineered in-house using Rust, C++20, WebAssembly, and wgpu — executing off the UI thread via OffscreenCanvas Workers with seamless WebGL2 fallback.
             </p>
           </div>
 
@@ -136,9 +136,9 @@ export default function AboutPage() {
             <div className="w-12 h-12 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
               <Globe2 className="w-6 h-6" />
             </div>
-            <h2 className="text-xl font-bold font-outfit text-slate-900 dark:text-white">Global Edge Network</h2>
+            <h2 className="text-xl font-display font-bold text-slate-900 dark:text-white">Cloudflare Edge &amp; R2 CDN</h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Built on Cloudflare’s worldwide edge CDN and low-latency PostgreSQL clustering, delivering sub-100ms time-to-interactive in over 200 countries.
+              Deployed globally on Cloudflare Workers and R2 immutable object storage with Brotli-11 WASM streaming for sub-2-second cold starts worldwide.
             </p>
           </div>
 
@@ -146,9 +146,9 @@ export default function AboutPage() {
             <div className="w-12 h-12 rounded-xl bg-purple-500/10 flex items-center justify-center text-purple-600 dark:text-purple-400">
               <HeartHandshake className="w-6 h-6" />
             </div>
-            <h2 className="text-xl font-bold font-outfit text-slate-900 dark:text-white">Empowering Creators</h2>
+            <h2 className="text-xl font-display font-bold text-slate-900 dark:text-white">Verified Global Competition</h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Independent indie developers can upload HTML5 zip bundles directly to Spielcade Studio, reach millions of daily gamers, and earn fair ad revenue.
+              Server-signed HMAC-SHA256 run sessions, deterministic WebAssembly telemetry digests, cloud-synced ghost replays, and Supabase Realtime leaderboards right beside the 3D viewport.
             </p>
           </div>
         </div>
@@ -251,19 +251,19 @@ export default function AboutPage() {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs sm:text-sm font-medium">
             <div className="p-4 rounded-xl bg-white dark:bg-[#13142e] border border-slate-200 dark:border-white/5">
               <span className="text-indigo-600 dark:text-indigo-400 font-bold block mb-1">Frontend</span>
-              <span>Next.js 14 App Router & React 18</span>
+              <span>Next.js 15 App Router &amp; React 19</span>
             </div>
             <div className="p-4 rounded-xl bg-white dark:bg-[#13142e] border border-slate-200 dark:border-white/5">
-              <span className="text-emerald-600 dark:text-emerald-400 font-bold block mb-1">Runtime</span>
-              <span>Cloudflare Edge V8 Workers</span>
+              <span className="text-emerald-600 dark:text-emerald-400 font-bold block mb-1">Edge Runtime</span>
+              <span>Cloudflare Workers + R2 CDN</span>
             </div>
             <div className="p-4 rounded-xl bg-white dark:bg-[#13142e] border border-slate-200 dark:border-white/5">
-              <span className="text-blue-600 dark:text-blue-400 font-bold block mb-1">Database</span>
-              <span>Supabase PostgreSQL + RLS</span>
+              <span className="text-blue-600 dark:text-blue-400 font-bold block mb-1">Backend</span>
+              <span>Supabase PostgreSQL + Realtime</span>
             </div>
             <div className="p-4 rounded-xl bg-white dark:bg-[#13142e] border border-slate-200 dark:border-white/5">
-              <span className="text-purple-600 dark:text-purple-400 font-bold block mb-1">Rendering</span>
-              <span>Tailwind CSS & WebGL Canvas</span>
+              <span className="text-purple-600 dark:text-purple-400 font-bold block mb-1">3D Engine</span>
+              <span>Rust + wgpu / C++20 WebAssembly</span>
             </div>
           </div>
         </div>
@@ -271,21 +271,21 @@ export default function AboutPage() {
         {/* 5. Call to Action */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-6 p-8 rounded-2xl bg-indigo-600 text-white">
           <div className="space-y-1 text-center sm:text-left">
-            <h4 className="text-xl font-bold font-outfit">Ready to explore our catalog?</h4>
-            <p className="text-indigo-100 text-sm">Discover thousands of free games or submit your own creation.</p>
+            <h4 className="text-xl font-display font-bold">Ready to launch our flagship 3D original?</h4>
+            <p className="text-indigo-100 text-sm">Race Cyber-Canyon Drift at 60 FPS or read our Rust &amp; WebGPU engineering devlogs.</p>
           </div>
           <div className="flex items-center gap-4 shrink-0">
             <Link
-              href="/games"
+              href="/games/cyber-canyon-drift"
               className="px-5 py-2.5 rounded-xl bg-white text-indigo-600 font-bold text-sm hover:bg-indigo-50 transition-colors shadow-sm"
             >
-              Play Games
+              Play Flagship #1
             </Link>
             <Link
-              href="/contact"
+              href="/blog"
               className="px-5 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-bold text-sm transition-colors"
             >
-              Contact Us
+              Read Devlogs
             </Link>
           </div>
         </div>

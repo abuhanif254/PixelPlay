@@ -3,6 +3,7 @@ import { Inter, Space_Grotesk, JetBrains_Mono } from 'next/font/google';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import { ThemeProvider } from '@/components/ThemeProvider';
+import RumTelemetryBeacon from '@/components/RumTelemetryBeacon';
 import Script from 'next/script';
 import './globals.css';
 
@@ -165,6 +166,7 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <Navbar />
+          <RumTelemetryBeacon />
           <main id="main-scroll-container" className="flex-grow w-full max-w-full overflow-x-hidden">
             {children}
           </main>

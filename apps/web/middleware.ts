@@ -11,6 +11,19 @@ const ACTIVE_EXCLUSIVE_SLUGS = new Set(
   Object.keys(gamesRegistry).map((slug) => slug.toLowerCase())
 )
 
+/**
+ * Retired legacy low-value filler blog slugs replaced in Phase 5 by authentic
+ * Spielcade 2.0 Rust/WebGPU engineering devlogs. Returning 410 Gone ensures
+ * Google drops stale generic posts immediately.
+ */
+const RETIRED_BLOG_SLUGS = new Set([
+  'top-10-adventure-games-2024',
+  'beginners-guide-rpg-games',
+  'improve-reflexes-action-games',
+  'top-10-puzzle-games-2026',
+  'how-to-master-arcade-games',
+])
+
 const GONE_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -131,6 +144,15 @@ export async function middleware(request: NextRequest) {
     // Explicitly retired sub-hubs (tags, alphabetical, category, search, new)
     // and any legacy game slug not registered in the active exclusive plugin registry.
     if (!slugSegment || !ACTIVE_EXCLUSIVE_SLUGS.has(slugSegment)) {
+      return goneResponse()
+    }
+  }
+
+  // Retired legacy generic filler blog slugs -> 410 Gone
+  if (pathname.startsWith('/blog/')) {
+    const segments = pathname.split('/').filter(Boolean)
+    const blogSlug = (segments[1] || '').toLowerCase()
+    if (RETIRED_BLOG_SLUGS.has(blogSlug)) {
       return goneResponse()
     }
   }

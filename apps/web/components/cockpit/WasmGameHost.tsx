@@ -125,6 +125,18 @@ export default function WasmGameHost({
       onReady: (info) => {
         setBackendInfo(info);
         setPhase('playing');
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('spielcade:rum', {
+              detail: {
+                gameSlug: manifest.slug,
+                backend: info.backend,
+                wasmTtffMs: info.bootTimeMs,
+                wasmBytes: info.wasmBytes,
+              },
+            })
+          );
+        }
       },
       onTelemetry: (frame) => {
         setTelemetry(frame);

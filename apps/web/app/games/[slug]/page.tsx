@@ -16,6 +16,7 @@ import {
 import { gamesManifestRegistry } from '@spielcade/games/registry';
 import { createPublicClient } from '@/lib/supabase/server';
 import GameCockpitStage from '@/components/cockpit/GameCockpitStage';
+import AdBanner from '@/components/AdBanner';
 import type { LiveLeaderboardEntry } from '@/hooks/useGameRealtime';
 
 export const revalidate = 300;
@@ -353,6 +354,43 @@ export default async function ExclusiveGameCockpitPage({ params }: GamePageProps
                   </div>
                 </section>
               )}
+
+              {/* Contextual Engineering Devlog Links (E-E-A-T & Internal Topic Authority) */}
+              <section className="obsidian-panel rounded-2xl p-6 sm:p-8">
+                <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest mb-3" style={{ color: accent }}>
+                  <Cpu className="w-4 h-4" />
+                  <span>Engineering Behind The Engine</span>
+                </div>
+                <h2 className="text-xl font-display font-bold text-white mb-3">
+                  How We Built {manifest.title}
+                </h2>
+                <p className="text-sm text-zinc-400 leading-relaxed mb-5">
+                  Explore our first-party technical devlogs covering our 118 KB Rust + WebGPU PBR renderer, OffscreenCanvas Web Worker isolation, and HMAC anti-cheat architecture.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Link
+                    href="/blog/building-sub-150kb-rust-webgpu-racing-engine"
+                    className="p-4 rounded-xl bg-[#06070B]/80 border border-white/[0.08] hover:border-white/20 transition-colors"
+                  >
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Engine Devlog</div>
+                    <div className="text-sm font-semibold text-white mt-1">
+                      Building a 118 KB WebGPU 3D Racing Engine in Rust →
+                    </div>
+                  </Link>
+                  <Link
+                    href="/blog/cyber-canyon-drift-behind-the-scenes-pbr-physics"
+                    className="p-4 rounded-xl bg-[#06070B]/80 border border-white/[0.08] hover:border-white/20 transition-colors"
+                  >
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Design Breakdown</div>
+                    <div className="text-sm font-semibold text-white mt-1">
+                      Wet-Asphalt PBR Shaders, Drift Physics &amp; Ghost Racing →
+                    </div>
+                  </Link>
+                </div>
+              </section>
+
+              {/* Policy-Safe Below-The-Fold Ad Container (hidden until NEXT_PUBLIC_ADSENSE_ENABLED=true) */}
+              <AdBanner width={728} height={90} slotName="game-below-dossier" />
             </div>
 
             {/* Right Technical & Controls Sidebar (4 cols) */}

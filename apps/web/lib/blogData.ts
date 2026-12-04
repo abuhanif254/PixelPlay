@@ -2,6 +2,8 @@ export interface BlogPost {
   slug: string;
   title: string;
   description: string;
+  category: string;
+  readTime: number;
   keywords: string[];
   author: {
     name: string;
@@ -12,149 +14,213 @@ export interface BlogPost {
   content: string;
 }
 
+/**
+ * Spielcade 2.0 Original Engineering Devlogs & Technical Deep-Dives.
+ * Handcrafted first-party articles documenting our Rust + wgpu WebAssembly engine,
+ * OffscreenCanvas architecture, HMAC anti-cheat verification, and flagship 3D games.
+ */
 export const blogRegistry: Record<string, BlogPost> = {
-  'top-10-adventure-games-2024': {
-    slug: 'top-10-adventure-games-2024',
-    title: 'Top 10 Adventure Games You Should Play in 2024',
-    description: 'Explore our handpicked list of the best adventure games that deliver epic stories, stunning worlds, and unforgettable moments.',
-    keywords: ['adventure games', 'top 10 games', 'spielcade blog', 'gaming news', 'guides'],
+  'building-sub-150kb-rust-webgpu-racing-engine': {
+    slug: 'building-sub-150kb-rust-webgpu-racing-engine',
+    title: 'How We Built a 118 KB WebGPU 3D Racing Engine in Rust & WebAssembly',
+    description:
+      'A deep engineering breakdown of how Spielcade compiles a 5-pass HDR Bloom PBR 3D racing engine from Rust and wgpu into a 118 KB Brotli WebAssembly binary.',
+    category: 'Engine Engineering',
+    readTime: 8,
+    keywords: [
+      'Rust WebAssembly',
+      'WebGPU',
+      'wgpu',
+      '3D browser game engine',
+      'HDR Bloom WGSL',
+      'Spielcade engineering',
+    ],
     author: {
-      name: 'Spielcade Team',
-      avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=SpielcadeAdv',
+      name: 'MD Abu Hanif Mia',
+      avatar: '/logo.png',
     },
-    date: '2024-05-12T08:00:00+08:00',
-    coverImage: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?q=80&w=1200&auto=format&fit=crop',
+    date: '2026-12-04T09:00:00Z',
+    coverImage: '/games/cyber-canyon-drift/cover.webp',
     content: `
-      <h2>The Evolution of Browser Adventure Games</h2>
-      <p>Adventure games have always stood as the pinnacle of storytelling and exploration in digital entertainment. Today, modern WebGL technology allows creators to deliver sweeping narratives, intricate worlds, and immersive puzzle-solving directly through your browser without requiring hefty installs.</p>
-      
-      <h3>1. Narrative-Driven Quests</h3>
-      <p>Modern browser adventures no longer rely on simple text prompts. They feature fully voice-acted dialogue, dynamic branching storylines, and rich hand-drawn environments that react dynamically to player choices.</p>
-      
-      <h3>2. Exploration and Environmental Puzzles</h3>
-      <p>From ancient temple explorations to futuristic sci-fi ruins, contemporary web adventures emphasize tactile environmental interaction. Players uncover hidden glyphs, activate forgotten mechanisms, and navigate atmospheric dungeons seamlessly.</p>
-      
-      <h3>3. Instant Accessibility Across All Devices</h3>
-      <p>Whether playing on a Chromebook, desktop PC, or mobile tablet, browser adventures offer persistent cloud saves and zero load delays, making it easier than ever to pick up your quest anytime, anywhere.</p>
+      <h2>Why We Abandoned Heavy JavaScript 3D Frameworks</h2>
+      <p>Most browser-based 3D games ship between 12 MB and 45 MB of bundled engine runtime before a single frame renders. Between monolithic WebGL wrapper layers, garbage-collected JavaScript animation loops, and uncompressed PNG textures, players routinely wait ten seconds on mobile or mid-range connections just to see a start button. When we rebooted Spielcade around exclusive custom-built 3D originals, we enforced a strict engineering ceiling: our primary WebGPU WebAssembly bootstrap had to stay well under 1.5 MB Brotli and render its first frame in under two seconds globally.</p>
+
+      <p>To hit that bar without sacrificing physically based lighting, we engineered <strong>spielcade-engine</strong> directly in Rust on top of <code>wgpu 24</code>, <code>glam</code>, and <code>bytemuck</code>. Every triangle, uniform struct, and fixed-timestep physics tick compiles straight to linear WebAssembly memory with zero JavaScript garbage-collection spikes.</p>
+
+      <h2>The Dual-Backend Feature Split Breakthrough (118 KB vs. 571 KB)</h2>
+      <p>Compiling a naive <code>wgpu</code> project to <code>wasm32-unknown-unknown</code> with both WebGPU and WebGL2 enabled in the same binary forces the entire <code>wgpu-core</code> software validation stack and the <code>naga</code> WGSL-to-GLSL cross-compiler into your download — inflating a release binary past 3.5 MB raw even when the player is running Chrome or Edge with native WebGPU.</p>
+
+      <p>Instead, we split our Cargo features into two razor-focused compilation targets:</p>
+      <ul>
+        <li><strong>Primary WebGPU Target (<code>--features webgpu</code>):</strong> Enables <code>wgpu/webgpu</code> and <code>wgpu/wgsl</code> directly against the browser's native GPU bindings without bundling <code>wgpu-core</code> or <code>naga</code>. With <code>opt-level = "z"</code>, fat LTO, single codegen unit, and Brotli-11 compression, the complete <strong>Cyber-Canyon Drift v0.2.0</strong> engine compiles down to just <strong>118.1 KB Brotli</strong> (480.5 KB raw).</li>
+        <li><strong>Automatic WebGL2 Fallback (<code>--features webgl-fallback</code>):</strong> Compiles a parallel <code>game_webgl2.wasm</code> bundle (571.7 KB Brotli) that our Web Worker streams automatically only on browsers or older GPUs where <code>navigator.gpu.requestAdapter()</code> is unavailable.</li>
+      </ul>
+
+      <h2>Five-Pass HDR Bloom & Procedural PBR on WebGPU</h2>
+      <p>Small binary size does not have to mean flat retro visuals. Inside our 118 KB binary, <code>PbrRenderer</code> orchestrates a five-pass linear HDR pipeline using <code>Rgba16Float</code> render targets (with automatic capability negotiation down to <code>Rgba8Unorm</code> on constrained WebGL2 adapters):</p>
+      <ol>
+        <li><strong>Procedural Stormy Twilight Skybox:</strong> A three-vertex full-screen pass evaluates multi-octave fractional Brownian motion storm clouds and horizon atmospheric scattering directly from the inverse view-projection matrix.</li>
+        <li><strong>Linear HDR PBR Geometry Pass:</strong> Cook-Torrance GGX microfacet specular lighting plus a secondary automotive wet-clearcoat Fresnel lobe, dual directional twilight lighting, moving headlights, tail-light bounce, and an analytical under-car contact shadow evaluated directly inside the wet-asphalt highway shader.</li>
+        <li><strong>Single-Draw-Call Additive 3D VFX:</strong> Drift sparks with wet-road bounce, tire spray mist, twin crimson tail-light laser trails, and diagonal monsoon rain streaks stream into a single pre-allocated dynamic vertex buffer with zero per-frame heap allocations.</li>
+        <li><strong>Half-Resolution Separable Bloom:</strong> A soft-knee bright-pass extractor isolates emissive radiance above 0.85 luminance and blurs it horizontally and vertically so LED lightbars, holographic sector arches, and drift sparks bloom naturally.</li>
+        <li><strong>ACES Filmic Composite:</strong> Combines the linear scene with volumetric bloom, radial Nitro Overdrive vignette, ACES Filmic tone mapping, and exact sRGB gamma encoding.</li>
+      </ol>
+
+      <h2>Lessons Learned From Strict Dawn/Tint WGSL Validation</h2>
+      <p>One crucial lesson from shipping real WebGPU code to production Chrome browsers is that WebGPU shader validation errors are asynchronous — an invalid WGSL statement will not panic Rust at startup, but will silently invalidate the render pipeline. During our first live deployment, Chrome's Tint compiler flagged three subtle traps: Rust-style <code>let x = if (...)</code> expressions, inverted <code>smoothstep(high, low, x)</code> bounds, and negative bases passed into <code>pow(x, 2.0)</code>. We now lock those invariants with automated unit tests inside our <code>spielcade-abi</code> workspace crate before every immutable release to Cloudflare R2.</p>
+
+      <h2>Try the Live Engine</h2>
+      <p>You can inspect real-time FPS, frame time, and GPU backend negotiation live right now in <a href="/games/cyber-canyon-drift">Cyber-Canyon Drift</a>, streamed directly from our global Cloudflare R2 edge CDN.</p>
     `,
   },
-  'beginners-guide-rpg-games': {
-    slug: 'beginners-guide-rpg-games',
-    title: "A Beginner's Guide to RPG Games",
-    description: 'New to RPGs? We break down everything you need to know to get started in the world of role-playing games.',
-    keywords: ['rpg', 'role playing games', 'beginner guide', 'spielcade', 'tutorial'],
+
+  'offscreen-canvas-web-workers-zero-stutter-60fps': {
+    slug: 'offscreen-canvas-web-workers-zero-stutter-60fps',
+    title: 'Zero Main-Thread Stutter: Running 3D WebGPU Inside OffscreenCanvas Workers',
+    description:
+      'How Spielcade isolates Rust WebAssembly game loops on dedicated Web Workers with OffscreenCanvas for smooth frame pacing without COOP/COEP breaking OAuth or ads.',
+    category: 'Web Performance',
+    readTime: 7,
+    keywords: [
+      'OffscreenCanvas',
+      'Web Workers 3D',
+      'WebGPU performance',
+      'COOP COEP AdSense',
+      'Next.js 15 game cockpit',
+    ],
     author: {
-      name: 'Spielcade Team',
-      avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=SpielcadeRpg',
+      name: 'MD Abu Hanif Mia',
+      avatar: '/logo.png',
     },
-    date: '2024-05-10T08:00:00+08:00',
-    coverImage: 'https://images.unsplash.com/photo-1511512578047-dfb367046420?q=80&w=1200&auto=format&fit=crop',
+    date: '2026-12-03T14:00:00Z',
+    coverImage: '/games/cyber-canyon-drift/cover.webp',
     content: `
-      <h2>Welcome to the World of Role-Playing Games</h2>
-      <p>Role-Playing Games (RPGs) offer some of the most rewarding experiences in gaming, allowing you to step into the boots of a hero, sculpt your character's destiny, and conquer vast fantasy realms. For newcomers, the genre can initially seem daunting with its complex stat menus, equipment tiers, and branching skill trees.</p>
-      
-      <h3>Understanding Core RPG Stats</h3>
-      <p>Most RPGs revolve around primary attributes that dictate how your character interacts with the world: Strength governs physical damage, Agility influences evasion and attack speed, Intelligence powers spellcasting and mana pools, and Vitality determines your total health pool.</p>
-      
-      <h3>Inventory and Gear Optimization</h3>
-      <p>Managing your inventory is crucial. Always prioritize upgrading your main weapon and chest armor first, as they provide the largest defensive and offensive stat multipliers. Don't hoard low-tier consumables—use potions proactively during difficult boss encounters.</p>
-      
-      <h3>Combat Strategy: Timing and Positioning</h3>
-      <p>Success in RPGs rarely comes from reckless button-mashing. Study enemy attack animations, capitalize on elemental weaknesses, and position your character to avoid devastating area-of-effect abilities.</p>
+      <h2>The Hidden Enemy of Browser Frame Pacing: React Hydration & DOM Work</h2>
+      <p>Even a beautifully optimized WebGPU shader will drop frames if its <code>requestAnimationFrame</code> loop shares the browser's main UI thread with React state transitions, Supabase Realtime WebSocket callbacks, DOM layout recalculations, or third-party scripts. A single 22-millisecond garbage collection pause on the main thread turns a locked 60 FPS drift corner into a jarring stutter.</p>
+
+      <p>To eliminate main-thread contention completely, every game on Spielcade 2.0 executes inside a dedicated module Web Worker powered by <code>HTMLCanvasElement.transferControlToOffscreen()</code>.</p>
+
+      <h2>Why We Deliberately Avoid Global COOP/COEP Headers</h2>
+      <p>Many WebAssembly tutorials immediately recommend enabling <code>Cross-Origin-Opener-Policy: same-origin</code> and <code>Cross-Origin-Embedder-Policy: require-corp</code> globally to unlock <code>SharedArrayBuffer</code> and pthreads. For an open web gaming platform, global cross-origin isolation carries severe real-world trade-offs: it breaks OAuth login popups from Google and GitHub, blocks cross-origin avatar CDNs, and prevents standard ad network creatives from rendering safely below the fold.</p>
+
+      <p>Our architecture proves you do not need global COOP/COEP to achieve silky multi-threaded web gaming. By transferring the <code>OffscreenCanvas</code> handle into a dedicated single-threaded Rust WASM Worker:</p>
+      <ul>
+        <li>All WebGPU command encoding, 60 Hz deterministic physics stepping, and particle buffer updates run 100% off the React main thread.</li>
+        <li>The main thread handles only lightweight keyboard, touch, and Gamepad API listeners plus a 10 Hz throttled telemetry HUD update — keeping main-thread CPU usage near zero during gameplay.</li>
+        <li>OAuth sign-in flows, Supabase Realtime leaderboard updates, and future policy-safe below-the-fold ad containers continue functioning seamlessly on the apex origin.</li>
+      </ul>
+
+      <h2>Designing the Engine-Agnostic SpielcadeAbiV1 Bridge</h2>
+      <p>Because our long-term roadmap supports both Rust (<code>wgpu</code>) and C++20 (<code>Emscripten</code>) titles without modifying Next.js core code, our Worker runtime speaks a strictly typed bidirectional protocol defined in <code>@spielcade/wasm-abi</code>:</p>
+      <ul>
+        <li><strong>Host → Worker:</strong> <code>INIT</code> (transfers <code>OffscreenCanvas</code> + Zod-validated manifest + server-issued <code>runSeed</code>), <code>RESIZE</code>, <code>INPUT_KEY</code>, <code>INPUT_POINTER</code>, <code>INPUT_GAMEPAD</code>, <code>LOAD_SAVE_RESPONSE</code>, <code>PAUSE</code>, <code>RESUME</code>, and <code>RESTART</code>.</li>
+        <li><strong>Worker → Host:</strong> <code>BOOT_PROGRESS</code> (streaming download percentage), <code>READY</code> (negotiated backend &amp; TTFF milliseconds), <code>TELEMETRY</code> (10 Hz FPS, speed, lap, nitro, score), <code>SAVE_REQUEST</code>, and <code>RUN_COMPLETE</code>.</li>
+      </ul>
+
+      <h2>Zero-Download Procedural WebAudio on the Main Thread</h2>
+      <p>Since <code>AudioContext</code> lives on the Window context rather than inside Web Workers, we decoupled audio synthesis cleanly from rendering. Live 10 Hz telemetry from the Worker drives our procedural WebAudio turbine synthesizer on the main thread, sweeping twin detuned sawtooth/triangle oscillators with vehicle RPM, modulating bandpass-filtered pink noise for wet-asphalt tire spray during drifts, and firing pentatonic harmonic chimes on every sector gate — adding <strong>0 KB</strong> of audio file downloads.</p>
+
+      <h2>Instant Cold Starts via Cloudflare R2 Immutable Versioning</h2>
+      <p>Every compiled WASM release is published to versioned immutable paths on <code>cdn.spielcade.com</code> with <code>Cache-Control: public, max-age=31536000, immutable</code>, strict CORS headers exposing <code>Content-Length</code> for live boot progress bars, and <code>application/wasm</code> MIME typing so browsers compile WebAssembly chunks on the fly via <code>WebAssembly.instantiateStreaming()</code>.</p>
     `,
   },
-  'improve-reflexes-action-games': {
-    slug: 'improve-reflexes-action-games',
-    title: 'How Action Games Can Improve Your Reflexes',
-    description: 'Discover the science behind fast-paced gaming and how playing action games can boost your real-world reaction time.',
-    keywords: ['action games', 'reflexes', 'gaming benefits', 'health', 'fast paced'],
+
+  'hmac-anti-cheat-verified-browser-leaderboards': {
+    slug: 'hmac-anti-cheat-verified-browser-leaderboards',
+    title: 'Defeating DevTools Cheats: HMAC-SHA256 Sessions & Polyglot WASM Digests',
+    description:
+      'How Spielcade secures competitive global browser leaderboards by revoking direct Supabase client inserts and verifying deterministic telemetry digests across Rust, C++20, and TypeScript.',
+    category: 'Security & Backend',
+    readTime: 6,
+    keywords: [
+      'browser game anti-cheat',
+      'Supabase RLS security',
+      'HMAC-SHA256 leaderboard',
+      'Rust WebAssembly verification',
+      'competitive leaderboards',
+    ],
     author: {
-      name: 'Spielcade Team',
-      avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=SpielcadeReflex',
+      name: 'MD Abu Hanif Mia',
+      avatar: '/logo.png',
     },
-    date: '2024-05-08T08:00:00+08:00',
-    coverImage: 'https://images.unsplash.com/photo-1552820728-8b83bb6b773f?q=80&w=1200&auto=format&fit=crop',
+    date: '2026-12-02T11:30:00Z',
+    coverImage: '/games/cyber-canyon-drift/cover-og.jpg',
     content: `
-      <h2>The Science Behind Gaming and Neural Plasticity</h2>
-      <p>Fast-paced action and reflex games are far more than just casual entertainment—they serve as high-intensity training regimens for your brain. Decades of cognitive science research demonstrate that regularly engaging with demanding action titles measurably enhances visual tracking, rapid decision-making, and sensorimotor coordination.</p>
-      
-      <h3>1. Sub-Second Visual Information Processing</h3>
-      <p>Action games require players to monitor multiple moving targets simultaneously while filtering out visual clutter. Over time, your visual cortex adapts, allowing you to process incoming threats and visual cues at fractions of a second faster than average.</p>
-      
-      <h3>2. Sensorimotor Precision and Muscle Memory</h3>
-      <p>Executing precise micro-adjustments with a mouse or keyboard reinforces fine motor pathways. Repetition converts conscious, deliberate reactions into instinctive, subconscious reflexes that translate directly into sharper real-world coordination.</p>
-      
-      <h3>3. Pro Tips to Sharpen Your Reaction Speed</h3>
-      <p>Maintain consistent posture, position your monitor at eye level, and ensure your input hardware has minimal latency. Practice in short, focused 30-minute intervals to prevent cognitive fatigue and maximize neurological adaptation.</p>
+      <h2>Why Most Browser Leaderboards Are Broken Within Five Minutes</h2>
+      <p>Open DevTools on almost any casual browser gaming portal and you will see the same classic vulnerability: the client sends a raw <code>POST /scores { game_id, score: 9999999 }</code> directly to a backend endpoint or an open Supabase PostgREST table policy. Within minutes, automated scripts flood the top ten with impossible scores, destroying competitive motivation for legitimate players.</p>
+
+      <p>When rebuilding Spielcade's Global Arena on Next.js 15 and Supabase, we engineered a multi-layered server-authoritative verification pipeline that eliminates trivial client forgery while preserving instant zero-latency restarts.</p>
+
+      <h2>Layer 1: Revoking Direct Client Score Inserts in PostgreSQL RLS</h2>
+      <p>Our first security invariant lives directly at the database layer. In our Phase 2 Supabase migration, we dropped client-side <code>INSERT</code> policies on <code>public.scores</code> completely. Even an authenticated user with a valid Supabase JWT cannot insert a score directly via the PostgREST API. All verified scores must pass through our <code>SECURITY DEFINER</code> PostgreSQL RPC (<code>public.record_verified_score</code>), invoked exclusively by our server-side verification edge route.</p>
+
+      <h2>Layer 2: Server-Issued HMAC-SHA256 Run Sessions</h2>
+      <p>Before a player crosses the start line (and every time they press <code>R</code> to restart), <code>SpielcadeHostBridge</code> calls <code>POST /api/sessions/start</code>. The edge handler:</p>
+      <ol>
+        <li>Creates a single-use row in <code>public.game_sessions</code> with a cryptographically random <code>nonce</code>, a deterministic <code>run_seed</code>, and a strict expiration timestamp.</li>
+        <li>Signs the session payload (<code>sid</code>, <code>uid</code>, <code>slug</code>, <code>seed</code>, <code>nonce</code>, <code>exp</code>) using an edge-only <code>SESSION_SIGNING_SECRET</code> via HMAC-SHA256.</li>
+        <li>Injects the <code>run_seed</code> into WebAssembly memory inside the OffscreenCanvas Worker.</li>
+      </ol>
+
+      <h2>Layer 3: Bit-Exact Polyglot Deterministic Telemetry Digests</h2>
+      <p>Throughout a run in <a href="/games/cyber-canyon-drift">Cyber-Canyon Drift</a>, our Rust physics engine enforces strictly monotonic progression across all 24 sector checkpoints (2 laps × 12 gates), preventing reverse-farming or checkpoint skipping. Upon crossing the Lap 2 finish arch, Rust computes a 64-bit deterministic telemetry digest directly from <code>slug | run_seed | score | duration_ms | checkpoints</code> inside compiled WebAssembly memory.</p>
+
+      <p>Because Spielcade supports both Rust and C++20 engines alongside our TypeScript edge verification route, we maintain bit-exact parity of this digest function across three languages — <code>engines/spielcade-abi</code> (Rust), <code>engines/cpp-core/include/spielcade_abi.hpp</code> (C++20), and <code>@spielcade/wasm-abi</code> (TypeScript) — continuously verified against a shared golden vector (<code>v1_eafe91b0bf99ef1b</code>) in our automated test suites.</p>
+
+      <h2>Layer 4: Server Bounds & Plausibility Enforcement</h2>
+      <p>When <code>POST /api/sessions/submit</code> receives a finished run, our edge API validates five checks atomically before writing to the leaderboard:</p>
+      <ul>
+        <li>HMAC-SHA256 token signature integrity and expiration window.</li>
+        <li>Single-use session consumption (blocking replay attacks).</li>
+        <li>Server wall-clock elapsed duration against the game manifest's <code>minRunDurationMs</code> floor.</li>
+        <li>Per-game score-per-second velocity ceiling (<code>maxScorePerSecond</code>) and <code>maxAbsoluteScore</code> bounds declared in the plugin manifest.</li>
+        <li>Exact telemetry digest match against the server-stored <code>run_seed</code>.</li>
+      </ul>
+
+      <p>Once verified, the score commits to PostgreSQL, triggers XP and level progression on the player's profile, and broadcasts live within milliseconds over Supabase Realtime directly into the <strong>Live Arena</strong> rail beside the 3D canvas.</p>
     `,
   },
-  'top-10-puzzle-games-2026': {
-    slug: 'top-10-puzzle-games-2026',
-    title: 'Top 10 Puzzle Games to Keep Your Brain Sharp in 2026',
-    description: 'Discover the most challenging and rewarding puzzle browser games available right now. No downloads required!',
-    keywords: ['puzzle games', 'brain games', 'logic games', 'spielcade', 'online puzzles'],
+
+  'cyber-canyon-drift-behind-the-scenes-pbr-physics': {
+    slug: 'cyber-canyon-drift-behind-the-scenes-pbr-physics',
+    title: 'Inside Cyber-Canyon Drift: Wet-Asphalt PBR Shaders, Slip Physics & Ghost Racing',
+    description:
+      'Go behind the scenes of Spielcade flagship #1: designing tactile arcade-sim drift physics, procedural rain-puddle reflections, and cloud-synced holographic ghost rivals.',
+    category: 'Game Design',
+    readTime: 7,
+    keywords: [
+      'Cyber-Canyon Drift',
+      '3D drift physics',
+      'wet asphalt shader',
+      'ghost racing replay',
+      'Spielcade Originals',
+    ],
     author: {
-      name: 'Alex Gamer',
-      avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=AlexGamer',
+      name: 'MD Abu Hanif Mia',
+      avatar: '/logo.png',
     },
-    date: '2026-08-11T08:00:00+08:00',
-    coverImage: 'https://images.unsplash.com/photo-1611162616305-c69b3fa7fbe0?w=1200&q=80',
+    date: '2026-12-01T16:00:00Z',
+    coverImage: '/games/cyber-canyon-drift/cover.webp',
     content: `
-      <h2>The Rise of Browser-Based Puzzle Games</h2>
-      <p>Puzzle games have always been a staple of gaming, but in 2026, browser-based puzzles have reached new heights in complexity and visual design. Thanks to modern WebGL and HTML5 capabilities, you no longer need a console to experience mind-bending mechanics.</p>
-      
-      <h3>1. The Evolution of Grid Mechanics</h3>
-      <p>Games like <strong>Neon Snake</strong> and modern logic grids have revolutionized how we interact with simple boards. By introducing multi-layered objectives and time-bending mechanics, the standard grid has become a playground for innovation.</p>
-      
-      <h3>2. Physics-Based Brain Teasers</h3>
-      <p>Physics engines in the browser are incredibly robust now. Titles focusing on gravity, fluid dynamics, and momentum are offering puzzles that feel grounded, tactile, and deeply satisfying to solve.</p>
-      
-      <h2>Why You Should Play Daily</h2>
-      <p>Playing puzzle games daily isn't just about entertainment; it's about cognitive maintenance. Studies show that engaging with spatial reasoning puzzles can improve problem-solving skills in everyday life.</p>
-    `,
-  },
-  'how-to-master-arcade-games': {
-    slug: 'how-to-master-arcade-games',
-    title: 'Mastering the Arcade: Tips for High Scores',
-    description: 'Struggling to beat the global leaderboard? Here are pro tips to improve your reaction time and strategy.',
-    keywords: ['arcade games', 'high score tips', 'gaming strategy', 'leaderboards', 'retro gaming'],
-    author: {
-      name: 'Sam Highscore',
-      avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=SamHighscore',
-    },
-    date: '2026-08-09T08:00:00+08:00',
-    coverImage: 'https://images.unsplash.com/photo-1552820728-8b83bb6b773f?w=1200&q=80',
-    content: `
-      <h2>The Secret to Arcade Dominance</h2>
-      <p>Arcade games require a mix of raw reaction speed and pattern recognition. If you find yourself hitting a wall, it's usually because you are reacting instead of anticipating.</p>
-      
-      <h3>Focus on the Center of the Screen</h3>
-      <p>In bullet-hell or fast-paced arcade games, your eyes should be focused slightly ahead of your character. Let your peripheral vision handle immediate dodging while your central focus tracks spawn vectors.</p>
-      
-      <h3>Take Breaks</h3>
-      <p>Reaction times degrade after 45 minutes of intense focus. Step away, rest your eyes, and come back. You'll often find that a level you were stuck on suddenly feels much slower and easier to read.</p>
-    `,
-  },
-  'browser-gaming-vs-console': {
-    slug: 'browser-gaming-vs-console',
-    title: 'Why Browser Gaming is Making a Massive Comeback',
-    description: 'With cloud gaming and WebGPU, the line between browser and console gaming is blurring faster than ever.',
-    keywords: ['browser gaming', 'webgpu', 'cloud gaming', 'html5 vs console', 'future of gaming'],
-    author: {
-      name: 'Jordan Tech',
-      avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=JordanTech',
-    },
-    date: '2026-08-05T08:00:00+08:00',
-    coverImage: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=1200&q=80',
-    content: `
-      <h2>No Downloads, No Patches</h2>
-      <p>The greatest strength of browser gaming in 2026 is immediate access. While console gamers wait for 50GB day-one patches, browser gamers are instantly in the action within seconds.</p>
-      
-      <h3>The Power of WebGPU</h3>
-      <p>With WebGPU now standard across major browsers, developers are unleashing near-native performance. 3D games that would have melted a laptop five years ago now run flawlessly at 60FPS in a simple browser tab.</p>
-      
-      <h2>The Future is Link-Based</h2>
-      <p>Sharing a game is as simple as sending a URL. This friction-free sharing mechanism is driving unprecedented virality for indie developers and players worldwide.</p>
+      <h2>Designing a 5-Second Hook With a High Competitive Ceiling</h2>
+      <p>When designing <a href="/games/cyber-canyon-drift">Cyber-Canyon Drift</a> as the inaugural title of Spielcade 2.0, we focused on the sweet spot that makes time-trial racers endlessly replayable: anyone can launch into a dramatic 35-degree drift on their very first turn, yet shaving two full seconds off a 2-lap personal best requires mastering slip angles, drift-chain banking, and apex boost pad alignment.</p>
+
+      <h2>Decoupled Velocity-vs-Heading Drift Simulation</h2>
+      <p>Pure simulation tire models (like Pacejka magic formulas) often feel unforgiving on a keyboard, whereas overly simplified arcade cars feel like they are glued to invisible rails. Our Rust vehicle controller runs at a deterministic 60 Hz fixed timestep and decouples the car's facing heading from its horizontal velocity vector.</p>
+
+      <p>During normal grip driving, high lateral tire damping keeps the VX-09 Obsidian Viper planted up to 266 km/h. Tapping <code>Space</code> above 85 km/h lowers rear lateral grip while increasing yaw authority and introducing controlled forward drift thrust. Players can smoothly counter-steer to widen their line or lean deeper into a 45-degree slide through hairpins — visually reinforced by animated front steering wheels, body roll banking, glowing brake/drift lightbars, and fiery golden sparks shooting off the rear diffuser.</p>
+
+      <h2>Risk-Reward Combo Economy & Nitro Overdrive</h2>
+      <p>Speed alone will not claim #1 on the Global Arena. Holding an unbroken slip angle above nine degrees builds an unbanked drift chain while scaling your multiplier from <code>1.0x</code> up to <code>4.0x</code> and rapidly recharging your Nitro Overdrive capacitor. Straightening the nose cleanly banks the amplified score permanently; scraping hard into a cliffside steel guardrail shatters 75% of the unbanked pool and resets the multiplier. Saving Nitro Overdrive for straight exits and chaining directly across the six glowing razor-lime apex boost pads surges velocity up to <strong>348 km/h</strong>.</p>
+
+      <h2>Procedural Monsoon Atmosphere & Wet-Asphalt Reflections</h2>
+      <p>To evoke a rain-drenched coastal basalt rift without downloading multi-megabyte texture packs, our WGSL highway shader layers multi-octave organic rain puddles over porous asphalt micro-grain. Dry asphalt stays matte at roughness 0.56 while standing puddles drop to mirror-like 0.035 roughness with animated raindrop ripples and an automotive clearcoat specular layer that reflects our stormy twilight cloud dome, overhead checkpoint arches, and crimson tail lightbar.</p>
+
+      <h2>Holographic Ghost Rivals & Cloud Saves</h2>
+      <p>Nothing pushes a driver harder than watching a glowing rival pull half a car length ahead into a blind canyon hairpin. On your first run, a built-in 64-second <strong>Studio Par Ghost</strong> carves an optimal apex line directly in front of you as a translucent screen-dithered Fresnel hologram. Whenever you set a new Personal Best, your quantized 10 Hz position and yaw trajectory (~4 KB compact JSON) syncs automatically to your Supabase cloud save slot (<code>pb_ghost_v1</code>) so you can chase your own fastest ghost across any device.</p>
+
+      <h2>What Comes Next on the Roadmap</h2>
+      <p>Cyber-Canyon Drift v0.2.0 is only the opening chapter. Next, we are planning a full next-generation physics and environment upgrade integrating dedicated rigid-body vehicle suspension physics and high-detail Blender KTX2/Meshopt 3D worlds across Cyber-Canyon Drift and upcoming Spielcade exclusive originals.</p>
     `,
   },
 };
@@ -164,5 +230,7 @@ export function getBlogPost(slug: string): BlogPost | undefined {
 }
 
 export function getAllBlogPosts(): BlogPost[] {
-  return Object.values(blogRegistry).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  return Object.values(blogRegistry).sort(
+    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+  );
 }

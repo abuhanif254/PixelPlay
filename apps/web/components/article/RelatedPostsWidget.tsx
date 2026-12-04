@@ -13,26 +13,26 @@ export interface RelatedPostItem {
 
 const FALLBACK_POSTS: RelatedPostItem[] = [
   {
-    slug: 'top-10-adventure-games-2024',
-    title: "Top 10 Adventure Games You Should Play",
-    created_at: '2024-05-12',
-    cover_image: 'https://images.unsplash.com/photo-1542751371-adc38448a05e?q=80&w=150&auto=format&fit=crop',
-    category: 'Guides'
+    slug: 'building-sub-150kb-rust-webgpu-racing-engine',
+    title: 'How We Built a 118 KB WebGPU 3D Racing Engine in Rust',
+    created_at: '2026-12-04',
+    cover_image: '/games/cyber-canyon-drift/cover.webp',
+    category: 'Engine Engineering',
   },
   {
-    slug: 'beginners-guide-rpg-games',
-    title: "A Beginner's Guide to RPG Games",
-    created_at: '2024-05-10',
-    cover_image: 'https://images.unsplash.com/photo-1511512578047-dfb367046420?q=80&w=150&auto=format&fit=crop',
-    category: 'Guides'
+    slug: 'offscreen-canvas-web-workers-zero-stutter-60fps',
+    title: 'Zero Main-Thread Stutter With OffscreenCanvas WebGPU Workers',
+    created_at: '2026-12-03',
+    cover_image: '/games/cyber-canyon-drift/cover.webp',
+    category: 'Web Performance',
   },
   {
-    slug: 'improve-reflexes-action-games',
-    title: "How Action Games Can Improve Your Reflexes",
-    created_at: '2024-05-08',
-    cover_image: 'https://images.unsplash.com/photo-1552820728-8b83bb6b773f?q=80&w=150&auto=format&fit=crop',
-    category: 'Tips & Tricks'
-  }
+    slug: 'hmac-anti-cheat-verified-browser-leaderboards',
+    title: 'Defeating DevTools Cheats With HMAC-SHA256 & WASM Digests',
+    created_at: '2026-12-02',
+    cover_image: '/games/cyber-canyon-drift/cover-og.jpg',
+    category: 'Security & Backend',
+  },
 ];
 
 export default function RelatedPostsWidget({ posts }: { posts?: RelatedPostItem[] }) {
@@ -46,7 +46,7 @@ export default function RelatedPostsWidget({ posts }: { posts?: RelatedPostItem[
           <Link key={post.slug || i} href={`/blog/${post.slug}`} className="flex gap-4 group">
             <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-gray-800 relative">
               <Image 
-                src={post.cover_image || 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=150&q=80'} 
+                src={post.cover_image || '/games/cyber-canyon-drift/cover.webp'} 
                 alt={post.title} 
                 fill
                 sizes="64px"
