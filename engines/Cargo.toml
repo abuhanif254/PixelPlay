@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "spielcade-abi",
+  "spielcade-physics",
   "spielcade-engine",
   "foundry-benchmark",
   "cyber-canyon-drift",
@@ -15,6 +16,7 @@ authors = ["Spielcade Studio"]
 [workspace.dependencies]
 bytemuck = { version = "1.22", features = ["derive"] }
 glam = "0.29"
+rapier3d = { version = "0.22", default-features = false, features = ["dim3", "f32", "enhanced-determinism"] }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"

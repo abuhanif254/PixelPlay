@@ -90,6 +90,7 @@ struct CyberCanyonGame {
     car_nitro_obj: usize,
     tire_objs: [usize; 4],
     rim_objs: [usize; 4],
+    bollard_objs: Vec<usize>,
     ghost_obj: usize,
     checkpoint_objs: [usize; CHECKPOINTS_PER_LAP],
     accent_rgb: [f32; 3],
@@ -206,8 +207,9 @@ impl CyberCanyonGame {
             [235, 76, 108, 255],
         );
 
-        // 1. Static environment (5 lean draw calls for the ENTIRE 1.8 km canyon!)
+        // 1. Static environment (6 lean draw calls for the ENTIRE 1.68 km canyon!)
         let road_mesh = renderer.upload_mesh(&track.build_road_mesh());
+        let curbs_mesh = renderer.upload_mesh(&track.build_apex_curbs_mesh());
         let cliffs_mesh = renderer.upload_mesh(&track.build_canyon_walls_mesh());
         let left_rail_mesh = renderer.upload_mesh(&track.build_barrier_rail_mesh(-1.0));
         let right_rail_mesh = renderer.upload_mesh(&track.build_barrier_rail_mesh(1.0));
@@ -221,6 +223,15 @@ impl CyberCanyonGame {
             [1.0, 1.0, 1.0, 0.0],
             1.0,
             1.0,
+            0.0,
+        );
+        // Raised 3D motorsport apex rumble curbs (high-contrast amber-crimson grip strips)
+        renderer.add_object(
+            curbs_mesh,
+            Mat4::IDENTITY,
+            [0.86, 0.22, 0.16, 0.25],
+            0.15,
+            0.62,
             0.0,
         );
         // Dark 1024px textured volcanic wet-basalt canyon cliffs
@@ -281,6 +292,19 @@ impl CyberCanyonGame {
         for i in 0..track.boost_pads.len() {
             let mat = track.boost_pad_matrix(i);
             renderer.add_object(pad_mesh, mat, [0.78, 1.0, 0.0, 2.1], 0.1, 0.15, 4.0);
+        }
+
+        // 3b. 24 Dynamic 6-DOF Knockable Trackside Safety Bollards (Rapier3D rigid bodies!)
+        let bollard_mesh = renderer.upload_mesh(&CyberCanyonTrack::build_bollard_mesh());
+        let mut bollard_objs = Vec::with_capacity(track.bollard_spawns().len());
+        for (i, &(pos, rot)) in track.bollard_spawns().iter().enumerate() {
+            let color = if i % 2 == 0 {
+                [1.0, 0.52, 0.08, 1.1] // High-vis motorsport amber reflector
+            } else {
+                [0.0, 0.90, 1.0, 1.1] // Electric cyan apex marker
+            };
+            let mat = Mat4::from_rotation_translation(rot, pos);
+            bollard_objs.push(renderer.add_object(bollard_mesh, mat, color, 0.15, 0.32, 0.0));
         }
 
         // 4. Sculpted Smooth VX-09 Obsidian Viper Mk.II Hyper-Coupe
@@ -428,6 +452,7 @@ impl CyberCanyonGame {
             car_nitro_obj,
             tire_objs,
             rim_objs,
+            bollard_objs,
             ghost_obj,
             checkpoint_objs,
             accent_rgb: [0.0, 0.90, 1.0],
@@ -506,24 +531,21 @@ impl CyberCanyonGame {
                 .update_object_appearance(self.car_nitro_obj, flame_col, 0.0, 0.1, 4.0);
         }
 
-        // 4 independent steering/spinning tires + 5-spoke concave alloy rims
-        let wheel_offsets: [(Vec3, bool); 4] = [
-            (Vec3::new(-0.98, 0.39, 1.38), true),
-            (Vec3::new(0.98, 0.39, 1.38), true),
-            (Vec3::new(-1.04, 0.39, -1.36), false),
-            (Vec3::new(1.04, 0.39, -1.36), false),
-        ];
-        for (i, &(offset, is_front)) in wheel_offsets.iter().enumerate() {
-            let steer_rot = if is_front {
-                Quat::from_rotation_y(-self.car.steer_visual * 0.44 + self.car.slip_angle * 0.28)
-            } else {
-                Quat::IDENTITY
-            };
-            let spin_rot = Quat::from_rotation_x(self.car.wheel_spin);
-            let local_m = Mat4::from_rotation_translation(steer_rot * spin_rot, offset);
+        // 4 independent steering, spinning & LIVE Rapier3D suspension-traveling wheels!
+        let wheels = self.car.wheels();
+        for (i, w) in wheels.iter().enumerate() {
+            let steer_rot = Quat::from_rotation_y(w.steer_rad);
+            let spin_rot = Quat::from_rotation_x(w.spin_rad);
+            let local_m = Mat4::from_rotation_translation(steer_rot * spin_rot, w.local_offset);
             let world_w = car_xform * local_m;
             self.renderer.update_object_transform(self.tire_objs[i], world_w);
             self.renderer.update_object_transform(self.rim_objs[i], world_w);
+        }
+
+        // Sync 24 dynamic knockable safety bollards from Rapier3D physics world
+        for (i, &obj_idx) in self.bollard_objs.iter().enumerate() {
+            let bm = self.car.bollard_matrix(i, 1.0);
+            self.renderer.update_object_transform(obj_idx, bm);
         }
 
         // Holographic Ghost Rival Car
@@ -679,6 +701,15 @@ impl CyberCanyonGame {
             );
             let _ = js_sys::Reflect::set(&obj, &"isDrifting".into(), &JsValue::from(self.car.is_drifting));
             let _ = js_sys::Reflect::set(&obj, &"isBoosting".into(), &JsValue::from(self.car.is_boosting));
+            let _ = js_sys::Reflect::set(&obj, &"rpm".into(), &JsValue::from(self.car.rpm.round() as u32));
+            let _ = js_sys::Reflect::set(&obj, &"gear".into(), &JsValue::from(self.car.gear as i32));
+            let _ = js_sys::Reflect::set(
+                &obj,
+                &"lateralG".into(),
+                &JsValue::from(((self.car.lateral_g as f64) * 10.0).round() / 10.0),
+            );
+            let _ = js_sys::Reflect::set(&obj, &"onCurb".into(), &JsValue::from(self.car.on_curb));
+            let _ = js_sys::Reflect::set(&obj, &"onPuddle".into(), &JsValue::from(self.car.on_puddle));
             let _ = js_sys::Reflect::set(
                 &obj,
                 &"lapTimeMs".into(),
@@ -779,13 +810,19 @@ impl CyberCanyonGame {
 
     fn restart(&mut self, new_seed: u64) {
         self.run_seed = new_seed;
-        self.car = VehicleState::spawn_at_start(&self.track);
+        self.car.reset_to_start(&self.track);
         self.vfx.reset();
         self.ghost_recorder.reset();
         self.run_emitted = false;
         self.paused = false;
         self.last_ts_ms = now_ms();
         self.update_checkpoint_highlights();
+
+        // Sync reset dynamic bollards & car immediately
+        for (i, &obj_idx) in self.bollard_objs.iter().enumerate() {
+            let bm = self.car.bollard_matrix(i, 1.0);
+            self.renderer.update_object_transform(obj_idx, bm);
+        }
 
         let fwd_h = Vec3::new(self.car.yaw.sin(), 0.0, self.car.yaw.cos());
         self.smooth_cam_eye = self.car.pos - fwd_h * 6.8 + Vec3::Y * 2.25;

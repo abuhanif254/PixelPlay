@@ -16,6 +16,7 @@ webgl-fallback = ["spielcade-engine/webgl-fallback"]
 [dependencies]
 glam = { workspace = true }
 spielcade-engine = { path = "../spielcade-engine", default-features = false }
+spielcade-physics = { path = "../spielcade-physics" }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 js-sys = { workspace = true }

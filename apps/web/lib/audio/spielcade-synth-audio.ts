@@ -21,6 +21,7 @@ export class SpielcadeSynthAudio {
   private muted = false;
   private started = false;
   private lastCheckpoints = 0;
+  private lastGear = 1;
   private lastState: string | null = null;
 
   public start() {
@@ -139,21 +140,53 @@ export class SpielcadeSynthAudio {
     const ratio = speed / 340;
     const isPlaying = frame.state === 'playing';
 
-    // Sweep cyber-turbine engine pitch & cutoff smoothly with speed
+    // Sweep 6-speed turbine engine harmonics directly from live Rapier3D RPM (falls back to speed)
     if (this.engineOsc1 && this.engineOsc2 && this.engineFilter && this.engineGain) {
-      const baseHz = 54 + ratio * 235 + (frame.isBoosting ? 42 : 0);
-      this.engineOsc1.frequency.setTargetAtTime(baseHz, now, 0.08);
-      this.engineOsc2.frequency.setTargetAtTime(baseHz * 2.01, now, 0.08);
-      this.engineFilter.frequency.setTargetAtTime(280 + ratio * 2400 + (frame.isBoosting ? 900 : 0), now, 0.08);
-      this.engineGain.gain.setTargetAtTime(isPlaying ? 0.07 + ratio * 0.14 : 0.0, now, 0.08);
+      const hasRpm = typeof frame.rpm === 'number' && frame.rpm > 0;
+      const rpmNorm = hasRpm
+        ? Math.max(0, Math.min(1, ((frame.rpm ?? 1200) - 1100) / 7550))
+        : ratio;
+      const baseHz = 52 + rpmNorm * 245 + (frame.isBoosting ? 36 : 0);
+      this.engineOsc1.frequency.setTargetAtTime(baseHz, now, 0.055);
+      this.engineOsc2.frequency.setTargetAtTime(baseHz * 1.995, now, 0.055);
+      this.engineFilter.frequency.setTargetAtTime(
+        300 + rpmNorm * 2650 + (frame.isBoosting ? 950 : 0),
+        now,
+        0.06
+      );
+      this.engineGain.gain.setTargetAtTime(isPlaying ? 0.075 + rpmNorm * 0.145 : 0.0, now, 0.06);
     }
 
-    // Wet-asphalt tire screech & spray during drifts
+    // Subtle turbo blow-off / exhaust crackle on upshifts
+    if (typeof frame.gear === 'number' && isPlaying) {
+      if (frame.gear > this.lastGear && this.lastGear >= 1 && speed > 50) {
+        this.playChime(185 + frame.gear * 28, 0.07);
+      }
+      this.lastGear = frame.gear;
+    }
+
+    // Wet-asphalt tire screech, standing puddle hydroplane spray & curb rumble
     if (this.driftGain && this.driftFilter) {
-      const driftActive = isPlaying && Boolean(frame.isDrifting) && speed > 75;
+      const driftActive = isPlaying && Boolean(frame.isDrifting) && speed > 65;
+      const puddleActive = isPlaying && Boolean(frame.onPuddle) && speed > 70;
+      const curbActive = isPlaying && Boolean(frame.onCurb) && speed > 45;
       const mult = Math.max(1, Math.min(4, frame.driftMultiplier ?? 1));
-      this.driftGain.gain.setTargetAtTime(driftActive ? 0.12 + (mult - 1) * 0.05 : 0.0, now, 0.07);
-      this.driftFilter.frequency.setTargetAtTime(980 + mult * 280, now, 0.09);
+      const gainTarget = driftActive
+        ? 0.13 + (mult - 1) * 0.05
+        : puddleActive
+          ? 0.095
+          : curbActive
+            ? 0.075
+            : 0.0;
+      const freqTarget = driftActive
+        ? 1020 + mult * 280
+        : puddleActive
+          ? 1750
+          : curbActive
+            ? 240
+            : 1100;
+      this.driftGain.gain.setTargetAtTime(gainTarget, now, 0.06);
+      this.driftFilter.frequency.setTargetAtTime(freqTarget, now, 0.07);
     }
 
     // Nitro overdrive plasma shimmer

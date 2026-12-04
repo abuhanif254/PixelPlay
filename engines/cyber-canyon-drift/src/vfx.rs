@@ -94,9 +94,34 @@ impl CyberVfxSystem {
             i += 1;
         }
 
-        // 2. Emit fiery golden-orange HDR drift sparks from rear tires & diffuser
-        if (car.is_drifting || car.shake_impulse > 0.25) && car.speed_ms > 20.0 {
-            let burst = if car.shake_impulse > 0.35 { 10 } else { 5 };
+        // 2. Emit fiery golden-orange HDR drift sparks from rear tires & exact Rapier3D barrier contact points!
+        if let Some(impact_pt) = car.last_impact_pos {
+            let impact_n = car.last_impact_normal;
+            for _ in 0..12 {
+                if self.particles.len() >= 280 {
+                    break;
+                }
+                let jitter = Vec3::new(
+                    (self.rand01() - 0.5) * 4.5,
+                    1.8 + self.rand01() * 5.2,
+                    (self.rand01() - 0.5) * 4.5,
+                );
+                let vel = -fwd * (8.0 + car.speed_ms * 0.35) + impact_n * (5.5 + self.rand01() * 6.0) + jitter;
+                let hot = self.rand01();
+                let life = 0.28 + self.rand01() * 0.36;
+                let size = 0.12 + self.rand01() * 0.11;
+                self.particles.push(SparkParticle {
+                    pos: impact_pt + impact_n * 0.15,
+                    vel,
+                    life,
+                    max_life: 0.64,
+                    size,
+                    color: [3.8, 1.55 + hot * 1.2, 0.25 + hot * 0.35],
+                    is_spray: false,
+                });
+            }
+        } else if (car.is_drifting || car.shake_impulse > 0.25) && car.speed_ms > 20.0 {
+            let burst = if car.shake_impulse > 0.35 { 8 } else { 5 };
             for _ in 0..burst {
                 if self.particles.len() >= 280 {
                     break;
@@ -122,9 +147,15 @@ impl CyberVfxSystem {
             }
         }
 
-        // 3. Emit monsoon wet-asphalt tire spray plumes behind rear wheels at speed
+        // 3. Emit monsoon wet-asphalt & standing puddle tire spray plumes behind rear wheels
         if car.speed_ms > 18.0 {
-            let spray_count = if car.is_drifting { 3 } else { 1 };
+            let spray_count = if car.on_puddle {
+                5
+            } else if car.is_drifting {
+                3
+            } else {
+                1
+            };
             for _ in 0..spray_count {
                 if self.particles.len() >= 300 {
                     break;

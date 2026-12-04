@@ -454,10 +454,39 @@ export default function WasmGameHost({
             </div>
 
             <div className="flex items-center gap-3 px-3.5 py-1.5 rounded-lg bg-[#06070B]/80 backdrop-blur-md border border-white/10 font-mono tabular-nums">
+              {typeof telemetry.gear === 'number' && (
+                <div className="flex flex-col items-center justify-center px-2 py-0.5 rounded bg-white/5 border border-white/10 min-w-[34px]">
+                  <span className="text-[9px] uppercase text-zinc-500 leading-none">Gear</span>
+                  <span
+                    className="text-sm font-black leading-tight"
+                    style={{
+                      color: (telemetry.rpm ?? 0) > 7700 ? '#FF2E55' : accent,
+                    }}
+                  >
+                    {telemetry.gear < 0 ? 'R' : telemetry.gear === 0 ? 'N' : telemetry.gear}
+                  </span>
+                </div>
+              )}
               {typeof telemetry.speedKmh === 'number' && (
                 <div className="text-right">
                   <div className="text-[10px] uppercase text-zinc-500">Speed</div>
                   <div className="text-sm font-bold text-white">{telemetry.speedKmh} KM/H</div>
+                  {typeof telemetry.rpm === 'number' && (
+                    <div className="w-20 h-1 mt-0.5 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-75"
+                        style={{
+                          width: `${Math.min(100, Math.max(4, ((telemetry.rpm - 1000) / 7650) * 100))}%`,
+                          backgroundColor:
+                            telemetry.rpm > 7700
+                              ? '#FF2E55'
+                              : telemetry.rpm > 6200
+                                ? '#FFB020'
+                                : accent,
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
               <div className="text-right">

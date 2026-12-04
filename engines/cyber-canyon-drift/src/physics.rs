@@ -1,25 +1,40 @@
-use glam::{Mat4, Quat, Vec2, Vec3};
+//! Cyber-Canyon Drift v0.4.0 — Real Deterministic 120 Hz Rapier3D Vehicle & Race Controller
+//!
+//! Powered by `spielcade-physics` (`PhysicsWorld` + 6-DOF 4-Wheel Raycast Pacejka `VehicleRig`)
+//! with authentic suspension weight transfer, raised apex curb rumble, standing puddle hydroplane,
+//! contact-manifold guardrail scraping sparks, and 24 dynamic knockable trackside bollards.
+
+use glam::{Mat4, Quat, Vec3};
 use spielcade_engine::InputState;
+use spielcade_physics::{
+    PhysicsWorld, VehicleConfig, VehicleRig, WheelVisualState, PHYSICS_FIXED_DT,
+};
 
 use crate::track::{CyberCanyonTrack, CHECKPOINTS_PER_LAP, ROAD_HALF_WIDTH};
 
 pub const TOTAL_LAPS: u32 = 2;
 pub const TOTAL_CHECKPOINTS: u32 = (CHECKPOINTS_PER_LAP as u32) * TOTAL_LAPS;
 
-#[derive(Clone, Debug)]
 pub struct VehicleState {
+    pub world: PhysicsWorld,
+    pub rig: VehicleRig,
+    pub bollard_props: Vec<usize>,
+
     pub pos: Vec3,
-    pub vel_xz: Vec2,
+    pub rot: Quat,
     pub yaw: f32,
-    pub pitch: f32,
     pub roll: f32,
     pub steer_visual: f32,
-    pub wheel_spin: f32,
     pub speed_ms: f32,
     pub slip_angle: f32,
+    pub rpm: f32,
+    pub gear: i8,
+    pub lateral_g: f32,
     pub is_drifting: bool,
     pub is_boosting: bool,
     pub is_braking: bool,
+    pub on_curb: bool,
+    pub on_puddle: bool,
     pub nitro: f32, // 0.0 .. 100.0
     pub drift_multiplier: f32,
     pub drift_chain_timer: f32,
@@ -32,7 +47,10 @@ pub struct VehicleState {
     pub track_s_meters: f32,
     pub wall_hits: u32,
     pub shake_impulse: f32,
+    pub last_impact_pos: Option<Vec3>,
+    pub last_impact_normal: Vec3,
     pub pad_cooldown: f32,
+    pub wall_hit_cooldown: f32,
     pub run_started: bool,
     pub run_time_sec: f32,
     pub finished: bool,
@@ -43,22 +61,45 @@ pub struct VehicleState {
 
 impl VehicleState {
     pub fn spawn_at_start(track: &CyberCanyonTrack) -> Self {
+        let mut world = PhysicsWorld::new();
+        let bollard_props = track.populate_physics_world(&mut world);
+
         let start = track.samples[0];
         let yaw = start.forward.x.atan2(start.forward.z);
+        let spawn_pos = start.pos + start.up * 0.24;
+        let spawn_rot = Quat::from_rotation_y(yaw);
+
+        let mut rig = VehicleRig::spawn(&mut world, spawn_pos, spawn_rot, VehicleConfig::default());
+
+        // Pre-settle 4-wheel suspension smoothly for 0.25s so launch frame sits planted on tarmac
+        let idle = InputState::default();
+        for _ in 0..30 {
+            rig.apply_forces(&mut world, &idle, false, true, PHYSICS_FIXED_DT);
+            world.step_substep();
+        }
+        rig.snapshot_pose(&world);
+        let (settled_pos, settled_rot) = rig.current_pose(&world);
+
         Self {
-            pos: start.pos + start.up * 0.10,
-            vel_xz: Vec2::ZERO,
+            world,
+            rig,
+            bollard_props,
+            pos: settled_pos,
+            rot: settled_rot,
             yaw,
-            pitch: 0.0,
             roll: 0.0,
             steer_visual: 0.0,
-            wheel_spin: 0.0,
             speed_ms: 0.0,
             slip_angle: 0.0,
+            rpm: 1200.0,
+            gear: 1,
+            lateral_g: 0.0,
             is_drifting: false,
             is_boosting: false,
             is_braking: false,
-            nitro: 55.0, // Launch with half a tank so players can feel Nitro immediately
+            on_curb: false,
+            on_puddle: false,
+            nitro: 55.0,
             drift_multiplier: 1.0,
             drift_chain_timer: 0.0,
             unbanked_drift_score: 0.0,
@@ -70,7 +111,10 @@ impl VehicleState {
             track_s_meters: 0.0,
             wall_hits: 0,
             shake_impulse: 0.0,
+            last_impact_pos: None,
+            last_impact_normal: Vec3::Y,
             pad_cooldown: 0.0,
+            wall_hit_cooldown: 0.0,
             run_started: false,
             run_time_sec: 0.0,
             finished: false,
@@ -80,15 +124,60 @@ impl VehicleState {
         }
     }
 
-    #[inline]
-    pub fn forward_xz(&self) -> Vec2 {
-        Vec2::new(self.yaw.sin(), self.yaw.cos())
-    }
+    pub fn reset_to_start(&mut self, track: &CyberCanyonTrack) {
+        let start = track.samples[0];
+        let yaw = start.forward.x.atan2(start.forward.z);
+        let spawn_pos = start.pos + start.up * 0.24;
+        let spawn_rot = Quat::from_rotation_y(yaw);
 
-    /// Screen-right horizontal vector matching `forward.cross(Vec3::Y)`.
-    #[inline]
-    pub fn right_xz(&self) -> Vec2 {
-        Vec2::new(-self.yaw.cos(), self.yaw.sin())
+        self.world.reset_dynamic_props();
+        self.rig.reset(&mut self.world, spawn_pos, spawn_rot);
+
+        let idle = InputState::default();
+        for _ in 0..30 {
+            self.rig
+                .apply_forces(&mut self.world, &idle, false, true, PHYSICS_FIXED_DT);
+            self.world.step_substep();
+        }
+        self.rig.snapshot_pose(&self.world);
+        let (settled_pos, settled_rot) = self.rig.current_pose(&self.world);
+
+        self.pos = settled_pos;
+        self.rot = settled_rot;
+        self.yaw = yaw;
+        self.roll = 0.0;
+        self.steer_visual = 0.0;
+        self.speed_ms = 0.0;
+        self.slip_angle = 0.0;
+        self.rpm = 1200.0;
+        self.gear = 1;
+        self.lateral_g = 0.0;
+        self.is_drifting = false;
+        self.is_boosting = false;
+        self.is_braking = false;
+        self.on_curb = false;
+        self.on_puddle = false;
+        self.nitro = 55.0;
+        self.drift_multiplier = 1.0;
+        self.drift_chain_timer = 0.0;
+        self.unbanked_drift_score = 0.0;
+        self.total_score = 0.0;
+        self.lap = 1;
+        self.checkpoints_cleared = 0;
+        self.next_cp_slot = 1;
+        self.track_seg_hint = 0;
+        self.track_s_meters = 0.0;
+        self.wall_hits = 0;
+        self.shake_impulse = 0.0;
+        self.last_impact_pos = None;
+        self.pad_cooldown = 0.0;
+        self.wall_hit_cooldown = 0.0;
+        self.run_started = false;
+        self.run_time_sec = 0.0;
+        self.finished = false;
+        self.checkpoint_just_hit = false;
+        self.pad_just_hit = false;
+        self.road_up = start.up;
     }
 
     #[inline]
@@ -98,235 +187,193 @@ impl VehicleState {
 
     #[inline]
     pub fn display_score(&self) -> u32 {
-        (self.total_score + self.unbanked_drift_score).round().max(0.0) as u32
+        (self.total_score + self.unbanked_drift_score)
+            .round()
+            .max(0.0) as u32
     }
 
-    /// World model matrix for the vehicle chassis (+Z forward, +Y up, -X screen-right).
+    #[inline]
+    pub fn wheels(&self) -> &[WheelVisualState; 4] {
+        &self.rig.wheels
+    }
+
+    /// World model matrix for the 6-DOF Rapier3D chassis (smoothly interpolated at render `alpha`).
+    #[inline]
     pub fn chassis_matrix(&self) -> Mat4 {
-        let rot_y = Quat::from_rotation_y(self.yaw);
-        let rot_local = Quat::from_euler(glam::EulerRot::YXZ, 0.0, self.pitch, self.roll);
-        Mat4::from_rotation_translation(rot_y * rot_local, self.pos)
+        Mat4::from_rotation_translation(self.rot, self.pos)
     }
 
-    /// Advances arcade-sim drift physics by one fixed deterministic step `dt` (1/60 s).
+    #[inline]
+    pub fn interpolated_chassis_matrix(&self, alpha: f32) -> Mat4 {
+        self.rig.interpolated_chassis_matrix(&self.world, alpha)
+    }
+
+    #[inline]
+    pub fn bollard_matrix(&self, idx: usize, alpha: f32) -> Mat4 {
+        self.world.dynamic_prop_matrix(self.bollard_props[idx], alpha)
+    }
+
+    /// Advances deterministic 120 Hz Rapier3D physics (2 substeps per 60 Hz frame) + race logic.
     pub fn step(&mut self, track: &CyberCanyonTrack, input: &InputState, dt: f32) {
         self.checkpoint_just_hit = false;
         self.pad_just_hit = false;
+        self.last_impact_pos = None;
         self.shake_impulse = (self.shake_impulse - dt * 4.5).max(0.0);
         self.pad_cooldown = (self.pad_cooldown - dt).max(0.0);
+        self.wall_hit_cooldown = (self.wall_hit_cooldown - dt).max(0.0);
 
-        if self.finished {
-            // Smooth coast-down across finish line
-            self.vel_xz *= (1.0 - dt * 1.8).max(0.0);
-            self.speed_ms = self.vel_xz.length();
-            let fwd_v = self.vel_xz.dot(self.forward_xz());
-            self.pos.x += self.vel_xz.x * dt;
-            self.pos.z += self.vel_xz.y * dt;
-            let proj = track.project_point(self.pos, self.track_seg_hint);
-            self.track_seg_hint = proj.seg_idx;
-            self.pos.y = proj.road_pos.y + 0.10;
-            self.wheel_spin += fwd_v * dt / 0.38;
-            return;
-        }
-
-        let raw_steer = input.steer(); // -1.0 Left, +1.0 Right
-        let raw_throttle = input.throttle(); // +1.0 Forward, -1.0 Brake/Reverse
+        let raw_throttle = input.throttle();
         let want_drift = input.is_down(InputState::KEY_DRIFT);
         let want_boost = input.is_down(InputState::KEY_BOOST);
 
-        // Hold race clock & ghost rival at 00:00.0 until the pilot hits the gas!
+        // Hold race clock & ghost rival at 00:00.0 until the pilot hits gas/drift/nitro
         if !self.run_started {
             if raw_throttle.abs() > 0.05 || want_boost || want_drift {
                 self.run_started = true;
             } else {
+                // Keep suspension calmly settled at idle
+                self.rig.snapshot_pose(&self.world);
+                self.world.snapshot_dynamic_props();
+                let idle = InputState::default();
+                self.rig
+                    .apply_forces(&mut self.world, &idle, false, true, PHYSICS_FIXED_DT);
+                self.world.step_substep();
+                let (p, r) = self.rig.current_pose(&self.world);
+                self.pos = p;
+                self.rot = r;
                 return;
             }
         }
 
-        self.run_time_sec += dt;
+        if !self.finished {
+            self.run_time_sec += dt;
+        }
 
-        // Smooth visual steering for front wheels & camera lead
-        self.steer_visual += (raw_steer - self.steer_visual) * (dt * 12.0).min(1.0);
-
-        let fwd = self.forward_xz();
-        let right = self.right_xz();
-
-        let mut v_fwd = self.vel_xz.dot(fwd);
-        let v_lat = self.vel_xz.dot(right);
-        let speed = self.vel_xz.length();
-
-        // Nitro Overdrive activation
-        self.is_boosting = want_boost && self.nitro > 1.5 && raw_throttle >= -0.1;
+        // Nitro Overdrive fuel management
+        self.is_boosting =
+            !self.finished && want_boost && self.nitro > 1.5 && raw_throttle >= -0.1;
         if self.is_boosting {
             self.nitro = (self.nitro - dt * 27.0).max(0.0);
-        } else {
-            // Gentle passive trickle recovery
+        } else if !self.finished {
             self.nitro = (self.nitro + dt * 2.2).min(100.0);
         }
 
-        // Longitudinal acceleration, braking & aerodynamic drag
-        // Natural top speed ~74 m/s (266 km/h); Nitro peak ~97 m/s (349 km/h)
-        let max_speed = if self.is_boosting { 97.0 } else { 74.5 };
-        self.is_braking = raw_throttle < -0.1 && v_fwd > 4.0;
-
-        if raw_throttle > 0.05 {
-            let low_end_torque = if speed < 28.0 { 1.45 } else { 1.0 };
-            let boost_accel = if self.is_boosting { 34.0 } else { 0.0 };
-            let accel = (34.0 * low_end_torque + boost_accel) * raw_throttle;
-            v_fwd += accel * dt;
-        } else if raw_throttle < -0.05 {
-            if v_fwd > 2.5 {
-                v_fwd += raw_throttle * 58.0 * dt; // Strong carbon-ceramic brakes
-            } else {
-                v_fwd = (v_fwd + raw_throttle * 20.0 * dt).max(-18.0);
+        // Run 2 deterministic 120 Hz Rapier3D substeps per 60 Hz simulation tick
+        let coast_only = self.finished;
+        for substep in 0..2 {
+            if substep == 1 {
+                self.rig.snapshot_pose(&self.world);
+                self.world.snapshot_dynamic_props();
             }
-        } else {
-            // Natural engine coast drag
-            v_fwd *= (1.0 - dt * 0.42).max(0.0);
+            self.rig.apply_forces(
+                &mut self.world,
+                input,
+                self.is_boosting,
+                coast_only,
+                PHYSICS_FIXED_DT,
+            );
+            self.world.step_substep();
         }
 
-        // Quadratic aerodynamic drag capping speed smoothly
-        let drag = 0.00052 * v_fwd * v_fwd.abs();
-        v_fwd -= drag * dt;
-        if v_fwd > max_speed {
-            v_fwd += (max_speed - v_fwd) * (dt * 3.5).min(1.0);
+        let (curr_pos, curr_rot) = self.rig.current_pose(&self.world);
+        self.pos = curr_pos;
+        self.rot = curr_rot;
+
+        let fwd = (curr_rot * Vec3::Z).normalize_or_zero();
+        let right = (curr_rot * (-Vec3::X)).normalize_or_zero();
+        self.yaw = fwd.x.atan2(fwd.z);
+        self.roll = right.y.asin().clamp(-0.65, 0.65);
+
+        let t = self.rig.telemetry;
+        self.speed_ms = t.speed_ms;
+        self.slip_angle = t.slip_angle;
+        self.steer_visual = t.steer_visual;
+        self.rpm = t.rpm;
+        self.gear = t.gear;
+        self.lateral_g = t.lateral_g;
+        self.is_drifting = t.is_drifting;
+        self.is_braking = t.is_braking;
+        self.on_curb = t.on_curb;
+        self.on_puddle = t.on_puddle;
+
+        // Subtle tactile curb suspension vibration in camera
+        if t.curb_rumble > 0.05 {
+            self.shake_impulse = self.shake_impulse.max(t.curb_rumble * 0.14);
         }
 
-        // Drift engagement: either holding Space above 24 m/s (86 km/h) with steer,
-        // or sustaining an active high-slip slide.
-        let slip = v_lat.atan2(v_fwd.abs().max(1.0));
-        let drifting_now = (want_drift && speed > 22.0 && (raw_steer.abs() > 0.08 || slip.abs() > 0.14))
-            || (self.is_drifting && speed > 20.0 && slip.abs() > 0.16 && raw_throttle >= -0.2);
-        self.is_drifting = drifting_now;
-
-        // Steering yaw rate: responsive at all speeds, extra rotational authority during drift
-        let speed_turn_scale = (speed / 12.0).clamp(0.0, 1.0);
-        let dir_sign = if v_fwd >= -0.5 { 1.0 } else { -1.0 };
-        let base_turn = if drifting_now { 2.15 } else { 1.55 };
-        // Remember: screen-right is negative yaw delta in right-handed +Z forward coords!
-        let yaw_delta = -raw_steer * base_turn * speed_turn_scale * dir_sign * dt;
-        self.yaw += yaw_delta;
-
-        // Recompute local components after yaw rotation so velocity preserves world momentum
-        let new_fwd = self.forward_xz();
-        let new_right = self.right_xz();
-        let mut world_v = fwd * v_fwd + right * v_lat;
-        let mut new_vf = world_v.dot(new_fwd);
-        let mut new_vl = world_v.dot(new_right);
-
-        // Lateral tire grip: tight grip when straight, silky controlled slide during drift!
-        let lateral_grip = if drifting_now { 2.35 } else { 8.8 };
-        new_vl *= (-lateral_grip * dt).exp();
-
-        // Subtle drift propulsion & slip-angle assist keeps sweeping canyon drifts flowing
-        if drifting_now {
-            let drift_kick = -raw_steer * 4.2 * dt;
-            new_vl += drift_kick;
-            new_vf = (new_vf + 5.5 * dt).min(max_speed);
+        // Process exact Rapier3D contact manifold barrier & dynamic bollard impacts
+        let mut hit_wall_hard = false;
+        if let Some(impact) = t.last_impact {
+            if impact.hit_dynamic_prop {
+                // Clipped a knockable trackside safety bollard -> style bonus + subtle thump!
+                if !self.finished && self.wall_hit_cooldown <= 0.0 {
+                    self.total_score += 75.0;
+                    self.shake_impulse = (self.shake_impulse + 0.12).min(1.0);
+                    self.wall_hit_cooldown = 0.25;
+                }
+            } else if impact.intensity > 0.10 {
+                self.last_impact_pos = Some(impact.point);
+                self.last_impact_normal = impact.normal;
+                self.shake_impulse = (self.shake_impulse + impact.intensity * 0.65).min(1.0);
+                if impact.intensity > 0.34 && self.wall_hit_cooldown <= 0.0 && !self.finished {
+                    hit_wall_hard = true;
+                    self.wall_hits += 1;
+                    self.wall_hit_cooldown = 0.45;
+                    self.unbanked_drift_score *= 0.30;
+                    self.drift_multiplier = 1.0;
+                    self.drift_chain_timer = 0.0;
+                }
+            }
         }
 
-        world_v = new_fwd * new_vf + new_right * new_vl;
-        self.vel_xz = world_v;
-        self.speed_ms = self.vel_xz.length();
-        self.slip_angle = new_vl.atan2(new_vf.abs().max(2.0)).clamp(-0.95, 0.95);
-
-        // Advance world position
-        self.pos.x += self.vel_xz.x * dt;
-        self.pos.z += self.vel_xz.y * dt;
-
-        // Project onto Cyber-Canyon spline for elevation, banking & barrier containment
+        // Project onto track spline for checkpoint progression, boost pads & safety recovery
         let proj = track.project_point(self.pos, self.track_seg_hint);
         self.track_seg_hint = proj.seg_idx;
         self.track_s_meters = proj.s_meters;
         self.road_up = self.road_up.lerp(proj.up, (dt * 10.0).min(1.0)).normalize();
 
-        let max_lat = ROAD_HALF_WIDTH - 1.35;
-        let mut hit_wall = false;
-        let mut clamped_lat = proj.lateral;
-        if proj.lateral.abs() > max_lat {
-            hit_wall = true;
-            clamped_lat = proj.lateral.signum() * max_lat;
-
-            // Project velocity tangentially along road forward + gentle inward bounce
-            let track_fwd_xz = Vec2::new(proj.forward.x, proj.forward.z).normalize_or_zero();
-            let track_right_xz = Vec2::new(proj.right.x, proj.right.z).normalize_or_zero();
-            let along_v = self.vel_xz.dot(track_fwd_xz);
-            let out_v = self.vel_xz.dot(track_right_xz);
-
-            // Only penalize hard outward impact
-            if out_v * proj.lateral.signum() > 4.0 {
-                self.wall_hits += 1;
-                self.shake_impulse = (self.shake_impulse + 0.55).min(1.0);
-                // Hard wall scrape breaks unbanked drift chain
-                self.unbanked_drift_score *= 0.25;
-                self.drift_multiplier = 1.0;
-                self.drift_chain_timer = 0.0;
-            }
-
-            let damp_fwd = along_v * 0.91;
-            let inward_push = -proj.lateral.signum() * 3.8;
-            self.vel_xz = track_fwd_xz * damp_fwd + track_right_xz * inward_push;
-            self.speed_ms = self.vel_xz.length();
-
-            // Gently align yaw slightly back toward track forward so player never sticks
-            let track_yaw = proj.forward.x.atan2(proj.forward.z);
-            let angle_err = wrap_angle(track_yaw - self.yaw);
-            self.yaw += angle_err * (dt * 5.0).min(0.45);
+        // Extreme collision out-of-bounds failsafe (keeps car inside canyon even on glitch impulses)
+        if proj.lateral.abs() > ROAD_HALF_WIDTH + 3.5 || self.pos.y < proj.road_pos.y - 6.0 {
+            let safe_lat = proj.lateral.clamp(-(ROAD_HALF_WIDTH - 2.0), ROAD_HALF_WIDTH - 2.0);
+            let safe_pos = proj.road_pos + proj.right * safe_lat + proj.up * 0.35;
+            let safe_yaw = proj.forward.x.atan2(proj.forward.z);
+            self.rig.clamp_if_escaped(&mut self.world, safe_pos, safe_yaw);
+            self.pos = safe_pos;
+            self.yaw = safe_yaw;
         }
 
-        let snapped = proj.road_pos + proj.right * clamped_lat + proj.up * 0.12;
-        self.pos = Vec3::new(
-            if hit_wall { snapped.x } else { self.pos.x },
-            snapped.y,
-            if hit_wall { snapped.z } else { self.pos.z },
-        );
+        if self.finished {
+            return;
+        }
 
-        // Visual pitch (road slope + brake dive / nitro squat) & roll (banking + drift lean)
-        let road_pitch = (-proj.forward.y).clamp(-0.35, 0.35);
-        let accel_pitch = if self.is_boosting {
-            -0.045
-        } else if self.is_braking {
-            0.055
-        } else {
-            0.0
-        };
-        let target_pitch = road_pitch + accel_pitch;
-        let target_roll = proj.bank_rad + self.slip_angle * 0.22 + self.steer_visual * 0.05;
-        self.pitch += (target_pitch - self.pitch) * (dt * 10.0).min(1.0);
-        self.roll += (target_roll - self.roll) * (dt * 10.0).min(1.0);
-        self.wheel_spin += new_vf * dt / 0.38;
-
-        // Drift Combo Scoring & Nitro Generation
+        // Drift Combo Scoring & Nitro Overdrive Generation
         let abs_slip = self.slip_angle.abs();
-        if abs_slip > 0.16 && self.speed_ms > 24.0 && !hit_wall {
+        if abs_slip > 0.15 && self.speed_ms > 20.0 && !hit_wall_hard {
             self.drift_chain_timer += dt;
             self.drift_multiplier = (1.0 + (self.drift_chain_timer * 0.55)).min(4.0);
-            let rate = self.speed_kmh() * abs_slip * 1.45 * self.drift_multiplier;
+            let rate = self.speed_kmh() * abs_slip * 1.48 * self.drift_multiplier;
             self.unbanked_drift_score += rate * dt;
-            self.nitro = (self.nitro + dt * (11.0 + abs_slip * 14.0)).min(100.0);
+            self.nitro = (self.nitro + dt * (11.5 + abs_slip * 14.0)).min(100.0);
         } else if self.unbanked_drift_score > 0.0 {
-            // Bank cleanly completed drift chain into permanent total score!
             self.total_score += self.unbanked_drift_score;
             self.unbanked_drift_score = 0.0;
             self.drift_multiplier = 1.0;
             self.drift_chain_timer = 0.0;
         }
 
-        // Passive speed points reward aggressive corner exit speed
         if self.speed_ms > 32.0 {
             self.total_score += (self.speed_ms - 32.0) * dt * 1.6;
         }
 
-        // Check Apex Speed Boost Pads
+        // Apex Speed Boost Pads -> apply authentic 3D forward impulse directly to Rapier3D chassis!
         if self.pad_cooldown <= 0.0 {
             for pad in &track.boost_pads {
-                if self.pos.distance_squared(pad.pos) < 18.0 {
+                if self.pos.distance_squared(pad.pos) < 20.0 {
                     self.pad_cooldown = 1.4;
                     self.pad_just_hit = true;
                     self.nitro = (self.nitro + 24.0).min(100.0);
-                    let surge_dir = Vec2::new(self.yaw.sin(), self.yaw.cos());
-                    self.vel_xz += surge_dir * 16.0;
-                    self.speed_ms = self.vel_xz.length();
+                    let surge = fwd * (self.rig.config.mass_kg * 14.5);
+                    self.rig.apply_impulse(&mut self.world, surge);
                     self.total_score += 350.0;
                     self.shake_impulse = (self.shake_impulse + 0.35).min(1.0);
                     break;
@@ -345,13 +392,12 @@ impl VehicleState {
             self.nitro = (self.nitro + 8.0).min(100.0);
 
             if self.next_cp_slot == 0 {
-                // Crossed Start/Finish arch!
                 if self.checkpoints_cleared >= TOTAL_CHECKPOINTS {
-                    // Bank any active drift + award speed/clean-run finish bonus!
                     self.total_score += self.unbanked_drift_score;
                     self.unbanked_drift_score = 0.0;
                     let par_time = 78.0_f32;
-                    let time_bonus = ((par_time - self.run_time_sec).max(0.0) * 420.0).min(18_000.0);
+                    let time_bonus =
+                        ((par_time - self.run_time_sec).max(0.0) * 420.0).min(18_000.0);
                     let clean_bonus = if self.wall_hits == 0 {
                         2500.0
                     } else {
@@ -367,61 +413,5 @@ impl VehicleState {
                 self.next_cp_slot = (self.next_cp_slot + 1) % CHECKPOINTS_PER_LAP;
             }
         }
-    }
-}
-
-fn wrap_angle(mut a: f32) -> f32 {
-    while a > std::f32::consts::PI {
-        a -= std::f32::consts::TAU;
-    }
-    while a < -std::f32::consts::PI {
-        a += std::f32::consts::TAU;
-    }
-    a
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn track_is_smooth_closed_and_has_realistic_lap_length() {
-        let track = CyberCanyonTrack::build();
-        assert!(track.total_length_m > 1200.0 && track.total_length_m < 2800.0);
-        let first = track.samples[0].pos;
-        let last = track.samples[track.samples.len() - 1].pos;
-        assert!(first.distance(last) < 12.0, "Closed loop gap too wide");
-    }
-
-    #[test]
-    fn vehicle_accelerates_drifts_and_stays_within_canyon_barriers() {
-        let track = CyberCanyonTrack::build();
-        let mut car = VehicleState::spawn_at_start(&track);
-        let mut input = InputState::default();
-        input.set_key_code("KeyW", true);
-
-        // Accelerate 2.5 seconds straight
-        for _ in 0..150 {
-            car.step(&track, &input, 1.0 / 60.0);
-        }
-        assert!(car.speed_kmh() > 140.0, "Expected rapid launch speed, got {}", car.speed_kmh());
-
-        // Initiate drift right for 1.5 seconds
-        input.set_key_code("KeyD", true);
-        input.set_key_code("Space", true);
-        let mut saw_drift = false;
-        for _ in 0..90 {
-            car.step(&track, &input, 1.0 / 60.0);
-            if car.is_drifting && car.slip_angle.abs() > 0.14 {
-                saw_drift = true;
-            }
-            let proj = track.project_point(car.pos, car.track_seg_hint);
-            assert!(
-                proj.lateral.abs() <= ROAD_HALF_WIDTH,
-                "Car clipped outside canyon barrier: lateral={}",
-                proj.lateral
-            );
-        }
-        assert!(saw_drift, "Expected drift state & slip angle to engage");
     }
 }

@@ -121,6 +121,12 @@ export interface TelemetryFrame {
   driftScore?: number;
   isDrifting?: boolean;
   isBoosting?: boolean;
+  rpm?: number;
+  gear?: number;
+  lateralG?: number;
+  onCurb?: boolean;
+  onPuddle?: boolean;
+  renderScale?: number;
   backend: RenderBackend;
   vramMb?: number;
   state: 'booting' | 'ready' | 'playing' | 'paused' | 'finished';

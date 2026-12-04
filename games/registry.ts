@@ -88,7 +88,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "0.3.1",
+      "wasmVersion": "0.4.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -120,6 +120,15 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime after a mistake for a zero-latency reset against your translucent holographic Ghost Rival."
       ],
       "changelog": [
+        {
+          "version": "0.4.0",
+          "date": "2026-12-04",
+          "notes": [
+            "Spielcade Engine v2.0 Milestone 2: Integrated deterministic 120 Hz Rapier3D physics engine (`spielcade-physics`) with BVH surface-tagged track trimesh, continuous low-friction guardrail colliders, and 24 knockable 6-DOF trackside safety bollards.",
+            "Replaced 2D kinematic car physics with a true 6-DOF 4-wheel raycast suspension `VehicleRig`: asymmetric bump/rebound damping, anti-roll bars, forward brake-dive & throttle-squat weight transfer, Pacejka Magic Formula combined-slip tires, and Simcade Drift stability assist.",
+            "Added 3D raised apex rumble curbs, contact-manifold barrier sparks, standing puddle hydroplane spray, live 6-speed gearbox & RPM tachometer HUD, and RPM-driven WebAudio engine synthesis."
+          ]
+        },
         {
           "version": "0.3.1",
           "date": "2026-12-04",

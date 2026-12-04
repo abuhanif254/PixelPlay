@@ -1,0 +1,11 @@
+[package]
+name = "spielcade-physics"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Spielcade Engine v2.0 — Deterministic 120Hz Rapier3D physics core, surface-tagged BVH colliders, and 4-wheel Pacejka simcade VehicleRig"
+
+[dependencies]
+glam.workspace = true
+rapier3d.workspace = true
+spielcade-abi = { path = "../spielcade-abi" }

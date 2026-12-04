@@ -1,10 +1,12 @@
 use glam::{Mat4, Quat, Vec3};
-use spielcade_engine::mesh::{build_monolith_box, MeshData, PbrVertex};
+use spielcade_engine::mesh::{build_cylinder, build_monolith_box, MeshData, PbrVertex};
+use spielcade_physics::{PhysicsWorld, SurfaceMaterial};
 
 pub const TRACK_SEGMENTS: usize = 360;
 pub const ROAD_HALF_WIDTH: f32 = 11.5;
 pub const CHECKPOINTS_PER_LAP: usize = 12;
 pub const BOOST_PAD_COUNT: usize = 6;
+pub const BOLLARD_COUNT: usize = 24;
 
 #[derive(Clone, Copy, Debug)]
 pub struct TrackSample {
@@ -451,6 +453,164 @@ impl CyberCanyonTrack {
     /// Reusable glowing apex speed boost chevron pad mesh.
     pub fn build_boost_pad_mesh() -> MeshData {
         build_monolith_box(2.1, 0.07, 4.4)
+    }
+
+    /// Raised 3D apex rumble curbs along high-curvature corner shoulders (visually striped & physically bumpy!).
+    pub fn build_apex_curbs_mesh(&self) -> MeshData {
+        let mut combined = MeshData::default();
+        let seg_box = build_monolith_box(0.68, 0.055, 2.55);
+
+        for i in 0..TRACK_SEGMENTS {
+            let s = self.samples[i];
+            if s.curvature.abs() < 0.0085 {
+                continue;
+            }
+            // Place raised rumble strip on the inside apex of every sweeping corner
+            let inside_side = if s.curvature > 0.0 { -1.0 } else { 1.0 };
+            let lat = inside_side * (ROAD_HALF_WIDTH - 0.85);
+            let basis_x = s.up.cross(s.forward).normalize_or_zero();
+            let rot = Mat4::from_cols(
+                basis_x.extend(0.0),
+                s.up.extend(0.0),
+                s.forward.extend(0.0),
+                Vec3::ZERO.extend(1.0),
+            );
+            let pos = s.pos + s.right * lat + s.up * 0.04;
+            combined.push_transformed(&seg_box, Mat4::from_translation(pos) * rot);
+        }
+        combined
+    }
+
+    /// Reusable knockable reflective trackside safety bollard mesh (driven by real Rapier3D rigid bodies!).
+    pub fn build_bollard_mesh() -> MeshData {
+        let mut combined = MeshData::default();
+        // Weighted base plate
+        combined.push_transformed(
+            &build_monolith_box(0.24, 0.05, 0.24),
+            Mat4::from_translation(Vec3::new(0.0, -0.40, 0.0)),
+        );
+        // Cylindrical reflective delineator post
+        combined.push_transformed(
+            &build_cylinder(0.11, 0.84, 12, false),
+            Mat4::from_translation(Vec3::new(0.0, 0.02, 0.0)),
+        );
+        combined
+    }
+
+    /// Returns 24 apex-clipping world poses `(pos, rot)` for knockable dynamic safety bollards.
+    pub fn bollard_spawns(&self) -> Vec<(Vec3, Quat)> {
+        let mut spawns = Vec::with_capacity(BOLLARD_COUNT);
+        for k in 0..BOLLARD_COUNT {
+            let seg = ((k * TRACK_SEGMENTS) / BOLLARD_COUNT + 9) % TRACK_SEGMENTS;
+            let s = self.samples[seg];
+            let side = if s.curvature.abs() > 0.006 {
+                if s.curvature > 0.0 { -1.0 } else { 1.0 }
+            } else if k % 2 == 0 {
+                -1.0
+            } else {
+                1.0
+            };
+            let lat = side * (ROAD_HALF_WIDTH - 1.55);
+            let pos = s.pos + s.right * lat + s.up * 0.50;
+            let yaw = s.forward.x.atan2(s.forward.z);
+            spawns.push((pos, Quat::from_rotation_y(yaw)));
+        }
+        spawns
+    }
+
+    /// Populates a deterministic Rapier3D `PhysicsWorld` with:
+    ///   1. Surface-tagged BVH Road + Apex Curb + Standing Puddle trimesh collider
+    ///   2. Continuous angled low-friction Steel Guardrail walls (left & right)
+    ///   3. 24 Dynamic 6-DOF knockable safety bollards
+    pub fn populate_physics_world(&self, world: &mut PhysicsWorld) -> Vec<usize> {
+        // 1. Road ribbon BVH trimesh with exact per-triangle SurfaceMaterial tags
+        let ring_cols = 5usize;
+        let u_stops = [0.0_f32, 0.14, 0.5, 0.86, 1.0];
+        let mut road_verts = Vec::with_capacity((TRACK_SEGMENTS + 1) * ring_cols);
+        let mut road_tris = Vec::with_capacity(TRACK_SEGMENTS * (ring_cols - 1) * 2);
+        let mut road_mats = Vec::with_capacity(TRACK_SEGMENTS * (ring_cols - 1) * 2);
+
+        for i in 0..=TRACK_SEGMENTS {
+            let s = self.samples[i % TRACK_SEGMENTS];
+            for &u in &u_stops {
+                let lat = (u * 2.0 - 1.0) * ROAD_HALF_WIDTH;
+                let crown = (1.0 - (u * 2.0 - 1.0).powi(2)) * 0.08;
+                // Slightly raise inner corner shoulder vertices to match physical apex rumble curb
+                let curb_lift = if s.curvature.abs() >= 0.0085
+                    && ((s.curvature > 0.0 && u < 0.05) || (s.curvature < 0.0 && u > 0.95))
+                {
+                    0.065
+                } else {
+                    0.0
+                };
+                road_verts.push(s.pos + s.right * lat + s.up * (crown + curb_lift));
+            }
+        }
+
+        for i in 0..TRACK_SEGMENTS {
+            let s = self.samples[i];
+            let r0 = (i * ring_cols) as u32;
+            let r1 = ((i + 1) * ring_cols) as u32;
+            for c in 0..(ring_cols - 1) {
+                let a = r0 + c as u32;
+                let b = r0 + (c + 1) as u32;
+                let d = r1 + c as u32;
+                let e = r1 + (c + 1) as u32;
+
+                // Classify surface physically: ApexCurb on inner corner shoulders, StandingPuddle in rain basins
+                let is_inner_left_curb = s.curvature >= 0.0085 && c == 0;
+                let is_inner_right_curb = s.curvature <= -0.0085 && c == (ring_cols - 2);
+                let puddle_wave = ((i as f32) * 0.21 + (c as f32) * 1.3).sin();
+                let mat = if is_inner_left_curb || is_inner_right_curb {
+                    SurfaceMaterial::ApexCurb
+                } else if puddle_wave > 0.72 && (c == 1 || c == 2) {
+                    SurfaceMaterial::StandingPuddle
+                } else {
+                    SurfaceMaterial::WetAsphalt
+                };
+
+                road_tris.push([a, b, d]);
+                road_mats.push(mat);
+                road_tris.push([b, e, d]);
+                road_mats.push(mat);
+            }
+        }
+        world.add_static_trimesh(&road_verts, &road_tris, road_mats, 0.75, 0.05);
+
+        // 2. Smooth continuous Left & Right Guardrail Collider Walls (3.6m tall, low friction -> clean scrapes!)
+        let mut wall_verts = Vec::with_capacity((TRACK_SEGMENTS + 1) * 4);
+        let mut wall_tris = Vec::with_capacity(TRACK_SEGMENTS * 4);
+        let mut wall_mats = Vec::with_capacity(TRACK_SEGMENTS * 4);
+
+        for &side in &[-1.0_f32, 1.0_f32] {
+            let base = wall_verts.len() as u32;
+            let lat = side * (ROAD_HALF_WIDTH + 0.12);
+            for i in 0..=TRACK_SEGMENTS {
+                let s = self.samples[i % TRACK_SEGMENTS];
+                wall_verts.push(s.pos + s.right * lat - s.up * 0.5);
+                wall_verts.push(s.pos + s.right * lat + s.up * 3.6);
+            }
+            for i in 0..TRACK_SEGMENTS as u32 {
+                let r0 = base + i * 2;
+                let r1 = base + (i + 1) * 2;
+                if side > 0.0 {
+                    wall_tris.push([r0, r0 + 1, r1]);
+                    wall_tris.push([r0 + 1, r1 + 1, r1]);
+                } else {
+                    wall_tris.push([r0, r1, r0 + 1]);
+                    wall_tris.push([r0 + 1, r1, r1 + 1]);
+                }
+                wall_mats.push(SurfaceMaterial::SteelGuardrail);
+                wall_mats.push(SurfaceMaterial::SteelGuardrail);
+            }
+        }
+        world.add_static_trimesh(&wall_verts, &wall_tris, wall_mats, 0.06, 0.14);
+
+        // 3. Spawn 24 knockable 6-DOF dynamic safety bollards
+        self.bollard_spawns()
+            .into_iter()
+            .map(|(pos, rot)| world.spawn_dynamic_prop(pos, rot, Vec3::new(0.20, 0.46, 0.20), 7.5))
+            .collect()
     }
 
     pub fn checkpoint_matrix(&self, cp_index: usize) -> Mat4 {

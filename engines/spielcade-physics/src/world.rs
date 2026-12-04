@@ -1,0 +1,365 @@
+//! Deterministic 120 Hz Rapier3D World with BVH Triangle-Mesh Surface Tagging,
+//! Dynamic Knockable Rigid-Body Props, Render Interpolation, and Contact Manifold Queries.
+
+use std::collections::HashMap;
+
+use glam::{Mat4, Quat, Vec3};
+use rapier3d::na::{Point3, Quaternion, UnitQuaternion, Vector3};
+use rapier3d::prelude::*;
+
+use crate::surface::SurfaceMaterial;
+
+/// Deterministic 120 Hz physics timestep (2 substeps per 60 Hz frame — zero tunneling at 350 km/h).
+pub const PHYSICS_FIXED_DT: f32 = 1.0 / 120.0;
+
+pub const GROUP_STATIC_WORLD: Group = Group::GROUP_1;
+pub const GROUP_VEHICLE: Group = Group::GROUP_2;
+pub const GROUP_DYNAMIC_PROP: Group = Group::GROUP_3;
+
+#[derive(Copy, Clone, Debug)]
+pub struct RaycastHit {
+    pub toi: f32,
+    pub point: Vec3,
+    pub normal: Vec3,
+    pub surface: SurfaceMaterial,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct ImpactEvent {
+    pub point: Vec3,
+    pub normal: Vec3,
+    pub intensity: f32,
+    pub hit_dynamic_prop: bool,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct DynamicPropHandle {
+    pub body: RigidBodyHandle,
+    pub collider: ColliderHandle,
+    pub initial_pos: Vec3,
+    pub initial_rot: Quat,
+    prev_pos: Vec3,
+    prev_rot: Quat,
+}
+
+pub struct PhysicsWorld {
+    pub bodies: RigidBodySet,
+    pub colliders: ColliderSet,
+    pub integration_params: IntegrationParameters,
+    pub physics_pipeline: PhysicsPipeline,
+    pub island_manager: IslandManager,
+    pub broad_phase: DefaultBroadPhase,
+    pub narrow_phase: NarrowPhase,
+    pub impulse_joints: ImpulseJointSet,
+    pub multibody_joints: MultibodyJointSet,
+    pub ccd_solver: CCDSolver,
+    pub query_pipeline: QueryPipeline,
+
+    gravity: Vector3<f32>,
+    trimesh_surfaces: HashMap<ColliderHandle, Vec<SurfaceMaterial>>,
+    dynamic_props: Vec<DynamicPropHandle>,
+}
+
+impl Default for PhysicsWorld {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PhysicsWorld {
+    pub fn new() -> Self {
+        let mut integration_params = IntegrationParameters::default();
+        integration_params.dt = PHYSICS_FIXED_DT;
+        integration_params.num_solver_iterations = std::num::NonZeroUsize::new(4).unwrap();
+
+        Self {
+            bodies: RigidBodySet::new(),
+            colliders: ColliderSet::new(),
+            integration_params,
+            physics_pipeline: PhysicsPipeline::new(),
+            island_manager: IslandManager::new(),
+            broad_phase: DefaultBroadPhase::new(),
+            narrow_phase: NarrowPhase::new(),
+            impulse_joints: ImpulseJointSet::new(),
+            multibody_joints: MultibodyJointSet::new(),
+            ccd_solver: CCDSolver::new(),
+            query_pipeline: QueryPipeline::new(),
+            gravity: vector![0.0, -9.81, 0.0],
+            trimesh_surfaces: HashMap::new(),
+            dynamic_props: Vec::new(),
+        }
+    }
+
+    /// Registers a static BVH triangle-mesh collider with per-triangle `SurfaceMaterial` tags.
+    pub fn add_static_trimesh(
+        &mut self,
+        vertices: &[Vec3],
+        indices: &[[u32; 3]],
+        triangle_surfaces: Vec<SurfaceMaterial>,
+        friction: f32,
+        restitution: f32,
+    ) -> ColliderHandle {
+        let pts: Vec<Point3<f32>> = vertices
+            .iter()
+            .map(|v| Point3::new(v.x, v.y, v.z))
+            .collect();
+        let collider = ColliderBuilder::trimesh(pts, indices.to_vec())
+            .friction(friction)
+            .restitution(restitution)
+            .collision_groups(InteractionGroups::new(
+                GROUP_STATIC_WORLD,
+                GROUP_VEHICLE | GROUP_DYNAMIC_PROP,
+            ))
+            .build();
+        let handle = self.colliders.insert(collider);
+        self.trimesh_surfaces.insert(handle, triangle_surfaces);
+        self.query_pipeline.update(&self.colliders);
+        handle
+    }
+
+    /// Spawns a knockable 6-DOF dynamic rigid-body prop (e.g., safety bollard or traffic cone)
+    /// that reacts realistically to vehicle collisions without disturbing suspension raycasts.
+    pub fn spawn_dynamic_prop(
+        &mut self,
+        pos: Vec3,
+        rot: Quat,
+        half_extents: Vec3,
+        mass_kg: f32,
+    ) -> usize {
+        let iso = to_rapier_iso(pos, rot);
+        let rb = RigidBodyBuilder::dynamic()
+            .position(iso)
+            .linear_damping(0.35)
+            .angular_damping(0.45)
+            .sleeping(true)
+            .build();
+        let body = self.bodies.insert(rb);
+
+        let col = ColliderBuilder::cuboid(half_extents.x, half_extents.y, half_extents.z)
+            .mass(mass_kg)
+            .friction(0.55)
+            .restitution(0.32)
+            .collision_groups(InteractionGroups::new(
+                GROUP_DYNAMIC_PROP,
+                GROUP_STATIC_WORLD | GROUP_VEHICLE | GROUP_DYNAMIC_PROP,
+            ))
+            .build();
+        let collider = self.colliders.insert_with_parent(col, body, &mut self.bodies);
+
+        let idx = self.dynamic_props.len();
+        self.dynamic_props.push(DynamicPropHandle {
+            body,
+            collider,
+            initial_pos: pos,
+            initial_rot: rot,
+            prev_pos: pos,
+            prev_rot: rot,
+        });
+        idx
+    }
+
+    pub fn dynamic_prop_count(&self) -> usize {
+        self.dynamic_props.len()
+    }
+
+    /// Returns smoothly interpolated world transform for a knockable prop (`alpha` in `[0, 1]`).
+    pub fn dynamic_prop_matrix(&self, idx: usize, alpha: f32) -> Mat4 {
+        let Some(p) = self.dynamic_props.get(idx) else {
+            return Mat4::IDENTITY;
+        };
+        let Some(rb) = self.bodies.get(p.body) else {
+            return Mat4::IDENTITY;
+        };
+        let (curr_pos, curr_rot) = from_rapier_iso(rb.position());
+        let pos = p.prev_pos.lerp(curr_pos, alpha);
+        let rot = p.prev_rot.slerp(curr_rot, alpha);
+        Mat4::from_rotation_translation(rot, pos)
+    }
+
+    /// Resets all dynamic props back to their pristine starting positions (on run restart).
+    pub fn reset_dynamic_props(&mut self) {
+        for prop in &mut self.dynamic_props {
+            prop.prev_pos = prop.initial_pos;
+            prop.prev_rot = prop.initial_rot;
+            if let Some(rb) = self.bodies.get_mut(prop.body) {
+                rb.set_position(to_rapier_iso(prop.initial_pos, prop.initial_rot), false);
+                rb.set_linvel(vector![0.0, 0.0, 0.0], false);
+                rb.set_angvel(vector![0.0, 0.0, 0.0], false);
+                rb.sleep();
+            }
+        }
+    }
+
+    /// Snapshots dynamic prop transforms before stepping physics so render interpolation stays silky.
+    pub fn snapshot_dynamic_props(&mut self) {
+        for prop in &mut self.dynamic_props {
+            if let Some(rb) = self.bodies.get(prop.body) {
+                let (pos, rot) = from_rapier_iso(rb.position());
+                prop.prev_pos = pos;
+                prop.prev_rot = rot;
+            }
+        }
+    }
+
+    /// Advances Rapier3D deterministically by one `PHYSICS_FIXED_DT` (1/120 s) substep.
+    pub fn step_substep(&mut self) {
+        let physics_hooks = ();
+        let event_handler = ();
+        self.physics_pipeline.step(
+            &self.gravity,
+            &self.integration_params,
+            &mut self.island_manager,
+            &mut self.broad_phase,
+            &mut self.narrow_phase,
+            &mut self.bodies,
+            &mut self.colliders,
+            &mut self.impulse_joints,
+            &mut self.multibody_joints,
+            &mut self.ccd_solver,
+            Some(&mut self.query_pipeline),
+            &physics_hooks,
+            &event_handler,
+        );
+    }
+
+    /// Casts a suspension ray strictly against static world geometry (`GROUP_STATIC_WORLD`)
+    /// and resolves the hit triangle's physical `SurfaceMaterial`.
+    pub fn cast_static_ray(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        max_toi: f32,
+        exclude_body: RigidBodyHandle,
+    ) -> Option<RaycastHit> {
+        let ray = Ray::new(
+            Point3::new(origin.x, origin.y, origin.z),
+            Vector3::new(dir.x, dir.y, dir.z),
+        );
+        let filter = QueryFilter::default()
+            .groups(InteractionGroups::new(GROUP_VEHICLE, GROUP_STATIC_WORLD))
+            .exclude_rigid_body(exclude_body);
+
+        let (handle, hit) = self.query_pipeline.cast_ray_and_get_normal(
+            &self.bodies,
+            &self.colliders,
+            &ray,
+            max_toi,
+            false,
+            filter,
+        )?;
+
+        let point = origin + dir * hit.time_of_impact;
+        let normal = Vec3::new(hit.normal.x, hit.normal.y, hit.normal.z).normalize_or_zero();
+        let surface = self.lookup_surface(handle, hit.feature);
+
+        Some(RaycastHit {
+            toi: hit.time_of_impact,
+            point,
+            normal: if normal.length_squared() > 0.001 {
+                normal
+            } else {
+                Vec3::Y
+            },
+            surface,
+        })
+    }
+
+    fn lookup_surface(&self, handle: ColliderHandle, feature: FeatureId) -> SurfaceMaterial {
+        if let Some(table) = self.trimesh_surfaces.get(&handle) {
+            if let FeatureId::Face(face_idx) = feature {
+                let idx = face_idx as usize;
+                // Rapier trimesh back-faces offset indices by table.len()
+                let mapped = if idx < table.len() {
+                    idx
+                } else {
+                    idx % table.len().max(1)
+                };
+                if let Some(&mat) = table.get(mapped) {
+                    return mat;
+                }
+            }
+            if let Some(&first) = table.first() {
+                return first;
+            }
+        }
+        SurfaceMaterial::WetAsphalt
+    }
+
+    /// Queries the strongest active contact manifold on `chassis_collider` (guardrails or dynamic props)
+    /// so sparks, screen shake, and audio trigger at the exact 3D impact point.
+    pub fn strongest_contact_for(&self, chassis_collider: ColliderHandle) -> Option<ImpactEvent> {
+        let mut best: Option<ImpactEvent> = None;
+
+        for pair in self.narrow_phase.contact_pairs_with(chassis_collider) {
+            if !pair.has_any_active_contact {
+                continue;
+            }
+            let other = if pair.collider1 == chassis_collider {
+                pair.collider2
+            } else {
+                pair.collider1
+            };
+            let hit_prop = self
+                .colliders
+                .get(other)
+                .map(|c| c.collision_groups().memberships.contains(GROUP_DYNAMIC_PROP))
+                .unwrap_or(false);
+
+            let flip_sign = if pair.collider1 == chassis_collider { 1.0 } else { -1.0 };
+
+            for manifold in &pair.manifolds {
+                let n_raw = manifold.data.normal;
+                let world_n = Vec3::new(n_raw.x, n_raw.y, n_raw.z) * flip_sign;
+                for pt in manifold.contacts() {
+                    if pt.dist > 0.04 {
+                        continue;
+                    }
+                    let imp = pt.data.impulse.abs();
+                    if imp < 45.0 {
+                        continue;
+                    }
+                    let local_p = if pair.collider1 == chassis_collider {
+                        pt.local_p1
+                    } else {
+                        pt.local_p2
+                    };
+                    let world_p = if let Some(col) = self.colliders.get(chassis_collider) {
+                        let wp = col.position().transform_point(&local_p);
+                        Vec3::new(wp.x, wp.y, wp.z)
+                    } else {
+                        Vec3::ZERO
+                    };
+                    let norm_intensity = (imp / 2800.0).clamp(0.0, 1.0);
+                    let replace = best
+                        .map(|b| norm_intensity > b.intensity)
+                        .unwrap_or(true);
+                    if replace {
+                        best = Some(ImpactEvent {
+                            point: world_p,
+                            normal: world_n.normalize_or_zero(),
+                            intensity: norm_intensity,
+                            hit_dynamic_prop: hit_prop,
+                        });
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+#[inline]
+pub fn to_rapier_iso(pos: Vec3, rot: Quat) -> Isometry<f32> {
+    let q = UnitQuaternion::new_normalize(Quaternion::new(rot.w, rot.x, rot.y, rot.z));
+    Isometry::from_parts(Translation::new(pos.x, pos.y, pos.z), q)
+}
+
+#[inline]
+pub fn from_rapier_iso(iso: &Isometry<f32>) -> (Vec3, Quat) {
+    let t = iso.translation.vector;
+    let q = iso.rotation.quaternion();
+    (
+        Vec3::new(t.x, t.y, t.z),
+        Quat::from_xyzw(q.i, q.j, q.k, q.w).normalize(),
+    )
+}
