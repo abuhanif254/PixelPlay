@@ -144,8 +144,8 @@ impl CyberCanyonGame {
         //    upgraded live to 1024px / 512px GPU-mipmapped WebP PBR maps during boot stream!)
         let mat_asphalt = renderer.create_material_with_fallback(
             MaterialUniforms {
-                uv_scale_offset: [2.0, 0.09, 0.0, 0.0],
-                factors: [1.15, 1.0, 1.0, 0.95],
+                uv_scale_offset: [2.4, 0.11, 0.0, 0.0],
+                factors: [0.85, 1.0, 1.0, 0.95],
                 emissive_flags: [1.0, 1.0, 1.0, 2.0], // Mode 2.0: Wet highway + lane lines + car AO
             },
             [42, 46, 56, 255],
@@ -153,8 +153,8 @@ impl CyberCanyonGame {
         );
         let mat_basalt = renderer.create_material_with_fallback(
             MaterialUniforms {
-                uv_scale_offset: [1.4, 1.4, 0.0, 0.0],
-                factors: [1.35, 1.0, 1.0, 0.65],
+                uv_scale_offset: [0.85, 0.85, 0.0, 0.0],
+                factors: [1.15, 1.0, 1.0, 0.65],
                 emissive_flags: [1.0, 1.0, 1.0, 0.0], // Pure textured PBR (zero FBM!)
             },
             [48, 55, 68, 255],

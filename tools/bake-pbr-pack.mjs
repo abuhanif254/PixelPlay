@@ -210,50 +210,51 @@ function generateAsphaltWet(size) {
       const pIdx = y * size + x;
       const rgbaIdx = pIdx * 4;
 
-      // Coarse + fine stone aggregate & paving roller directionality
-      const macroUndul = fbmPeriodic(u, v, 4, 4, 4, 11);
-      const puddleField = fbmPeriodic(u, v, 3, 3, 4, 29);
-      const medGrain = fbmPeriodic(u, v, 32, 32, 3, 73);
-      const finePebble = valueNoisePeriodic(u, v, 128, 128, 191);
-      const microGrit = valueNoisePeriodic(u, v, 256, 256, 307);
-      const rollerStreak = valueNoisePeriodic(u, v, 16, 4, 419);
+      // Photorealistic smooth motorway tarmac: fine mineral bitumen aggregate + organic rain pools
+      // (zero giant cobblestone/Voronoi polygon blocks!)
+      const macroUndul = fbmPeriodic(u, v, 3, 3, 4, 11);
+      const puddleField = fbmPeriodic(u, v, 2, 2, 4, 29);
+      const medGrain = fbmPeriodic(u, v, 48, 48, 3, 73);
+      const finePebble = valueNoisePeriodic(u, v, 192, 192, 191);
+      const microGrit = valueNoisePeriodic(u, v, 384, 384, 307);
+      const paverStreak = fbmPeriodic(u, v, 24, 3, 3, 419);
 
-      // Subtle tar fracture cracks via periodic Voronoi
-      const crackCell = voronoiPeriodic(u, v, 6, 6, 521, 0.92);
-      const crack = 1.0 - smoothstep(0.012, 0.042, crackCell.edge);
+      // Subtle hairline longitudinal tar repair seam (rare, ultra-thin, realistic)
+      const seamNoise = fbmPeriodic(u, v, 4, 8, 3, 521) * 0.04;
+      const seamDist = Math.abs(((u + seamNoise) % 1.0) - 0.5);
+      const hairlineSeam = (1.0 - smoothstep(0.002, 0.006, seamDist)) * smoothstep(0.45, 0.75, macroUndul);
 
-      // Standing rain puddle basins (smooth transitions, crisp water edges)
-      const wetness = smoothstep(0.46, 0.66, puddleField);
-      const dampHalo = smoothstep(0.36, 0.56, puddleField);
+      // Standing rain puddle sheets (glass-flat mirrors surrounded by damp satin tarmac)
+      const wetness = smoothstep(0.48, 0.67, puddleField);
+      const dampHalo = smoothstep(0.36, 0.58, puddleField);
 
-      // Aggregate height flattens out completely inside standing water pools!
+      // Subtle aggregate micro-relief flattens cleanly into glass-smooth water inside puddles
       const rawH =
-        macroUndul * 0.30 +
-        medGrain * 0.28 +
-        finePebble * 0.26 +
-        microGrit * 0.16 -
-        crack * 0.35;
-      height[pIdx] = lerp(rawH, 0.45, wetness * 0.94);
+        macroUndul * 0.14 +
+        medGrain * 0.24 +
+        finePebble * 0.36 +
+        microGrit * 0.26 -
+        hairlineSeam * 0.18;
+      height[pIdx] = lerp(rawH, 0.50, wetness * 0.96);
 
-      // Realistic dark monsoon tarmac with mineral aggregate flecks
-      const fleck = smoothstep(0.76, 0.95, finePebble) * 0.032;
-      const dryBase = 0.044 + (medGrain - 0.5) * 0.022 + (rollerStreak - 0.5) * 0.01 + fleck;
-      const darkened = dryBase * lerp(1.0, 0.42, dampHalo * 0.65 + wetness * 0.35);
-      const cracked = darkened * (1.0 - crack * 0.55);
+      // Rich dark monsoon motorway asphalt with realistic micro-aggregate sparkle
+      const fleck = smoothstep(0.80, 0.97, finePebble) * 0.022;
+      const dryBase = 0.036 + (medGrain - 0.5) * 0.014 + (paverStreak - 0.5) * 0.009 + fleck;
+      const darkened = dryBase * lerp(1.0, 0.44, dampHalo * 0.60 + wetness * 0.40);
+      const finalLum = darkened * (1.0 - hairlineSeam * 0.35);
 
-      albedo[rgbaIdx] = linearToSrgbByte(cracked * 0.94);
-      albedo[rgbaIdx + 1] = linearToSrgbByte(cracked * 1.0);
-      albedo[rgbaIdx + 2] = linearToSrgbByte(cracked * 1.18);
+      albedo[rgbaIdx] = linearToSrgbByte(finalLum * 0.94);
+      albedo[rgbaIdx + 1] = linearToSrgbByte(finalLum * 1.0);
+      albedo[rgbaIdx + 2] = linearToSrgbByte(finalLum * 1.15);
       albedo[rgbaIdx + 3] = 255;
 
-      // ORM: R=AO, G=Roughness, B=Metallic, A=Wetness/Clearcoat
-      const ao = clamp(0.72 + rawH * 0.32 - crack * 0.42, 0.25, 1.0);
-      const dryRough = clamp(0.58 + (1.0 - finePebble) * 0.24 - rollerStreak * 0.06, 0.45, 0.88);
-      const rough = lerp(dryRough, 0.045, wetness);
-      const dampRough = lerp(rough, 0.26, dampHalo * (1.0 - wetness) * 0.6);
-      const metallic = lerp(0.03, 0.24, wetness);
-
       // glTF 2.0 standard opaque ORM (A=255 prevents Canvas2D premultiplication loss!)
+      const ao = clamp(0.80 + rawH * 0.20 - hairlineSeam * 0.25, 0.45, 1.0);
+      const dryRough = clamp(0.54 + (1.0 - finePebble) * 0.22 - paverStreak * 0.08, 0.40, 0.82);
+      const rough = lerp(dryRough, 0.04, wetness);
+      const dampRough = lerp(rough, 0.24, dampHalo * (1.0 - wetness) * 0.65);
+      const metallic = lerp(0.03, 0.22, wetness);
+
       orm[rgbaIdx] = byte(ao);
       orm[rgbaIdx + 1] = byte(dampRough);
       orm[rgbaIdx + 2] = byte(metallic);
@@ -261,7 +262,7 @@ function generateAsphaltWet(size) {
     }
   }
 
-  const normal = bakeNormalFromHeight(height, size, 3.6);
+  const normal = bakeNormalFromHeight(height, size, 1.35);
   return { albedo, normal, orm };
 }
 
@@ -277,56 +278,53 @@ function generateBasaltCliff(size) {
       const pIdx = y * size + x;
       const rgbaIdx = pIdx * 4;
 
-      // Volcanic columnar basalt facets + horizontal sedimentary strata
-      const warp = fbmPeriodic(u, v, 4, 4, 3, 613) * 0.08;
-      const strata = fbmPeriodic(u + warp * 0.5, v + warp, 4, 16, 4, 709);
-      const blocks = voronoiPeriodic(u + warp * 0.4, v + warp * 0.3, 8, 8, 821, 0.85);
-      const subBlocks = voronoiPeriodic(u, v, 16, 16, 919, 0.9);
-      const microRock = fbmPeriodic(u, v, 64, 64, 3, 1031);
+      // Natural dark Icelandic volcanic canyon rock: organic warped horizontal strata + soft eroded crags
+      // (avoids artificial uniform Voronoi polygon/cobblestone borders!)
+      const warpX = (fbmPeriodic(u, v, 3, 3, 4, 613) - 0.5) * 0.16;
+      const warpY = (fbmPeriodic(u, v, 3, 3, 4, 647) - 0.5) * 0.14;
+      const strataBroad = fbmPeriodic(u + warpX * 0.6, v + warpY, 3, 12, 5, 709, 0.54);
+      const strataFine = fbmPeriodic(u + warpX, v + warpY * 0.8, 6, 32, 4, 773, 0.52);
+      const cragMass = fbmPeriodic(u, v, 6, 6, 5, 821, 0.55);
+      const shearRib = fbmPeriodic(u + warpX * 0.4, v, 16, 4, 4, 919, 0.5);
+      const microStone = fbmPeriodic(u, v, 64, 64, 3, 1031);
 
-      const crevice = 1.0 - smoothstep(0.02, 0.14, blocks.edge);
-      const subCrevice = 1.0 - smoothstep(0.02, 0.10, subBlocks.edge);
+      // Natural shadowed sedimentary overhang ledges
+      const ledgeShadow = smoothstep(0.18, 0.46, strataFine) * 0.65 + 0.35;
 
-      // Layered angular cliff heightfield
       const h =
-        strata * 0.40 +
-        (1.0 - blocks.f1) * 0.30 +
-        blocks.cellId * 0.14 +
-        microRock * 0.16 -
-        crevice * 0.38 -
-        subCrevice * 0.16;
+        strataBroad * 0.38 +
+        cragMass * 0.28 +
+        shearRib * 0.16 +
+        strataFine * 0.12 +
+        microStone * 0.06;
       height[pIdx] = h;
 
-      // Vertical monsoon rainwater runoff streaks
-      const rainStreak = smoothstep(0.46, 0.80, fbmPeriodic(u, v, 24, 3, 3, 1151));
-      const mossMask = smoothstep(0.62, 0.86, fbmPeriodic(u, v, 12, 12, 3, 1277)) * (1.0 - crevice);
+      // Vertical monsoon rainwater runoff streaks gleaming under moonlight
+      const rainStreak = smoothstep(0.48, 0.80, fbmPeriodic(u, v, 18, 3, 4, 1151));
+      const lichenMask = smoothstep(0.64, 0.86, fbmPeriodic(u, v, 10, 10, 3, 1277)) * ledgeShadow;
 
-      // Icelandic dark volcanic basalt slate palette
-      const rockLuma = lerp(0.022, 0.082, smoothstep(0.24, 0.78, strata * 0.65 + blocks.cellId * 0.35));
+      const rockLuma = lerp(0.018, 0.068, smoothstep(0.22, 0.82, strataBroad * 0.60 + cragMass * 0.40));
       let r = rockLuma * 0.84;
       let g = rockLuma * 0.96;
       let b = rockLuma * 1.18;
 
-      // Subtle cool coastal lichen / slate moss tint
-      r = lerp(r, 0.026, mossMask * 0.38);
-      g = lerp(g, 0.052, mossMask * 0.38);
-      b = lerp(b, 0.058, mossMask * 0.38);
+      r = lerp(r, 0.022, lichenMask * 0.32);
+      g = lerp(g, 0.044, lichenMask * 0.32);
+      b = lerp(b, 0.050, lichenMask * 0.32);
 
-      // Darken deep fractures and wet water trails
-      const wetDark = lerp(1.0, 0.56, rainStreak * 0.7);
-      const crevDark = 1.0 - crevice * 0.55 - subCrevice * 0.25;
-      r *= wetDark * crevDark;
-      g *= wetDark * crevDark;
-      b *= wetDark * crevDark;
+      const wetDark = lerp(1.0, 0.58, rainStreak * 0.65);
+      r *= wetDark * ledgeShadow;
+      g *= wetDark * ledgeShadow;
+      b *= wetDark * ledgeShadow;
 
       albedo[rgbaIdx] = linearToSrgbByte(r);
       albedo[rgbaIdx + 1] = linearToSrgbByte(g);
       albedo[rgbaIdx + 2] = linearToSrgbByte(b);
       albedo[rgbaIdx + 3] = 255;
 
-      const ao = clamp(0.88 - crevice * 0.52 - subCrevice * 0.22 + (microRock - 0.5) * 0.15, 0.22, 1.0);
-      const rough = lerp(0.86, 0.20, rainStreak * 0.82);
-      const metallic = 0.06;
+      const ao = clamp(0.42 + ledgeShadow * 0.48 + (microStone - 0.5) * 0.14, 0.25, 1.0);
+      const rough = lerp(0.86, 0.22, rainStreak * 0.78);
+      const metallic = 0.05;
 
       orm[rgbaIdx] = byte(ao);
       orm[rgbaIdx + 1] = byte(rough);
@@ -335,7 +333,7 @@ function generateBasaltCliff(size) {
     }
   }
 
-  const normal = bakeNormalFromHeight(height, size, 6.2);
+  const normal = bakeNormalFromHeight(height, size, 3.8);
   return { albedo, normal, orm };
 }
 
