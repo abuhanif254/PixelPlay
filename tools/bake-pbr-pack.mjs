@@ -41,6 +41,9 @@ function parseArgs(argv) {
     if (a === '--slug') args.slug = argv[++i];
     else if (a === '--version') args.version = argv[++i];
     else if (a === '--budget-mb') args.budgetMb = Number(argv[++i]);
+    else if (a === '--only') {
+      args.only = new Set(argv[++i].split(',').map((s) => s.trim()).filter(Boolean));
+    }
   }
   return args;
 }
@@ -508,19 +511,20 @@ function generateCarPaint(size) {
 
       height[pIdx] = orangePeel * 0.55 + flake * 0.45;
 
-      // Deep Obsidian Midnight Pearl metallic base (brightens slightly with flake sparkle)
-      const r = 0.038 + flake * 0.014 + sparkle * 0.025;
-      const g = 0.048 + flake * 0.018 + sparkle * 0.040;
-      const b = 0.078 + flake * 0.024 + sparkle * 0.062;
+      // Exotic Ferrari/McLaren Rosso Corsa Carmine metallic clearcoat with realistic micro-flake sparkle
+      const r = 0.54 + flake * 0.09 + sparkle * 0.14;
+      const g = 0.022 + flake * 0.010 + sparkle * 0.026;
+      const b = 0.028 + flake * 0.012 + sparkle * 0.032;
 
       albedo[rgbaIdx] = linearToSrgbByte(r);
       albedo[rgbaIdx + 1] = linearToSrgbByte(g);
       albedo[rgbaIdx + 2] = linearToSrgbByte(b);
       albedo[rgbaIdx + 3] = 255;
 
+      // True automotive clearcoat ORM: basecoat metallic ~0.36..0.50 so rich crimson holds from every angle!
       orm[rgbaIdx] = byte(0.96 + orangePeel * 0.04);
-      orm[rgbaIdx + 1] = byte(clamp(0.18 + (1.0 - flake) * 0.08 - sparkle * 0.05, 0.10, 0.30));
-      orm[rgbaIdx + 2] = byte(clamp(0.86 + sparkle * 0.10, 0.80, 0.96));
+      orm[rgbaIdx + 1] = byte(clamp(0.18 + (1.0 - flake) * 0.07 - sparkle * 0.04, 0.12, 0.28));
+      orm[rgbaIdx + 2] = byte(clamp(0.36 + flake * 0.08 + sparkle * 0.06, 0.34, 0.52));
       orm[rgbaIdx + 3] = 255;
     }
   }
@@ -612,8 +616,28 @@ async function main() {
   ];
 
   let grandTotalBytes = 0;
+  const existingManifestPath = path.join(dirs.r2AssetsDir, 'pbr-manifest.json');
+  const existingMap = new Map();
+  if (args.only && fs.existsSync(existingManifestPath)) {
+    const prev = JSON.parse(fs.readFileSync(existingManifestPath, 'utf8'));
+    for (const m of prev.materials ?? []) {
+      existingMap.set(m.name, m);
+    }
+  }
+
   const materials = [];
   for (const [name, size, gen] of specs) {
+    if (args.only && !args.only.has(name)) {
+      if (existingMap.has(name)) {
+        const entry = existingMap.get(name);
+        materials.push(entry);
+        for (const f of Object.values(entry.maps ?? {})) {
+          const fp = path.join(dirs.r2AssetsDir, f);
+          if (fs.existsSync(fp)) grandTotalBytes += fs.statSync(fp).size;
+        }
+      }
+      continue;
+    }
     const res = await writeMaterialSet(name, size, gen, dirs);
     grandTotalBytes += res.totalWebpBytes;
     materials.push(res.manifestEntry);

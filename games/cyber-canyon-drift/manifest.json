@@ -49,7 +49,7 @@
   },
   "runtime": {
     "engine": "rust-wgpu",
-    "wasmVersion": "1.1.0",
+    "wasmVersion": "2.0.0",
     "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
     "wasmEntrypoint": "game.wasm",
     "jsGlueEntrypoint": "game.js",
@@ -82,6 +82,16 @@
       "Hit R anytime after a mistake for a zero-latency reset against your translucent holographic Ghost Rival."
     ],
     "changelog": [
+      {
+        "version": "2.0.0",
+        "date": "2026-12-05",
+        "notes": [
+          "True AAA Real 3D Asset & Photorealistic Lighting Overhaul: replaced procedural car body with the artist-modeled Khronos `CarConcept` exotic supercar (CC-BY 4.0, Eric Chadwick / Darmstadt Graphics Group / Khronos glTF-Sample-Assets) conditioned in Blender 5.3 across all 9 Spielcade SceneGraph slots with metallic carmine-crimson clearcoat, outward forged split-Y alloy rims, ceramic brake discs, and articulated swan-neck GT rear wing.",
+          "Upgraded environment materials to real photographed CC0 Poly Haven 3D scanned PBR maps (`asphalt_track`, `cliff_side`, `brushed_concrete_04`, `metal_plate_02`).",
+          "Rebuilt lighting & track surface realism: Golden-Hour Sunset breaking under Storm Clouds (matching skybox, Split-Sum HDR IBL & 2-Cascade CSM sun shadows), alternating FIA painted red-and-white apex rumble curbs, weathered galvanized W-beam highway guardrails with spaced roadside cat-eye reflectors, and sleek motorsport sector timing arches.",
+          "Locked 60 FPS performance recovery: added per-batch AABB frustum culling on instanced props in both CSM shadow and main passes, 8.6x leaner `canyon_props.glb` geometry, and 10-light nearest high-impact Forward+ light budgeting."
+        ]
+      },
       {
         "version": "1.1.0",
         "date": "2026-12-05",

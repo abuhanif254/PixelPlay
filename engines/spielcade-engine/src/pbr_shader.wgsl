@@ -350,22 +350,23 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let center_dash = (1.0 - smoothstep(0.005, 0.011, abs(u - 0.5))) * step(0.46, fract(s * 0.085));
         let left_line = (1.0 - smoothstep(0.036, 0.048, u)) * smoothstep(0.024, 0.032, u);
         let right_line = smoothstep(0.952, 0.964, u) * (1.0 - smoothstep(0.968, 0.976, u));
-        let paint_wear = 0.62 + 0.38 * orm_sample.r;
+        let paint_wear = 0.66 + 0.34 * orm_sample.r;
 
-        albedo = mix(albedo, vec3<f32>(0.50, 0.62, 0.74), (center_dash + left_line) * paint_wear * 0.72);
-        albedo = mix(albedo, vec3<f32>(0.72, 0.44, 0.18), right_line * paint_wear * 0.68);
+        // Crisp realistic weathered off-white highway lines + subtle amber edge shoulder paint
+        albedo = mix(albedo, vec3<f32>(0.76, 0.78, 0.80), (center_dash + left_line) * paint_wear * 0.78);
+        albedo = mix(albedo, vec3<f32>(0.78, 0.56, 0.22), right_line * paint_wear * 0.72);
 
         // Crisp weathered motorsport Start/Finish checkered line near s = 3.5..5.2m
         let sf_zone = 1.0 - smoothstep(0.85, 1.25, abs(s - 4.2));
         let sf_check = step(0.5, fract(u * 18.0)) * step(0.5, fract(s * 1.15))
                      + (1.0 - step(0.5, fract(u * 18.0))) * (1.0 - step(0.5, fract(s * 1.15)));
-        albedo = mix(albedo, vec3<f32>(0.48, 0.52, 0.58), sf_zone * sf_check * paint_wear * 0.72);
+        albedo = mix(albedo, vec3<f32>(0.72, 0.74, 0.76), sf_zone * sf_check * paint_wear * 0.76);
 
-        let stud_pulse = step(0.92, fract(s * 0.16));
+        // Subtle spaced realistic highway cat-eye studs (zero neon line glow!)
+        let stud_pulse = step(0.94, fract(s * 0.14));
         emissive = emissive
-            + accent * (left_line * stud_pulse * 1.6 + center_dash * 0.16)
-            + vec3<f32>(1.0, 0.18, 0.30) * (right_line * stud_pulse * 1.6)
-            + vec3<f32>(0.78, 1.0, 0.0) * sf_zone * sf_check * 0.12;
+            + vec3<f32>(0.95, 0.92, 0.82) * (left_line * stud_pulse * 0.75)
+            + vec3<f32>(1.0, 0.42, 0.12) * (right_line * stud_pulse * 0.75);
 
         // Subtle under-car ambient occlusion complementing real directional CSM shadow
         let car_delta = in.world_pos.xz - frame.car_shadow.xz;
@@ -378,33 +379,52 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         contact_ao = contact_ao * car_ao;
     }
 
-    // Mode 3.0: High-HDR Holographic Checkpoint Arch / Speed Boost Pad
+    // Mode 3.0: Sleek Motorsport Sector Timing Gate / Apex Boost Pad (restrained realistic HDR LEDs!)
     if (mode > 2.5 && mode < 3.5) {
-        let scan = 0.65 + 0.35 * sin(in.uv.y * 22.0 - time * 10.0);
-        let fresnel = pow(max(1.0 - max(dot(n_geo, v), 0.0), 0.0), 1.6);
-        emissive = in.inst_tint.rgb * (1.8 + 1.4 * scan + 1.5 * fresnel) * max(in.inst_tint.a, 1.4);
+        let scan = 0.75 + 0.25 * sin(in.uv.y * 16.0 - time * 8.0);
+        let fresnel = pow(max(1.0 - max(dot(n_geo, v), 0.0), 0.0), 2.2);
+        albedo = mix(vec3<f32>(0.04, 0.05, 0.06), in.inst_tint.rgb * 0.35, fresnel);
+        metallic = 0.72;
+        roughness = 0.24;
+        emissive = in.inst_tint.rgb * (0.48 + 0.35 * scan + 0.55 * fresnel) * max(in.inst_tint.a, 0.75);
     }
 
-    // Mode 5.0: Textured Brushed Dark-Steel Guardrail with Thin Embedded Neon Guide Strip
+    // Mode 5.0: Real Weathered Galvanized Steel W-Beam Guardrail + Spaced Discrete Cat-Eye Reflectors!
     if (mode > 4.5 && mode < 5.5) {
-        let strip = smoothstep(0.68, 0.75, in.uv.x) * (1.0 - smoothstep(0.81, 0.88, in.uv.x));
-        let rail_neon = mat.emissive_flags.rgb;
-        albedo = mix(albedo, rail_neon, strip);
-        metallic = mix(metallic, 0.10, strip);
-        roughness = mix(roughness, 0.12, strip);
-        emissive = rail_neon * strip * 2.6;
+        // Horizontal W-beam specular crease + tiny spaced roadside safety delineator markers every ~8m
+        let cat_eye_y = smoothstep(0.64, 0.70, in.uv.x) * (1.0 - smoothstep(0.76, 0.82, in.uv.x));
+        let cat_eye_x = step(0.93, fract(in.uv.y * 1.25));
+        let cat_eye = cat_eye_y * cat_eye_x;
+        let marker_col = mat.emissive_flags.rgb;
+        albedo = mix(albedo, marker_col, cat_eye);
+        metallic = mix(metallic, 0.15, cat_eye);
+        roughness = mix(roughness, 0.18, cat_eye);
+        emissive = marker_col * cat_eye * 1.45;
+    }
+
+    // Mode 6.0: Real FIA Painted Red-and-White Alternating Motorsport Apex Rumble Curbs!
+    if (mode > 5.5 && mode < 6.5) {
+        let stripe = step(0.5, fract(in.uv.y * 0.5));
+        let fia_red = vec3<f32>(0.68, 0.045, 0.045);
+        let fia_white = vec3<f32>(0.78, 0.80, 0.82);
+        let wear = 0.74 + 0.26 * orm_sample.r;
+        albedo = mix(fia_red, fia_white, stripe) * wear;
+        metallic = 0.04;
+        roughness = clamp(0.54 + 0.18 * orm_sample.g, 0.38, 0.86);
+        clearcoat = 0.08;
+        emissive = vec3<f32>(0.0);
     }
 
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);
 
-    // 1. Key Cold Monsoon Moonlight Directional Light — modulated by 2-Cascade PCF Shadow Map!
-    let key_dir = normalize(vec3<f32>(0.36, 0.86, 0.36));
-    let key_rad = vec3<f32>(1.85, 2.08, 2.55) * shadow_vis;
+    // 1. Key Golden-Hour Sunset Directional Light — modulated by 2-Cascade PCF Shadow Map!
+    let key_dir = normalize(vec3<f32>(0.52, 0.56, 0.64));
+    let key_rad = vec3<f32>(2.45, 1.72, 1.15) * shadow_vis;
     var lo = eval_light(n, v, key_dir, key_rad, albedo, metallic, roughness, f0, clearcoat);
 
-    // 2. Canyon Atmospheric Rim Light
-    let rim_dir = normalize(vec3<f32>(-0.70, 0.38, -0.60));
-    let rim_rad = accent * (0.95 + 0.50 * nitro);
+    // 2. Complementary Cool Twilight Sky Rim Fill (cinematic warm-key vs cool-shadow separation!)
+    let rim_dir = normalize(vec3<f32>(-0.58, 0.45, -0.68));
+    let rim_rad = mix(vec3<f32>(0.42, 0.64, 1.02), accent, 0.12) * (0.95 + 0.30 * nitro);
     lo = lo + eval_light(n, v, rim_dir, rim_rad, albedo, metallic, roughness, f0, clearcoat);
 
     // 3. Up to 32 Dynamic Point & Spotlight Sources (Dual Headlight Cones + Streetlamps + Brake Glow)
@@ -470,11 +490,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let shadow_ao = mix(0.68, 1.0, shadow_vis);
     let ambient = (kd_ibl * irradiance * albedo * 0.56 + spec_ibl * 0.88) * contact_ao * shadow_ao;
 
-    // 5. Volumetric Monsoon Canyon Mist blending cleanly into Early-Z Skybox
+    // 5. Golden-Hour Atmospheric Perspective Mist blending crisply into Sunset Skybox
     let fog_density = max(frame.camera_pos.w, 0.001);
     let height_mist = exp(-max(in.world_pos.y + 4.0, 0.0) * 0.025);
-    let fog_factor = clamp(1.0 - exp(-cam_dist * fog_density * (0.72 + 0.52 * height_mist)), 0.0, 0.88);
-    let fog_color = mix(vec3<f32>(0.052, 0.074, 0.125), accent * 0.14, clamp(nitro * 0.35 + 0.10, 0.0, 0.55));
+    let fog_factor = clamp(1.0 - exp(-cam_dist * fog_density * (0.72 + 0.45 * height_mist)), 0.0, 0.82);
+    let sun_scatter_fog = pow(max(dot(-v, key_dir), 0.0), 3.0);
+    let fog_color = mix(vec3<f32>(0.075, 0.098, 0.155), vec3<f32>(0.36, 0.20, 0.12), sun_scatter_fog * 0.72);
 
     var hdr = ambient + lo + emissive;
     hdr = mix(hdr, fog_color, fog_factor);

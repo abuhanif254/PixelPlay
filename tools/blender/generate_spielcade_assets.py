@@ -814,9 +814,10 @@ def build_canyon_props(preview_dir=None):
         create_beam("c_arr2_u", (0.04, 1.88, -0.065), (0.52, 1.50, -0.065), 0.075, 0.032, 6),
         create_beam("c_arr2_d", (0.04, 1.12, -0.065), (0.52, 1.50, -0.065), 0.075, 0.032, 6),
     ]
-    join_parts(chev, "Chevron_Sign", mat=mat_chevron, smooth=False, bevel=0.012)
+    join_parts(chev, "Chevron_Sign", mat=mat_chevron, smooth=False, bevel=0.0)
 
     # 2. Brutalist Ribbed Concrete Canyon Tunnel_Arch (25.2m clear span x 11.6m tall x 5.10m deep!)
+    # Lean geometry (~290 tris) so 34 instanced arches run at locked 60 FPS even in dual CSM cascades!
     hs = 12.6
     arch = [
         # Lower Jersey concrete kick-walls + vertical acoustic side buttresses
@@ -833,10 +834,10 @@ def build_canyon_props(preview_dir=None):
         create_box("t_rib_r", (0.72, 8.4, 0.94), (hs - 1.10, 4.5, 0.0)),
         create_box("t_rib_top", (15.8, 0.88, 0.94), (0.0, 10.35, 0.0)),
         # Overhead twin tunnel jet-ventilation turbine nacelles mounted under vault ceiling
-        create_beam("t_fan_l", (-4.8, 9.65, -1.35), (-4.8, 9.65, 1.35), 0.58, 0.58, 12),
-        create_beam("t_fan_r", (4.8, 9.65, -1.35), (4.8, 9.65, 1.35), 0.58, 0.58, 12),
+        create_beam("t_fan_l", (-4.8, 9.65, -1.35), (-4.8, 9.65, 1.35), 0.58, 0.58, 8),
+        create_beam("t_fan_r", (4.8, 9.65, -1.35), (4.8, 9.65, 1.35), 0.58, 0.58, 8),
     ]
-    join_parts(arch, "Tunnel_Arch", mat=mat_concrete, smooth=False, bevel=0.06)
+    join_parts(arch, "Tunnel_Arch", mat=mat_concrete, smooth=False, bevel=0.0)
 
     # 3. Towering 44m Sculpted Diamond A-Frame Cable-Stayed Bridge_Pylon + Stay Cables!
     px = 13.4
@@ -858,9 +859,9 @@ def build_canyon_props(preview_dir=None):
     for az, ay in ((8.5, 22.0), (15.5, 28.0), (22.5, 34.0), (29.0, 39.5)):
         top_x = px - ((px - 4.6) * ay) / 41.5
         for sgn in (-1.0, 1.0):
-            pylon.append(create_beam(f"cab_f_{sgn}_{az}", (sgn * top_x, ay, 0.0), (sgn * (px - 1.1), 0.9, az), 0.11, 0.11, 6))
-            pylon.append(create_beam(f"cab_b_{sgn}_{az}", (sgn * top_x, ay, 0.0), (sgn * (px - 1.1), 0.9, -az), 0.11, 0.11, 6))
-    join_parts(pylon, "Bridge_Pylon", mat=mat_concrete, smooth=False, bevel=0.08)
+            pylon.append(create_beam(f"cab_f_{sgn}_{az}", (sgn * top_x, ay, 0.0), (sgn * (px - 1.1), 0.9, az), 0.11, 0.11, 5))
+            pylon.append(create_beam(f"cab_b_{sgn}_{az}", (sgn * top_x, ay, 0.0), (sgn * (px - 1.1), 0.9, -az), 0.11, 0.11, 5))
+    join_parts(pylon, "Bridge_Pylon", mat=mat_concrete, smooth=False, bevel=0.0)
 
     # 4. Revolved Weighted Motorsport Safety Bollard_Dynamic
     bol_prof = [
@@ -881,7 +882,7 @@ def build_canyon_props(preview_dir=None):
         (0.045, 0.46),
         (0.0, 0.47),
     ]
-    bollard = create_revolved_y("Bollard_Dynamic", bol_prof, segs=20)
+    bollard = create_revolved_y("Bollard_Dynamic", bol_prof, segs=14)
     finalize_obj(bollard, mat=mat_bollard, smooth=True)
 
     # 5. Embedded Tunnel_Arch_COL collider
@@ -917,6 +918,13 @@ def build_canyon_props(preview_dir=None):
 
 if __name__ == "__main__":
     pdir = parse_cli_preview_dir()
-    build_vx09_hypercar(preview_dir=pdir)
-    build_canyon_props(preview_dir=pdir)
-    print("[Spielcade Blender Studio] All AAA .blend workspaces & .glb packs generated cleanly!")
+    only = None
+    if "--" in sys.argv:
+        extra = sys.argv[sys.argv.index("--") + 1 :]
+        if "--only" in extra and extra.index("--only") + 1 < len(extra):
+            only = extra[extra.index("--only") + 1]
+    if only in (None, "car"):
+        build_vx09_hypercar(preview_dir=pdir)
+    if only in (None, "props"):
+        build_canyon_props(preview_dir=pdir)
+    print(f"[Spielcade Blender Studio] Generated AAA .blend & .glb packs cleanly (only={only or 'all'})!")

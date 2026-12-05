@@ -92,6 +92,7 @@ pub struct InstancedBatch {
     pub instance_buffer: wgpu::Buffer,
     pub instance_count: u32,
     pub capacity: usize,
+    pub world_aabb: Aabb,
     pub visible: bool,
     pub casts_shadow: bool,
 }
@@ -1403,6 +1404,32 @@ impl PbrRenderer {
                 obj.world_aabb = local_aabb.transformed(m);
             }
         }
+        // Expand instanced batch AABBs conservatively when a hotter `.glb` prop replaces a fallback mesh
+        let pad = local_aabb.half_extents().max_element().max(2.0);
+        for batch in &mut self.instanced_batches {
+            if batch.mesh_idx == mesh_idx && batch.world_aabb.is_valid() {
+                batch.world_aabb.min -= Vec3::splat(pad);
+                batch.world_aabb.max += Vec3::splat(pad);
+            }
+        }
+    }
+
+    fn compute_batch_world_aabb(&self, mesh_idx: usize, instances: &[InstanceRaw]) -> Aabb {
+        let local = self
+            .meshes
+            .get(mesh_idx)
+            .map(|m| m.local_aabb)
+            .unwrap_or_default();
+        let mut union = Aabb::default();
+        for inst in instances {
+            let m = Mat4::from_cols_array_2d(&inst.model);
+            let b = local.transformed(m);
+            if b.is_valid() {
+                union.min = union.min.min(b.min);
+                union.max = union.max.max(b.max);
+            }
+        }
+        union
     }
 
     /// Registers a GPU-instanced prop batch drawn in 1 single draw call (both PBR + CSM Shadow passes!).
@@ -1456,6 +1483,7 @@ impl PbrRenderer {
                 contents: bytemuck::cast_slice(&init_bytes),
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             });
+        let world_aabb = self.compute_batch_world_aabb(mesh_idx, instances);
 
         let idx = self.instanced_batches.len();
         self.instanced_batches.push(InstancedBatch {
@@ -1466,6 +1494,7 @@ impl PbrRenderer {
             instance_buffer,
             instance_count: instances.len() as u32,
             capacity,
+            world_aabb,
             visible: true,
             casts_shadow,
         });
@@ -1474,11 +1503,14 @@ impl PbrRenderer {
 
     /// Updates dynamic instance transforms in-place (zero GPU allocation — ideal for 24 dynamic bollards!).
     pub fn update_instanced_batch(&mut self, batch_idx: usize, instances: &[InstanceRaw]) {
-        let Some(batch) = self.instanced_batches.get_mut(batch_idx) else {
+        let Some(mesh_idx) = self.instanced_batches.get(batch_idx).map(|b| b.mesh_idx) else {
             return;
         };
+        let world_aabb = self.compute_batch_world_aabb(mesh_idx, instances);
+        let batch = &mut self.instanced_batches[batch_idx];
         let count = instances.len().min(batch.capacity);
         batch.instance_count = count as u32;
+        batch.world_aabb = world_aabb;
         if count > 0 {
             self.queue.write_buffer(
                 &batch.instance_buffer,
@@ -1732,7 +1764,7 @@ impl PbrRenderer {
         } else {
             camera.target
         };
-        let key_dir = Vec3::new(0.36, 0.86, 0.36).normalize();
+        let key_dir = Vec3::new(0.52, 0.56, 0.64).normalize();
         self.shadow_system
             .update_cascades(&self.queue, focus, cam_fwd, key_dir);
         self.lighting_uniforms.shadow_vp_near = self.shadow_system.light_vp[0].to_cols_array_2d();
@@ -1804,10 +1836,15 @@ impl PbrRenderer {
                     pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..mesh.index_count, 0, 0..1);
                 }
-                // Draw all shadow-casting GPU-instanced prop batches in 1 draw call per batch!
+                // Draw all shadow-casting GPU-instanced prop batches in 1 draw call per batch (frustum-culled!)
                 pass.set_pipeline(&self.shadow_system.instanced_pipeline);
                 for batch in &self.instanced_batches {
-                    if !batch.visible || !batch.casts_shadow || batch.instance_count == 0 {
+                    if !batch.visible
+                        || !batch.casts_shadow
+                        || batch.instance_count == 0
+                        || (batch.world_aabb.is_valid()
+                            && !cascade_frustum.intersects_aabb(&batch.world_aabb))
+                    {
                         continue;
                     }
                     let mesh = &self.meshes[batch.mesh_idx];
@@ -1879,6 +1916,10 @@ impl PbrRenderer {
                 pass.set_bind_group(3, &self.lighting_bind_group, &[]);
                 for batch in &self.instanced_batches {
                     if !batch.visible || batch.instance_count == 0 {
+                        continue;
+                    }
+                    if batch.world_aabb.is_valid() && !frustum.intersects_aabb(&batch.world_aabb) {
+                        culled_count += 1;
                         continue;
                     }
                     let mesh = &self.meshes[batch.mesh_idx];

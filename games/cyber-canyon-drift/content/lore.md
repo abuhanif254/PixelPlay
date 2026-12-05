@@ -16,4 +16,8 @@ In the Kuro-Vesper Rift, there is no rubber-banding AI and no traffic clutter. E
 
 BUILT NATIVE IN RUST, WEBASSEMBLY & WEBGPU
 
-Cyber-Canyon Drift is the flagship title of Spielcade 2.0's exclusive 3D architecture. Rather than wrapping a heavy JavaScript scene graph on the browser's main thread, the entire physically based rendering pipeline, fixed 60 Hz vehicle simulation, procedural rain-puddle shader, and holographic ghost engine are compiled from lean Rust and wgpu into a sub-150 KB Brotli WebAssembly binary. Rendering executes inside an isolated OffscreenCanvas Web Worker for locked 60 FPS frame pacing with zero main-thread stutter, paired with a zero-download procedural WebAudio turbine soundscape that reacts instantaneously to RPM, wet-tire slip, and Nitro Overdrive.
+Cyber-Canyon Drift is the flagship title of Spielcade 2.0's exclusive 3D architecture. Rather than wrapping a heavy JavaScript scene graph on the browser's main thread, the entire physically based rendering pipeline, deterministic 120 Hz Rapier3D vehicle simulation, 2-cascade PCF directional shadow atlas, Split-Sum PBR IBL, and holographic ghost engine are compiled from lean Rust and wgpu into a compact Brotli WebAssembly binary. Rendering executes inside an isolated OffscreenCanvas Web Worker for locked 60 FPS frame pacing with zero main-thread stutter, paired with a zero-download WebAudio v2 engine synthesis soundscape that reacts instantaneously to RPM, wet-tire slip, turbo blow-off, and Nitro Overdrive.
+
+3D ASSETS & PBR ATTRIBUTION
+
+Base supercar bodywork adapted from "CarConcept" (Khronos glTF-Sample-Assets, © Eric Chadwick / Darmstadt Graphics Group, licensed under CC-BY 4.0 — re-conditioned in Blender 5.3 for Spielcade's articulated 9-slot SceneGraph with custom active GT aero wing). Photographed environment PBR materials ("asphalt_track", "cliff_side", "brushed_concrete_04", "metal_plate_02") sourced from Poly Haven (CC0 Public Domain).

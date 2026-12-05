@@ -756,7 +756,7 @@ impl CyberCanyonTrack {
         build_monolith_box(2.1, 0.07, 4.4)
     }
 
-    /// Raised 3D apex rumble curbs along high-curvature corner shoulders (visually striped & physically bumpy!).
+    /// Raised 3D apex rumble curbs along high-curvature corner shoulders (alternating FIA Red & White blocks!).
     pub fn build_apex_curbs_mesh(&self) -> MeshData {
         let mut combined = MeshData::default();
         let seg_box = build_monolith_box(0.68, 0.055, 2.55);
@@ -777,7 +777,13 @@ impl CyberCanyonTrack {
                 Vec3::ZERO.extend(1.0),
             );
             let pos = s.pos + s.right * lat + s.up * 0.04;
+            let start_v = combined.vertices.len();
             combined.push_transformed(&seg_box, Mat4::from_translation(pos) * rot);
+            // Tag alternating FIA Red (0.25) / White (1.25) stripe index in uv.y for crisp Mode 6.0 curbs
+            let stripe_v = (i % 2) as f32 + 0.25;
+            for v in &mut combined.vertices[start_v..] {
+                v.uv[1] = stripe_v;
+            }
         }
         combined
     }

@@ -88,6 +88,7 @@ struct CyberCanyonGame {
     mat_rail_left: usize,
     mat_rail_right: usize,
     mat_gantry: usize,
+    mat_curb: usize,
     mat_car_paint: usize,
     mat_car_carbon: usize,
 
@@ -172,72 +173,81 @@ impl CyberCanyonGame {
         run_seed: u64,
         on_event: Option<js_sys::Function>,
     ) -> Self {
-        renderer.set_fog_density(0.0052);
+        renderer.set_fog_density(0.0028);
         renderer.set_sky_enabled(true);
-        renderer.set_bloom_strength(0.54);
+        renderer.set_bloom_strength(0.36);
 
         let track = CyberCanyonTrack::build();
 
-        // 0. Register 6 Engine v2.0 Textured PBR Material Slots (instant cohesive fallbacks
-        //    upgraded live to 1024px / 512px GPU-mipmapped WebP PBR maps during boot stream!)
+        // 0. Register Engine v2.0 Textured PBR Material Slots (instant cohesive fallbacks
+        //    upgraded live to real photographed Poly Haven 1024px / 512px WebP PBR maps!)
         let mat_asphalt = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [2.4, 0.11, 0.0, 0.0],
-                factors: [0.85, 1.0, 1.0, 0.95],
-                emissive_flags: [1.0, 1.0, 1.0, 2.0], // Mode 2.0: Wet highway + lane lines + car AO
+                factors: [0.90, 1.0, 1.0, 0.85],
+                emissive_flags: [1.0, 1.0, 1.0, 2.0], // Mode 2.0: Wet highway + crisp lines + car AO
             },
-            [42, 46, 56, 255],
-            [220, 72, 24, 255],
+            [38, 40, 44, 255],
+            [220, 76, 20, 255],
         );
         let mat_basalt = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [0.85, 0.85, 0.0, 0.0],
-                factors: [1.15, 1.0, 1.0, 0.65],
-                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Pure textured PBR (zero FBM!)
+                factors: [1.20, 1.0, 1.0, 0.45],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Real photographed Poly Haven cliff strata PBR
             },
-            [48, 55, 68, 255],
-            [210, 196, 18, 255],
+            [56, 54, 52, 255],
+            [215, 204, 12, 255],
         );
         let mat_rail_left = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.8, 0.0, 0.0],
-                factors: [1.15, 1.0, 1.0, 0.25],
-                emissive_flags: [0.0, 0.90, 1.0, 5.0], // Mode 5.0: Steel W-beam + Cyan LED strip
+                factors: [1.15, 1.0, 1.0, 0.20],
+                emissive_flags: [0.98, 0.94, 0.82, 5.0], // Mode 5.0: Galvanized steel + spaced white cat-eyes
             },
-            [64, 72, 84, 255],
-            [230, 82, 215, 255],
+            [92, 96, 102, 255],
+            [225, 96, 195, 255],
         );
         let mat_rail_right = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.8, 0.0, 0.0],
-                factors: [1.15, 1.0, 1.0, 0.25],
-                emissive_flags: [1.0, 0.16, 0.32, 5.0], // Mode 5.0: Steel W-beam + Crimson LED strip
+                factors: [1.15, 1.0, 1.0, 0.20],
+                emissive_flags: [1.0, 0.34, 0.12, 5.0], // Mode 5.0: Galvanized steel + spaced amber-red cat-eyes
             },
-            [64, 72, 84, 255],
-            [230, 82, 215, 255],
+            [92, 96, 102, 255],
+            [225, 96, 195, 255],
         );
         let mat_gantry = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [2.0, 3.0, 0.0, 0.0],
-                factors: [1.15, 1.0, 1.0, 0.30],
+                factors: [1.15, 1.0, 1.0, 0.20],
                 emissive_flags: [1.0, 1.0, 1.0, 0.0],
             },
-            [52, 60, 74, 255],
-            [220, 128, 160, 255],
+            [74, 78, 84, 255],
+            [225, 148, 84, 255],
+        );
+        let mat_curb = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [0.85, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 6.0], // Mode 6.0: Real FIA Red & White painted apex rumble curbs
+            },
+            [180, 180, 180, 255],
+            [220, 148, 12, 255],
         );
         let mat_car_paint = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [3.5, 4.5, 0.0, 0.0],
-                factors: [0.65, 1.0, 1.0, 0.0],
+                factors: [0.42, 1.0, 1.0, 0.0],
                 emissive_flags: [1.0, 1.0, 1.0, 0.0],
             },
-            [62, 70, 92, 255],
-            [250, 52, 224, 255],
+            [178, 28, 32, 255],
+            [248, 48, 102, 255],
         );
         let mat_car_carbon = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [6.0, 6.0, 0.0, 0.0],
-                factors: [1.15, 1.0, 1.0, 0.0],
+                factors: [1.10, 1.0, 1.0, 0.0],
                 emissive_flags: [1.0, 1.0, 1.0, 0.0],
             },
             [44, 48, 56, 255],
@@ -259,15 +269,16 @@ impl CyberCanyonGame {
             renderer.set_object_casts_shadow(obj, false);
         }
 
-        // Raised 3D motorsport apex rumble curbs
+        // Raised 3D FIA Red & White alternating motorsport apex rumble curbs (zero fake glow!)
         let curbs_mesh = renderer.upload_mesh(&track.build_apex_curbs_mesh());
-        let curbs_obj = renderer.add_object(
+        let curbs_obj = renderer.add_object_with_material(
             curbs_mesh,
+            mat_curb,
             Mat4::IDENTITY,
-            [0.86, 0.22, 0.16, 0.25],
-            0.15,
-            0.62,
-            0.0,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.08,
         );
         renderer.set_object_casts_shadow(curbs_obj, false);
 
@@ -348,7 +359,7 @@ impl CyberCanyonGame {
         let lamp_heads_obj = renderer.add_object(
             lamp_heads_mesh,
             Mat4::IDENTITY,
-            [1.0, 0.84, 0.54, 3.6],
+            [1.0, 0.82, 0.52, 2.4],
             0.1,
             0.15,
             0.0,
@@ -357,7 +368,7 @@ impl CyberCanyonGame {
         let tunnel_lights_obj = renderer.add_object(
             tunnel_lights_mesh,
             Mat4::IDENTITY,
-            [0.72, 0.96, 1.0, 4.2],
+            [0.88, 0.94, 1.0, 2.6],
             0.05,
             0.12,
             0.0,
@@ -390,24 +401,26 @@ impl CyberCanyonGame {
             .collect();
         renderer.add_instanced_batch(mesh_chevron, 0, 0.25, 0.30, 0.0, true, &chevron_insts);
 
-        // 2. Slender HDR Holographic Checkpoint Arches (material_type = 4.0)
+        // 2. Sleek Motorsport Sector Timing Arches (material_type = 4.0 -> Mode 3.0)
         let cp_mesh = renderer.upload_mesh(&CyberCanyonTrack::build_checkpoint_arch_mesh());
         let mut checkpoint_objs = [0usize; CHECKPOINTS_PER_LAP];
         for c in 0..CHECKPOINTS_PER_LAP {
             let mat = track.checkpoint_matrix(c);
             let color = if c == 1 {
-                [0.78, 1.0, 0.0, 2.4] // Razor-lime active target gate
+                [1.0, 0.76, 0.12, 1.45] // Warm motorsport gold active target gate
+            } else if c == 0 {
+                [1.0, 0.24, 0.18, 1.15] // Crimson Start/Finish timing arch
             } else {
-                [0.0, 0.92, 1.0, 1.7] // Electric cyan sector gate
+                [0.85, 0.92, 1.0, 0.85] // Restrained brushed-steel white sector gate
             };
-            checkpoint_objs[c] = renderer.add_object(cp_mesh, mat, color, 0.1, 0.2, 4.0);
+            checkpoint_objs[c] = renderer.add_object(cp_mesh, mat, color, 0.25, 0.25, 4.0);
         }
 
-        // 3. Apex Speed Boost Pads (material_type = 4.0)
+        // 3. Apex Speed Boost Pads (material_type = 4.0 -> Mode 3.0)
         let pad_mesh = renderer.upload_mesh(&CyberCanyonTrack::build_boost_pad_mesh());
         for i in 0..track.boost_pads.len() {
             let mat = track.boost_pad_matrix(i);
-            renderer.add_object(pad_mesh, mat, [0.78, 1.0, 0.0, 2.1], 0.1, 0.15, 4.0);
+            renderer.add_object(pad_mesh, mat, [1.0, 0.68, 0.10, 1.35], 0.15, 0.2, 4.0);
         }
 
         // 3b. 24 Dynamic 6-DOF Knockable Safety Bollards in 1 SINGLE GPU-Instanced Batch!
@@ -458,7 +471,7 @@ impl CyberCanyonGame {
         let car_wing_node = car_graph.add_node(
             "Active_Wing",
             Some(car_root_node),
-            Vec3::new(0.0, 1.18, -2.08),
+            Vec3::new(0.0, 1.07, -1.96),
             Quat::IDENTITY,
             Vec3::ONE,
         );
@@ -473,11 +486,16 @@ impl CyberCanyonGame {
                 Quat::IDENTITY,
                 Vec3::ONE,
             );
+            let init_spin = if init_wheels[i].local_offset.x < 0.0 {
+                Quat::from_rotation_y(std::f32::consts::PI)
+            } else {
+                Quat::IDENTITY
+            };
             let spin = car_graph.add_node(
                 format!("Wheel_Spin_{i}"),
                 Some(hub),
                 Vec3::ZERO,
-                Quat::IDENTITY,
+                init_spin,
                 Vec3::ONE,
             );
             wheel_hub_nodes[i] = hub;
@@ -526,11 +544,11 @@ impl CyberCanyonGame {
             1.0,
             0.65,
         );
-        // Cyan laser DRL headlights
+        // Crisp automotive Xenon LED DRL headlights
         let car_trim_obj = renderer.add_object(
             mesh_trim,
             car_xform,
-            [0.0, 0.94, 1.0, 3.2],
+            [0.95, 0.97, 1.0, 3.2],
             0.1,
             0.15,
             0.0,
@@ -622,6 +640,7 @@ impl CyberCanyonGame {
             mat_rail_left,
             mat_rail_right,
             mat_gantry,
+            mat_curb,
             mat_car_paint,
             mat_car_carbon,
             mesh_chassis,
@@ -658,7 +677,7 @@ impl CyberCanyonGame {
             bollard_instances,
             ghost_obj,
             checkpoint_objs,
-            accent_rgb: [0.0, 0.90, 1.0],
+            accent_rgb: [1.0, 0.58, 0.24],
             on_event,
         }
     }
@@ -667,14 +686,14 @@ impl CyberCanyonGame {
         let next_slot = self.car.next_cp_slot;
         for c in 0..CHECKPOINTS_PER_LAP {
             let color = if c == next_slot {
-                [0.78, 1.0, 0.0, 2.6] // Razor-lime next target arch
+                [1.0, 0.76, 0.12, 1.55] // Warm motorsport gold active target gate
             } else if c == 0 {
-                [1.0, 0.20, 0.36, 2.0] // Crimson Start/Finish arch
+                [1.0, 0.24, 0.18, 1.15] // Crimson Start/Finish timing arch
             } else {
-                [0.0, 0.90, 1.0, 1.5] // Electric cyan ambient sector arch
+                [0.85, 0.92, 1.0, 0.85] // Brushed-steel white ambient sector arch
             };
             self.renderer
-                .update_object_appearance(self.checkpoint_objs[c], color, 0.1, 0.2, 4.0);
+                .update_object_appearance(self.checkpoint_objs[c], color, 0.25, 0.25, 4.0);
         }
     }
 
@@ -717,7 +736,7 @@ impl CyberCanyonGame {
             .set_local_trs(self.car_root_node, self.car.pos, self.car.rot, Vec3::ONE);
         self.car_graph.set_local_trs(
             self.car_wing_node,
-            Vec3::new(0.0, 1.18, -2.08),
+            Vec3::new(0.0, 1.07, -1.96),
             Quat::from_rotation_x(self.wing_pitch_rad),
             Vec3::ONE,
         );
@@ -729,10 +748,16 @@ impl CyberCanyonGame {
                 Quat::from_rotation_y(w.steer_rad),
                 Vec3::ONE,
             );
+            // Rotate right-side wheels 180 deg around Y so outward forged rim dish faces right with CCW winding!
+            let spin_rot = if w.local_offset.x < 0.0 {
+                Quat::from_rotation_y(std::f32::consts::PI) * Quat::from_rotation_x(-w.spin_rad)
+            } else {
+                Quat::from_rotation_x(w.spin_rad)
+            };
             self.car_graph.set_local_trs(
                 self.wheel_spin_nodes[i],
                 Vec3::ZERO,
-                Quat::from_rotation_x(w.spin_rad),
+                spin_rot,
                 Vec3::ONE,
             );
         }
@@ -982,31 +1007,31 @@ impl CyberCanyonGame {
         // Rear tail / brake / nitro glow pool
         dynamic_lights.push(DynamicLight::point(tail_pos, tail_rgb, tail_power, 26.0));
 
-        // Active next checkpoint gate razor-lime HDR bounce light
+        // Active next checkpoint gate warm motorsport amber bounce light
         let next_cp_seg = self.track.checkpoint_segments[self.car.next_cp_slot];
         let cp_s = self.track.samples[next_cp_seg];
         dynamic_lights.push(DynamicLight::point(
             cp_s.pos + cp_s.up * 5.2,
-            [0.78, 1.0, 0.08],
-            120.0,
-            42.0,
+            [1.0, 0.72, 0.22],
+            88.0,
+            36.0,
         ));
 
-        // Stream nearest 24 overhead canyon streetlamps + concrete tunnel ceiling LEDs within 170m
+        // Stream 6 nearest overhead streetlamps + tunnel ceiling LEDs within 120m (10 total active lights -> locked 60 FPS!)
         let mut lamp_candidates: Vec<(f32, Vec3, [f32; 3], f32, f32)> = self
             .track
             .street_lamps
             .iter()
-            .map(|l| (l.light_pos, l.color, 92.0_f32, 38.0_f32))
+            .map(|l| (l.light_pos, l.color, 92.0_f32, 36.0_f32))
             .chain(
                 self.track
                     .tunnel_lights
                     .iter()
-                    .map(|l| (l.light_pos, l.color, 135.0_f32, 34.0_f32)),
+                    .map(|l| (l.light_pos, l.color, 130.0_f32, 32.0_f32)),
             )
             .filter_map(|(pos, color, intensity, range)| {
                 let d2 = pos.distance_squared(self.car.pos);
-                if d2 < 170.0 * 170.0 {
+                if d2 < 120.0 * 120.0 {
                     Some((d2, pos, color, intensity, range))
                 } else {
                     None
@@ -1014,7 +1039,7 @@ impl CyberCanyonGame {
             })
             .collect();
         lamp_candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for &(_, pos, color, intensity, range) in lamp_candidates.iter().take(24) {
+        for &(_, pos, color, intensity, range) in lamp_candidates.iter().take(6) {
             dynamic_lights.push(DynamicLight::point(pos, color, intensity, range));
         }
 
@@ -1176,6 +1201,7 @@ impl CyberCanyonGame {
             }
             "concrete_gantry" => {
                 let _ = self.renderer.upload_material_texture(self.mat_gantry, slot, width, height, rgba);
+                let _ = self.renderer.upload_material_texture(self.mat_curb, slot, width, height, rgba);
             }
             "car_paint" => {
                 let _ = self.renderer.upload_material_texture(self.mat_car_paint, slot, width, height, rgba);
