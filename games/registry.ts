@@ -88,7 +88,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "1.0.0",
+      "wasmVersion": "1.1.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -120,6 +120,13 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime after a mistake for a zero-latency reset against your translucent holographic Ghost Rival."
       ],
       "changelog": [
+        {
+          "version": "1.1.0",
+          "date": "2026-12-05",
+          "notes": [
+            "Custom Blender .glb asset swap deployed (9 vehicle mesh slots, 4 modular world prop slots, 3.38 MB total asset pack)."
+          ]
+        },
         {
           "version": "1.0.0",
           "date": "2026-12-05",

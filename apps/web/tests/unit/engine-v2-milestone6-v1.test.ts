@@ -26,9 +26,9 @@ describe('Spielcade Engine v2.0 Milestone 6 — Cyber-Canyon Drift v1.0.0 Produc
       fs.readFileSync(path.join(repoRoot, 'games', 'cyber-canyon-drift', 'manifest.json'), 'utf8')
     );
     expect(manifest.status).toBe('active');
-    expect(manifest.runtime.wasmVersion).toBe('1.0.0');
+    expect(manifest.runtime.wasmVersion).toMatch(/^1\.\d+\.\d+$/);
     expect(manifest.editorial.devlogSlug).toBe('spielcade-engine-v2-rapier3d-csm-gltf-v1-launch');
-    expect(manifest.editorial.changelog[0].version).toBe('1.0.0');
+    expect(manifest.editorial.changelog.some((c: { version: string }) => c.version === '1.0.0')).toBe(true);
 
     const mechanics = fs.readFileSync(
       path.join(repoRoot, 'games', 'cyber-canyon-drift', 'content', 'mechanics.md'),
