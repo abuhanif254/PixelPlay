@@ -1,20 +1,12 @@
 // ============================================================================
-// Spielcade Engine v2.0 — Hardware-Textured Tangent-Space PBR WGSL Shader
-// Zero per-pixel procedural FBM loops — samples real GPU mipmapped PBR maps:
-//   @group(2) @binding(0) t_albedo   (sRGB Base Color)
-//   @group(2) @binding(1) t_normal   (Linear Tangent-Space OpenGL Normal Map)
-//   @group(2) @binding(2) t_orm      (R=AO, G=Roughness, B=Metallic, A=Wetness)
-//   @group(2) @binding(3) t_emissive (sRGB Emissive Mask)
-//   @group(2) @binding(4) s_material (Anisotropic Trilinear Repeat Sampler)
-//   @group(2) @binding(5) mat        (MaterialUniforms)
+// Spielcade Engine v2.0 — AAA Tangent PBR + 2-Cascade PCF Shadows +
+// Split-Sum HDR IBL + 32-Light Dynamic Array (Point & Headlight Spotlights)
 //
-// Shader Modes (`mat.emissive_flags.w`):
-//   0.0 = Standard Textured PBR (basalt cliffs, gantries, car paint, carbon, rims)
-//   1.0 = Wet-Asphalt Studio Floor (Foundry Benchmark grid overlay)
-//   2.0 = Monsoon Wet-Asphalt Highway (textured tarmac + painted markings + car AO)
-//   3.0 = High-HDR Holographic Checkpoint Arch / Speed Boost Pad
-//   4.0 = Translucent Screen-Dithered Fresnel Ghost Rival Car
-//   5.0 = Brushed Dark-Steel Guardrail with Thin Embedded Neon Guide Strip
+// Bind Groups:
+//   @group(0) : FrameUniforms (camera, time, fog, car shadow)
+//   @group(1) : ObjectUniforms (model matrix, base tint, PBR multipliers)
+//   @group(2) : Material Textures (t_albedo, t_normal, t_orm, t_emissive, sampler, mat)
+//   @group(3) : Lighting & Shadows (32-light UBO, 2-Cascade Depth Atlas, Split-Sum IBL)
 // ============================================================================
 
 struct FrameUniforms {
@@ -22,7 +14,7 @@ struct FrameUniforms {
     inv_view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,      // xyz = eye, w = fog_density
     accent_color: vec4<f32>,    // rgb = game accent, w = elapsed time (sec)
-    point_light: vec4<f32>,     // xyz = car headlight pool / primary light, w = intensity
+    point_light: vec4<f32>,     // xyz = primary dynamic light pos, w = intensity
     secondary_light: vec4<f32>, // xyz = tail / drift plasma glow, w = intensity
     secondary_color: vec4<f32>, // rgb = secondary light color, w = nitro_intensity (0..1)
     car_shadow: vec4<f32>,      // xyz = player car pos, w = car yaw_rad
@@ -38,6 +30,21 @@ struct MaterialUniforms {
     uv_scale_offset: vec4<f32>, // xy = UV tiling scale, zw = UV offset
     factors: vec4<f32>,         // x = normal_strength, y = roughness_mul, z = metallic_mul, w = wetness_boost
     emissive_flags: vec4<f32>,  // rgb = emissive tint, a = shader_mode
+};
+
+struct DynamicLight {
+    pos_range: vec4<f32>,    // xyz = world pos, w = inv_range
+    color_int: vec4<f32>,    // rgb = linear HDR color, w = intensity
+    dir_cone: vec4<f32>,     // xyz = normalized spotlight dir (0 => point light), w = cos_outer
+    spot_params: vec4<f32>,  // x = inv_cone_span, yzw = reserved
+};
+
+struct LightingUniforms {
+    shadow_vp_near: mat4x4<f32>,
+    shadow_vp_far: mat4x4<f32>,
+    shadow_params: vec4<f32>, // x = split_dist, y = inv_atlas_w, z = inv_atlas_h, w = shadow_strength
+    light_meta: vec4<u32>,    // x = active_light_count (0..32)
+    lights: array<DynamicLight, 32>,
 };
 
 @group(0) @binding(0)
@@ -63,6 +70,27 @@ var s_material: sampler;
 
 @group(2) @binding(5)
 var<uniform> mat: MaterialUniforms;
+
+@group(3) @binding(0)
+var<uniform> lighting: LightingUniforms;
+
+@group(3) @binding(1)
+var t_shadow: texture_depth_2d;
+
+@group(3) @binding(2)
+var s_shadow: sampler_comparison;
+
+@group(3) @binding(3)
+var t_irradiance: texture_cube<f32>;
+
+@group(3) @binding(4)
+var t_prefilter: texture_cube<f32>;
+
+@group(3) @binding(5)
+var t_brdf_lut: texture_2d<f32>;
+
+@group(3) @binding(6)
+var s_ibl: sampler;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
@@ -125,6 +153,13 @@ fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * (t2 * t2 * t);
 }
 
+fn fresnel_schlick_roughness(cos_theta: f32, f0: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let t = clamp(1.0 - cos_theta, 0.0, 1.0);
+    let t2 = t * t;
+    let max_f = max(vec3<f32>(1.0 - roughness), f0);
+    return f0 + (max_f - f0) * (t2 * t2 * t);
+}
+
 fn eval_light(
     n: vec3<f32>,
     v: vec3<f32>,
@@ -161,28 +196,46 @@ fn eval_light(
     return (kd * albedo / PI + spec) * radiance * n_dot_l;
 }
 
-/// Fast HDR twilight environment reflection response (replaced by Split-Sum IBL cubemap in Milestone 3)
-fn sample_env_ibl(r: vec3<f32>, accent: vec3<f32>, roughness: f32) -> vec3<f32> {
-    let up = clamp(r.y * 0.5 + 0.5, 0.0, 1.0);
-    let zenith = vec3<f32>(0.038, 0.058, 0.125);
-    let cloud_band = vec3<f32>(0.22, 0.30, 0.44);
-    let canyon_glow = mix(accent * 0.72, vec3<f32>(0.92, 0.16, 0.30) * 0.55, clamp(r.x * 0.5 + 0.5, 0.0, 1.0));
-    let horizon = mix(cloud_band * 0.62, canyon_glow, 0.42);
-    let ground = vec3<f32>(0.014, 0.019, 0.032);
+/// Evaluates 2-Cascade PCF directional shadow factor (1.0 = fully lit, 0.18 = deep shadow)
+/// using branchless atlas UV selection & 4-tap rotated Poisson PCF in uniform control flow.
+fn sample_csm_shadow(world_pos: vec3<f32>, n_geo: vec3<f32>, cam_dist: f32) -> f32 {
+    let use_far = cam_dist > lighting.shadow_params.x;
+    let normal_bias = select(0.06, 0.18, use_far);
+    let biased_pos = world_pos + n_geo * normal_bias;
 
-    var env = mix(ground, horizon, smoothstep(0.0, 0.46, up));
-    env = mix(env, cloud_band, smoothstep(0.46, 0.68, up) * 0.48);
-    env = mix(env, zenith, smoothstep(0.62, 1.0, up));
+    let clip_near = lighting.shadow_vp_near * vec4<f32>(biased_pos, 1.0);
+    let clip_far = lighting.shadow_vp_far * vec4<f32>(biased_pos, 1.0);
+    let clip = select(clip_near, clip_far, use_far);
+    let ndc = clip.xyz / max(abs(clip.w), 0.0001);
 
-    let moon_dir = normalize(vec3<f32>(0.25, 0.88, 0.40));
-    let sky_break = pow(max(dot(r, moon_dir), 0.0), mix(64.0, 4.0, roughness));
-    let arch_streaks = pow(max(0.0, sin(r.z * 10.0 + r.x * 4.5)), 6.0) * smoothstep(0.04, 0.48, r.y);
-    let horizon_sheen = pow(max(1.0 - abs(r.y), 0.0), mix(16.0, 2.5, roughness));
+    let raw_uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let in_bounds = raw_uv.x > 0.01 && raw_uv.x < 0.99 && raw_uv.y > 0.01 && raw_uv.y < 0.99 && ndc.z > 0.0 && ndc.z < 1.0;
 
-    return env
-        + vec3<f32>(0.86, 0.96, 1.25) * sky_break * (1.0 - roughness * 0.65)
-        + canyon_glow * horizon_sheen * 0.78 * (1.0 - roughness * 0.50)
-        + accent * arch_streaks * 0.82 * (1.0 - roughness * 0.72);
+    let half_u = clamp(raw_uv.x, 0.004, 0.996) * 0.5;
+    let atlas_u = select(half_u, 0.5 + half_u, use_far);
+    let atlas_uv = vec2<f32>(atlas_u, clamp(raw_uv.y, 0.004, 0.996));
+    let depth_ref = clamp(ndc.z - select(0.0008, 0.0018, use_far), 0.0, 1.0);
+
+    let texel = vec2<f32>(lighting.shadow_params.y, lighting.shadow_params.z) * 1.45;
+    let u_min = select(0.002, 0.502, use_far);
+    let u_max = select(0.498, 0.998, use_far);
+
+    let uv0 = vec2<f32>(clamp(atlas_uv.x - texel.x * 0.75, u_min, u_max), clamp(atlas_uv.y - texel.y * 0.25, 0.002, 0.998));
+    let uv1 = vec2<f32>(clamp(atlas_uv.x + texel.x * 0.25, u_min, u_max), clamp(atlas_uv.y - texel.y * 0.75, 0.002, 0.998));
+    let uv2 = vec2<f32>(clamp(atlas_uv.x + texel.x * 0.75, u_min, u_max), clamp(atlas_uv.y + texel.y * 0.25, 0.002, 0.998));
+    let uv3 = vec2<f32>(clamp(atlas_uv.x - texel.x * 0.25, u_min, u_max), clamp(atlas_uv.y + texel.y * 0.75, 0.002, 0.998));
+
+    let s0 = textureSampleCompareLevel(t_shadow, s_shadow, uv0, depth_ref);
+    let s1 = textureSampleCompareLevel(t_shadow, s_shadow, uv1, depth_ref);
+    let s2 = textureSampleCompareLevel(t_shadow, s_shadow, uv2, depth_ref);
+    let s3 = textureSampleCompareLevel(t_shadow, s_shadow, uv3, depth_ref);
+    let pcf = (s0 + s1 + s2 + s3) * 0.25;
+
+    // Fade shadow gracefully beyond 145m into horizon canyon mist
+    let dist_fade = 1.0 - smoothstep(130.0, 165.0, cam_dist);
+    let raw_vis = select(1.0, pcf, in_bounds);
+    let strength = lighting.shadow_params.w * dist_fade;
+    return mix(1.0, raw_vis, strength);
 }
 
 @fragment
@@ -195,11 +248,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let emissive_sample = textureSample(t_emissive, s_material, tiled_uv).rgb;
 
     let n_geo = normalize(in.world_normal);
-    let v = normalize(frame.camera_pos.xyz - in.world_pos);
+    let cam_vec = frame.camera_pos.xyz - in.world_pos;
+    let cam_dist = length(cam_vec);
+    let v = cam_vec / max(cam_dist, 0.0001);
     let accent = frame.accent_color.rgb;
     let time = frame.accent_color.w;
     let nitro = frame.secondary_color.w;
     let mode = mat.emissive_flags.w;
+
+    // Sample 2-Cascade PCF directional shadow unconditionally before any early discard
+    let shadow_vis = sample_csm_shadow(in.world_pos, n_geo, cam_dist);
 
     // Mode 4.0: Translucent Screen-Dithered Fresnel Ghost Rival Car
     if (mode > 3.5 && mode < 4.5) {
@@ -233,7 +291,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var contact_ao = in.uv1_ao.x * orm_sample.r;
     var roughness = clamp(obj.pbr_params.y * orm_sample.g * mat.factors.y, 0.035, 0.98);
     var metallic = clamp(obj.pbr_params.x * orm_sample.b * mat.factors.z, 0.0, 0.98);
-    // Derive standing-water/rain-streak wetness directly from low roughness basins (0.04..0.34)
     let wetness = clamp((1.0 - smoothstep(0.08, 0.36, orm_sample.g)) * mat.factors.w, 0.0, 1.0);
     var clearcoat = clamp(max(obj.pbr_params.w, wetness), 0.0, 1.0);
     var emissive = srgb_to_linear(emissive_sample) * mat.emissive_flags.rgb + obj.base_color.rgb * obj.base_color.a;
@@ -248,24 +305,21 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         albedo = mix(albedo, accent * 0.45, grid_line * dist_fade * 0.55);
     }
 
-    // Mode 2.0: Monsoon Wet-Asphalt Highway Markings + Puddle Ripples + Car Contact AO
+    // Mode 2.0: Monsoon Wet-Asphalt Highway Markings + Puddle Ripples + Ground Contact AO
     if (mode > 1.5 && mode < 2.5) {
         let u = in.uv.x;
         let s = in.uv.y;
         let p = in.world_pos.xz;
 
-        // Subtle animated raindrop ripple strictly inside ORM standing-water puddles
         let ripple = sin(p.x * 5.2 + time * 7.0) * cos(p.y * 5.2 - time * 6.0) * wetness * 0.016;
         n = normalize(n + vec3<f32>(ripple, 0.0, -ripple));
 
-        // Subtle tire wear polish along u = 0.28 and u = 0.72
         let td1 = (u - 0.28) * 9.0;
         let td2 = (u - 0.72) * 9.0;
         let tire_track = clamp(exp(-(td1 * td1)) + exp(-(td2 * td2)), 0.0, 1.0);
         albedo = albedo * (1.0 - tire_track * 0.18);
         roughness = clamp(roughness * (1.0 - tire_track * 0.14), 0.035, 0.98);
 
-        // Weathered painted highway lane markings modulated by asphalt AO
         let center_dash = (1.0 - smoothstep(0.005, 0.011, abs(u - 0.5))) * step(0.46, fract(s * 0.085));
         let left_line = (1.0 - smoothstep(0.036, 0.048, u)) * smoothstep(0.024, 0.032, u);
         let right_line = smoothstep(0.952, 0.964, u) * (1.0 - smoothstep(0.968, 0.976, u));
@@ -280,21 +334,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                      + (1.0 - step(0.5, fract(u * 18.0))) * (1.0 - step(0.5, fract(s * 1.15)));
         albedo = mix(albedo, vec3<f32>(0.48, 0.52, 0.58), sf_zone * sf_check * paint_wear * 0.72);
 
-        // Subtle reflective road cat's-eye studs
         let stud_pulse = step(0.92, fract(s * 0.16));
         emissive = emissive
             + accent * (left_line * stud_pulse * 1.6 + center_dash * 0.16)
             + vec3<f32>(1.0, 0.18, 0.30) * (right_line * stud_pulse * 1.6)
             + vec3<f32>(0.78, 1.0, 0.0) * sf_zone * sf_check * 0.12;
 
-        // Grounded Soft Elliptical Under-Car Contact Shadow
+        // Subtle under-car ambient occlusion complementing real directional CSM shadow
         let car_delta = in.world_pos.xz - frame.car_shadow.xz;
         let cy = cos(frame.car_shadow.w);
         let sy = sin(frame.car_shadow.w);
         let local_x = car_delta.x * cy - car_delta.y * sy;
         let local_z = car_delta.x * sy + car_delta.y * cy;
-        let ellip = (local_x * local_x) / (1.35 * 1.35) + (local_z * local_z) / (2.75 * 2.75);
-        let car_ao = mix(0.14, 1.0, smoothstep(0.55, 1.45, ellip));
+        let ellip = (local_x * local_x) / (1.28 * 1.28) + (local_z * local_z) / (2.55 * 2.55);
+        let car_ao = mix(0.24, 1.0, smoothstep(0.55, 1.35, ellip));
         contact_ao = contact_ao * car_ao;
     }
 
@@ -317,47 +370,80 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);
 
-    // 1. Key Cold Monsoon Moonlight Directional Light
+    // 1. Key Cold Monsoon Moonlight Directional Light — modulated by 2-Cascade PCF Shadow Map!
     let key_dir = normalize(vec3<f32>(0.36, 0.86, 0.36));
-    let key_rad = vec3<f32>(1.65, 1.88, 2.35);
+    let key_rad = vec3<f32>(1.85, 2.08, 2.55) * shadow_vis;
     var lo = eval_light(n, v, key_dir, key_rad, albedo, metallic, roughness, f0, clearcoat);
 
     // 2. Canyon Atmospheric Rim Light
     let rim_dir = normalize(vec3<f32>(-0.70, 0.38, -0.60));
-    let rim_rad = accent * (1.15 + 0.55 * nitro);
+    let rim_rad = accent * (0.95 + 0.50 * nitro);
     lo = lo + eval_light(n, v, rim_dir, rim_rad, albedo, metallic, roughness, f0, clearcoat);
 
-    // 3. Primary Dynamic Point Light (Car Headlight Pool illuminating textured asphalt & cliffs)
-    let pl_vec = frame.point_light.xyz - in.world_pos;
-    let pl_dist2 = max(dot(pl_vec, pl_vec), 1.5);
-    let pl_dir = normalize(pl_vec);
-    let pl_rad = mix(vec3<f32>(0.92, 0.97, 1.06), accent, 0.16) * (frame.point_light.w / pl_dist2);
-    lo = lo + eval_light(n, v, pl_dir, pl_rad, albedo, metallic, roughness, f0, clearcoat);
+    // 3. Up to 32 Dynamic Point & Spotlight Sources (Dual Headlight Cones + Streetlamps + Brake Glow)
+    let active_lights = min(lighting.light_meta.x, 32u);
+    if (active_lights > 0u) {
+        for (var i = 0u; i < active_lights; i = i + 1u) {
+            let dl = lighting.lights[i];
+            let l_vec = dl.pos_range.xyz - in.world_pos;
+            let dist2 = dot(l_vec, l_vec);
+            let inv_r = dl.pos_range.w;
+            let norm_d2 = dist2 * inv_r * inv_r;
+            if (norm_d2 >= 1.0) {
+                continue;
+            }
+            let dist = sqrt(max(dist2, 0.0001));
+            let l_dir = l_vec / dist;
 
-    // 4. Secondary Dynamic Point Light (Tail Lightbar & Drift/Nitro Glow)
-    if (frame.secondary_light.w > 0.01) {
-        let sl_vec = frame.secondary_light.xyz - in.world_pos;
-        let sl_dist2 = max(dot(sl_vec, sl_vec), 0.75);
-        let sl_dir = normalize(sl_vec);
-        let sl_rad = frame.secondary_color.rgb * (frame.secondary_light.w / sl_dist2);
-        lo = lo + eval_light(n, v, sl_dir, sl_rad, albedo, metallic, roughness, f0, clearcoat);
+            // Smooth physically-based windowing attenuation hitting exact zero at range boundary
+            let win = max(1.0 - norm_d2, 0.0);
+            var atten = (win * win) / max(dist2 + 1.2, 1.0);
+
+            // Spotlight cone falloff if dir_cone.xyz is non-zero
+            let spot_axis = dl.dir_cone.xyz;
+            if (dot(spot_axis, spot_axis) > 0.1) {
+                let cos_theta = dot(-l_dir, spot_axis);
+                let spot_t = clamp((cos_theta - dl.dir_cone.w) * dl.spot_params.x, 0.0, 1.0);
+                atten = atten * spot_t * spot_t;
+                if (atten <= 0.0001) {
+                    continue;
+                }
+            }
+
+            let rad = dl.color_int.rgb * (dl.color_int.w * atten);
+            lo = lo + eval_light(n, v, l_dir, rad, albedo, metallic, roughness, f0, clearcoat);
+        }
+    } else {
+        // Legacy 2-light fallback (used by Foundry Benchmark when no dynamic light array is set)
+        let pl_vec = frame.point_light.xyz - in.world_pos;
+        let pl_dist2 = max(dot(pl_vec, pl_vec), 1.5);
+        let pl_dir = normalize(pl_vec);
+        let pl_rad = mix(vec3<f32>(0.92, 0.97, 1.06), accent, 0.16) * (frame.point_light.w / pl_dist2);
+        lo = lo + eval_light(n, v, pl_dir, pl_rad, albedo, metallic, roughness, f0, clearcoat);
     }
 
-    // 5. HDR IBL Specular & Clearcoat Reflection modulated by baked + texture AO
+    // 4. True Split-Sum PBR Image-Based Lighting (Diffuse Irradiance + 5-Mip Prefilter + BRDF LUT!)
     let r = reflect(-v, n);
-    let n_dot_v = max(dot(n, v), 0.0);
-    let f_ibl = fresnel_schlick(n_dot_v, f0);
-    let env_spec = sample_env_ibl(r, accent, roughness);
-    let env_diff = sample_env_ibl(n, accent, 0.94) * (1.0 - metallic);
-    var cc_env = vec3<f32>(0.0);
-    if (clearcoat > 0.01) {
-        let cc_f = fresnel_schlick(n_dot_v, vec3<f32>(0.04));
-        cc_env = sample_env_ibl(r, accent, 0.05) * cc_f * clearcoat * 0.78;
-    }
-    let ambient = (env_diff * albedo * 0.42 + env_spec * f_ibl * (1.0 - roughness * 0.42) + cc_env) * contact_ao;
+    let n_dot_v = max(dot(n, v), 0.001);
+    let f_ibl = fresnel_schlick_roughness(n_dot_v, f0, roughness);
+    let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
 
-    // 6. Volumetric Monsoon Canyon Mist blending cleanly into Early-Z Skybox
-    let cam_dist = length(frame.camera_pos.xyz - in.world_pos);
+    let irradiance = textureSampleLevel(t_irradiance, s_ibl, n, 0.0).rgb;
+    let prefiltered = textureSampleLevel(t_prefilter, s_ibl, r, roughness * 4.0).rgb;
+    let brdf = textureSampleLevel(t_brdf_lut, s_ibl, vec2<f32>(n_dot_v, roughness), 0.0).rg;
+    var spec_ibl = prefiltered * (f_ibl * brdf.x + vec3<f32>(brdf.y));
+
+    if (clearcoat > 0.01) {
+        let cc_f = fresnel_schlick_roughness(n_dot_v, vec3<f32>(0.04), 0.05);
+        let cc_pref = textureSampleLevel(t_prefilter, s_ibl, r, 0.15).rgb;
+        spec_ibl = spec_ibl + cc_pref * cc_f * clearcoat * 0.85;
+    }
+
+    // Slightly ground-shadow IBL ambient in deeply shadowed regions for rich contrast
+    let shadow_ao = mix(0.68, 1.0, shadow_vis);
+    let ambient = (kd_ibl * irradiance * albedo * 0.56 + spec_ibl * 0.88) * contact_ao * shadow_ao;
+
+    // 5. Volumetric Monsoon Canyon Mist blending cleanly into Early-Z Skybox
     let fog_density = max(frame.camera_pos.w, 0.001);
     let height_mist = exp(-max(in.world_pos.y + 4.0, 0.0) * 0.025);
     let fog_factor = clamp(1.0 - exp(-cam_dist * fog_density * (0.72 + 0.52 * height_mist)), 0.0, 0.88);

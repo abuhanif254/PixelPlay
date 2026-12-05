@@ -88,7 +88,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "0.4.0",
+      "wasmVersion": "0.5.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -120,6 +120,15 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime after a mistake for a zero-latency reset against your translucent holographic Ghost Rival."
       ],
       "changelog": [
+        {
+          "version": "0.5.0",
+          "date": "2026-12-05",
+          "notes": [
+            "Spielcade Engine v2.0 Milestone 3: Added real-time 2-Cascade PCF Directional Shadow Map (texel-snapped Near 0-42m + Far 42-165m Depth32Float atlas with 4-tap rotated Poisson PCF across car, gantries, cliffs, streetlamps, and dynamic bollards).",
+            "Added startup GPU Split-Sum PBR Image-Based Lighting baker (32x32 Diffuse Irradiance Cubemap, 5-mip 128x128 GGX Prefiltered Specular Cubemap, and 2D BRDF Integration LUT) for true automotive clearcoat and wet-puddle reflections.",
+            "Upgraded PBR shader to a 32-Light Dynamic Forward+ Array featuring dual 6-DOF car headlight spotlights (pitching live with Rapier3D suspension), dynamic brake/nitro glow, and 36 cantilevered highway streetlamps casting warm sodium and cyan light pools."
+          ]
+        },
         {
           "version": "0.4.0",
           "date": "2026-12-04",

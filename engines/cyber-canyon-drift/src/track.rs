@@ -7,6 +7,15 @@ pub const ROAD_HALF_WIDTH: f32 = 11.5;
 pub const CHECKPOINTS_PER_LAP: usize = 12;
 pub const BOOST_PAD_COUNT: usize = 6;
 pub const BOLLARD_COUNT: usize = 24;
+pub const STREET_LAMP_COUNT: usize = 36;
+
+#[derive(Clone, Copy, Debug)]
+pub struct StreetLampInfo {
+    pub seg_idx: usize,
+    pub side: f32,
+    pub light_pos: Vec3,
+    pub color: [f32; 3],
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct TrackSample {
@@ -47,6 +56,7 @@ pub struct CyberCanyonTrack {
     pub total_length_m: f32,
     pub checkpoint_segments: [usize; CHECKPOINTS_PER_LAP],
     pub boost_pads: Vec<BoostPadInfo>,
+    pub street_lamps: Vec<StreetLampInfo>,
 }
 
 /// Evaluates the closed 3D Cyber-Canyon circuit curve at normalized parameter `t` in `[0, 1)`.
@@ -139,11 +149,33 @@ impl CyberCanyonTrack {
             });
         }
 
+        // 36 alternating cantilevered highway streetlamps (~46m spacing) casting dynamic pools on wet asphalt
+        let mut street_lamps = Vec::with_capacity(STREET_LAMP_COUNT);
+        for k in 0..STREET_LAMP_COUNT {
+            let seg = ((k * TRACK_SEGMENTS) / STREET_LAMP_COUNT + 5) % TRACK_SEGMENTS;
+            let s = samples[seg];
+            let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+            let light_pos = s.pos + s.right * (side * (ROAD_HALF_WIDTH - 2.6)) + s.up * 8.4;
+            // Alternating warm sodium-amber motorway lamps & crisp cyber-cyan tunnel/canyon LEDs
+            let color = if k % 3 == 0 {
+                [0.12, 0.88, 1.0]
+            } else {
+                [1.0, 0.72, 0.34]
+            };
+            street_lamps.push(StreetLampInfo {
+                seg_idx: seg,
+                side,
+                light_pos,
+                color,
+            });
+        }
+
         Self {
             samples,
             total_length_m,
             checkpoint_segments,
             boost_pads,
+            street_lamps,
         }
     }
 
@@ -447,6 +479,48 @@ impl CyberCanyonTrack {
         combined.push_transformed(&side_bar, Mat4::from_translation(Vec3::new(-(ROAD_HALF_WIDTH + 0.15), 4.9, 0.0)));
         combined.push_transformed(&side_bar, Mat4::from_translation(Vec3::new(ROAD_HALF_WIDTH + 0.15, 4.9, 0.0)));
         combined.push_transformed(&top_bar, Mat4::from_translation(Vec3::new(0.0, 9.8, 0.0)));
+        combined
+    }
+
+    /// Merged cantilevered steel highway streetlamp poles (casts real CSM shadows onto tarmac!).
+    pub fn build_streetlamp_poles_mesh(&self) -> MeshData {
+        let mut combined = MeshData::default();
+        let pole = build_monolith_box(0.14, 4.6, 0.14);
+        let arm = build_monolith_box(1.9, 0.10, 0.12);
+
+        for lamp in &self.street_lamps {
+            let s = self.samples[lamp.seg_idx];
+            let basis_x = s.up.cross(s.forward).normalize_or_zero();
+            let rot = Mat4::from_cols(
+                basis_x.extend(0.0),
+                s.up.extend(0.0),
+                s.forward.extend(0.0),
+                Vec3::ZERO.extend(1.0),
+            );
+            let pole_pos = s.pos + s.right * (lamp.side * (ROAD_HALF_WIDTH + 0.9)) + s.up * 4.5;
+            let arm_pos = s.pos + s.right * (lamp.side * (ROAD_HALF_WIDTH - 1.0)) + s.up * 8.95;
+            combined.push_transformed(&pole, Mat4::from_translation(pole_pos) * rot);
+            combined.push_transformed(&arm, Mat4::from_translation(arm_pos) * rot);
+        }
+        combined
+    }
+
+    /// Merged glowing HDR luminaire fixture bars mounted under the cantilevered streetlamp arms.
+    pub fn build_streetlamp_heads_mesh(&self) -> MeshData {
+        let mut combined = MeshData::default();
+        let head = build_monolith_box(0.72, 0.08, 0.24);
+        for lamp in &self.street_lamps {
+            let s = self.samples[lamp.seg_idx];
+            let basis_x = s.up.cross(s.forward).normalize_or_zero();
+            let rot = Mat4::from_cols(
+                basis_x.extend(0.0),
+                s.up.extend(0.0),
+                s.forward.extend(0.0),
+                Vec3::ZERO.extend(1.0),
+            );
+            let head_pos = s.pos + s.right * (lamp.side * (ROAD_HALF_WIDTH - 2.4)) + s.up * 8.80;
+            combined.push_transformed(&head, Mat4::from_translation(head_pos) * rot);
+        }
         combined
     }
 

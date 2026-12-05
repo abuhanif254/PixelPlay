@@ -19,8 +19,8 @@ use std::rc::Rc;
 
 use glam::{Mat4, Quat, Vec3};
 use spielcade_engine::{
-    compute_deterministic_run_digest, Camera, FramePacer, InputState, MaterialTextureSlot,
-    MaterialUniforms, PbrRenderer,
+    compute_deterministic_run_digest, Camera, DynamicLight, FramePacer, InputState,
+    MaterialTextureSlot, MaterialUniforms, PbrRenderer,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -207,16 +207,18 @@ impl CyberCanyonGame {
             [235, 76, 108, 255],
         );
 
-        // 1. Static environment (6 lean draw calls for the ENTIRE 1.68 km canyon!)
+        // 1. Static environment (8 lean draw calls for the ENTIRE 1.68 km canyon + 36 streetlamps!)
         let road_mesh = renderer.upload_mesh(&track.build_road_mesh());
         let curbs_mesh = renderer.upload_mesh(&track.build_apex_curbs_mesh());
         let cliffs_mesh = renderer.upload_mesh(&track.build_canyon_walls_mesh());
         let left_rail_mesh = renderer.upload_mesh(&track.build_barrier_rail_mesh(-1.0));
         let right_rail_mesh = renderer.upload_mesh(&track.build_barrier_rail_mesh(1.0));
         let gantries_mesh = renderer.upload_mesh(&track.build_gantry_structures_mesh());
+        let lamp_poles_mesh = renderer.upload_mesh(&track.build_streetlamp_poles_mesh());
+        let lamp_heads_mesh = renderer.upload_mesh(&track.build_streetlamp_heads_mesh());
 
-        // Photorealistic 1024px textured monsoon wet-asphalt highway
-        renderer.add_object_with_material(
+        // Photorealistic 1024px textured monsoon wet-asphalt highway (receives shadows, doesn't self-cast)
+        let road_obj = renderer.add_object_with_material(
             road_mesh,
             mat_asphalt,
             Mat4::IDENTITY,
@@ -225,8 +227,9 @@ impl CyberCanyonGame {
             1.0,
             0.0,
         );
-        // Raised 3D motorsport apex rumble curbs (high-contrast amber-crimson grip strips)
-        renderer.add_object(
+        renderer.set_object_casts_shadow(road_obj, false);
+        // Raised 3D motorsport apex rumble curbs
+        let curbs_obj = renderer.add_object(
             curbs_mesh,
             Mat4::IDENTITY,
             [0.86, 0.22, 0.16, 0.25],
@@ -234,6 +237,7 @@ impl CyberCanyonGame {
             0.62,
             0.0,
         );
+        renderer.set_object_casts_shadow(curbs_obj, false);
         // Dark 1024px textured volcanic wet-basalt canyon cliffs
         renderer.add_object_with_material(
             cliffs_mesh,
@@ -263,7 +267,7 @@ impl CyberCanyonGame {
             1.0,
             0.15,
         );
-        // Textured dark structural titanium/concrete gantries & skyline monoliths
+        // Textured dark structural titanium/concrete gantries & skyline monoliths (cast dramatic shadows!)
         renderer.add_object_with_material(
             gantries_mesh,
             mat_gantry,
@@ -273,6 +277,25 @@ impl CyberCanyonGame {
             1.0,
             0.10,
         );
+        // 36 cantilevered highway streetlamp poles (cast real CSM shadows!) + HDR luminaire heads
+        renderer.add_object_with_material(
+            lamp_poles_mesh,
+            mat_gantry,
+            Mat4::IDENTITY,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.10,
+        );
+        let lamp_heads_obj = renderer.add_object(
+            lamp_heads_mesh,
+            Mat4::IDENTITY,
+            [1.0, 0.84, 0.54, 3.6],
+            0.1,
+            0.15,
+            0.0,
+        );
+        renderer.set_object_casts_shadow(lamp_heads_obj, false);
 
         // 2. Slender HDR Holographic Checkpoint Arches (material_type = 4.0)
         let cp_mesh = renderer.upload_mesh(&CyberCanyonTrack::build_checkpoint_arch_mesh());
@@ -651,23 +674,90 @@ impl CyberCanyonGame {
             .build_vertices(eye, self.camera.target, self.elapsed_sec, self.car.speed_ms);
         self.renderer.set_particles(&self.vfx.vertices);
 
-        // Dynamic Headlight Pool ahead of nose + Crimson/Cyan Tail Reflection behind rear diffuser
-        let fwd_h = Vec3::new(self.car.yaw.sin(), 0.0, self.car.yaw.cos());
-        let headlight_pos = self.car.pos + fwd_h * 10.5 + Vec3::Y * 1.4;
-        let tail_pos = self.car.pos - fwd_h * 3.2 + Vec3::Y * 0.85;
+        // Build 32-Light Dynamic Array:
+        //   0-1 : Dual 6-DOF Car Headlight Spotlights (pitch dynamically with Rapier3D suspension!)
+        //   2   : Dynamic Rear Brake / Drift / Nitro Tail Glow
+        //   3.. : Nearest Overhead Canyon Highway Streetlamps + Active Checkpoint Gate Glow
+        let car_fwd = (self.car.rot * Vec3::Z).normalize_or_zero();
+        let car_right = (self.car.rot * (-Vec3::X)).normalize_or_zero();
+        let car_up = (self.car.rot * Vec3::Y).normalize_or_zero();
+        let spot_dir = (car_fwd - car_up * 0.10).normalize_or_zero();
+
+        let head_l = self.car.pos + car_fwd * 2.32 - car_right * 0.64 + car_up * 0.56;
+        let head_r = self.car.pos + car_fwd * 2.32 + car_right * 0.64 + car_up * 0.56;
+        let tail_pos = self.car.pos - car_fwd * 2.65 + car_up * 0.85;
         let (tail_rgb, tail_power) = if self.car.is_boosting {
-            ([0.12, 0.95, 1.0], 56.0)
+            ([0.14, 0.96, 1.0], 78.0)
+        } else if self.car.is_braking {
+            ([1.0, 0.08, 0.16], 86.0)
         } else if self.car.is_drifting {
-            ([1.0, 0.25, 0.14], 42.0)
+            ([1.0, 0.25, 0.14], 54.0)
         } else {
-            ([1.0, 0.10, 0.24], 26.0)
+            ([1.0, 0.10, 0.24], 32.0)
         };
 
+        let mut dynamic_lights = Vec::with_capacity(32);
+        // Dual high-intensity automotive LED headlight cones
+        dynamic_lights.push(DynamicLight::spot(
+            head_l,
+            (spot_dir - car_right * 0.04).normalize(),
+            [0.92, 0.97, 1.08],
+            145.0,
+            72.0,
+            0.22,
+            0.58,
+        ));
+        dynamic_lights.push(DynamicLight::spot(
+            head_r,
+            (spot_dir + car_right * 0.04).normalize(),
+            [0.92, 0.97, 1.08],
+            145.0,
+            72.0,
+            0.22,
+            0.58,
+        ));
+        // Rear tail / brake / nitro glow pool
+        dynamic_lights.push(DynamicLight::point(tail_pos, tail_rgb, tail_power, 26.0));
+
+        // Active next checkpoint gate razor-lime HDR bounce light
+        let next_cp_seg = self.track.checkpoint_segments[self.car.next_cp_slot];
+        let cp_s = self.track.samples[next_cp_seg];
+        dynamic_lights.push(DynamicLight::point(
+            cp_s.pos + cp_s.up * 5.2,
+            [0.78, 1.0, 0.08],
+            120.0,
+            42.0,
+        ));
+
+        // Stream nearest 24 overhead canyon highway streetlamps within 170m
+        let mut lamp_candidates: Vec<(f32, usize)> = self
+            .track
+            .street_lamps
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, lamp)| {
+                let d2 = lamp.light_pos.distance_squared(self.car.pos);
+                if d2 < 170.0 * 170.0 {
+                    Some((d2, idx))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        lamp_candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for &(_, idx) in lamp_candidates.iter().take(24) {
+            let lamp = self.track.street_lamps[idx];
+            dynamic_lights.push(DynamicLight::point(lamp.light_pos, lamp.color, 92.0, 38.0));
+        }
+
+        self.renderer.set_dynamic_lights(&dynamic_lights);
+
+        let headlight_pool = self.car.pos + car_fwd * 10.5 + Vec3::Y * 1.4;
         self.renderer.render_with_lights(
             &self.camera,
             self.elapsed_sec,
             self.accent_rgb,
-            (headlight_pos, 64.0),
+            (headlight_pool, 64.0),
             (tail_pos, tail_rgb, tail_power),
             if self.car.is_boosting { 1.0 } else { 0.0 },
         );

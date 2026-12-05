@@ -176,6 +176,8 @@ mod tests {
             ("particle_shader.wgsl", include_str!("../../spielcade-engine/src/particle_shader.wgsl")),
             ("post_process.wgsl", include_str!("../../spielcade-engine/src/post_process.wgsl")),
             ("mipmap.wgsl", include_str!("../../spielcade-engine/src/mipmap.wgsl")),
+            ("shadow_shader.wgsl", include_str!("../../spielcade-engine/src/shadow_shader.wgsl")),
+            ("ibl_bake.wgsl", include_str!("../../spielcade-engine/src/ibl_bake.wgsl")),
         ];
         for (name, wgsl) in shaders {
             // WGSL does not allow Rust-style `if` expressions (`let x = if (...)`)
@@ -187,10 +189,13 @@ mod tests {
             assert!(!wgsl.contains("smoothstep(0.994, 0.978"), "{name} inverted smoothstep");
             assert!(!wgsl.contains("pow((u - 0.30)"), "{name} negative pow base");
         }
-        // Milestone 1 performance guard: PBR fragment shader must use GPU textures, zero FBM loops!
+        // Milestone 1 & 3 performance + lighting guards
         let pbr = include_str!("../../spielcade-engine/src/pbr_shader.wgsl");
         assert!(!pbr.contains("fn fbm2("), "pbr_shader.wgsl must not execute procedural fbm2 per pixel");
         assert!(pbr.contains("textureSample(t_normal"), "pbr_shader.wgsl must sample tangent normal map");
         assert!(pbr.contains("textureSample(t_orm"), "pbr_shader.wgsl must sample packed ORM map");
+        assert!(pbr.contains("textureSampleCompareLevel"), "pbr_shader.wgsl must sample 2-cascade PCF shadow map");
+        assert!(pbr.contains("t_prefilter"), "pbr_shader.wgsl must sample Split-Sum prefiltered IBL cubemap");
+        assert!(pbr.contains("t_brdf_lut"), "pbr_shader.wgsl must sample 2D BRDF LUT");
     }
 }

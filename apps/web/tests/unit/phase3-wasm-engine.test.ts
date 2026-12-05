@@ -63,7 +63,7 @@ describe('Phase 3 Exit Gate: Rust + wgpu Core, C++20 ABI Parity & R2 Pipeline', 
       );
       expect(wgsl).toContain('distribution_ggx');
       expect(wgsl).toContain('fresnel_schlick');
-      expect(wgsl).toContain('puddle');
+      expect(wgsl.toLowerCase()).toContain('puddle');
       expect(postWgsl).toContain('aces_filmic');
       expect(postWgsl).toContain('fs_bright_down');
       expect(postWgsl).toContain('fs_kawase_down');

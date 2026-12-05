@@ -3,7 +3,10 @@ use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::camera::Camera;
+use crate::ibl::SplitSumIbl;
+use crate::lighting::{DynamicLight, LightingUniforms, MAX_DYNAMIC_LIGHTS};
 use crate::mesh::{MeshData, PbrVertex};
+use crate::shadow::{CascadeShadowSystem, SHADOW_CASCADE_SIZE};
 use crate::texture::{MaterialTextureSlot, MaterialUniforms, MipKind, PbrMaterial, TextureSystem};
 
 const MAX_PARTICLE_VERTICES: usize = 7200; // 1,200 simultaneous 3D VFX quads in 1 draw call
@@ -72,6 +75,7 @@ pub struct DrawableObject {
     pub bind_group: wgpu::BindGroup,
     pub uniform: ObjectUniforms,
     pub visible: bool,
+    pub casts_shadow: bool,
 }
 
 struct PostTargets {
@@ -106,6 +110,12 @@ pub struct PbrRenderer {
 
     texture_system: TextureSystem,
     materials: Vec<PbrMaterial>,
+
+    shadow_system: CascadeShadowSystem,
+    _ibl: SplitSumIbl,
+    lighting_uniforms: LightingUniforms,
+    lighting_buffer: wgpu::Buffer,
+    lighting_bind_group: wgpu::BindGroup,
 
     sky_pipeline: wgpu::RenderPipeline,
     pbr_pipeline: wgpu::RenderPipeline,
@@ -334,6 +344,127 @@ impl PbrRenderer {
                 }],
             });
 
+        // Milestone 3: 2-Cascade PCF Shadow Map + Startup GPU Split-Sum HDR IBL + 32-Light UBO (@group(3))
+        let shadow_system = CascadeShadowSystem::new(&device, &object_bind_group_layout);
+        let ibl = SplitSumIbl::bake_on_gpu(&device, &queue, hdr_format, [0.0, 0.90, 1.0]);
+
+        let lighting_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Spielcade Lighting, CSM & IBL BGL"),
+                entries: &[
+                    // 0: LightingUniforms (CSM matrices + 32 dynamic point/spot lights)
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    // 1: 2-Cascade Depth Shadow Atlas
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Depth,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    // 2: Hardware PCF Comparison Sampler
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                        count: None,
+                    },
+                    // 3: Diffuse Irradiance Cubemap
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::Cube,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    // 4: 5-Mip Prefiltered Specular Cubemap
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::Cube,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    // 5: 2D Split-Sum BRDF LUT
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 5,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    // 6: Trilinear Clamp IBL Sampler
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+
+        let lighting_uniforms = LightingUniforms::default();
+        let lighting_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Spielcade 32-Light & CSM Uniform Buffer"),
+            contents: bytemuck::bytes_of(&lighting_uniforms),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let lighting_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Spielcade Lighting, CSM & IBL BG"),
+            layout: &lighting_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: lighting_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&shadow_system.atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&shadow_system.compare_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&ibl.irradiance_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&ibl.prefilter_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&ibl.brdf_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::Sampler(&ibl.sampler),
+                },
+            ],
+        });
+
         let post_src_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Post Source Layout"),
             entries: &[
@@ -448,13 +579,14 @@ impl PbrRenderer {
             cache: None,
         });
 
-        // 2. Opaque Textured Tangent-Space PBR Pipeline (@group(0) frame, @group(1) obj, @group(2) mat)
+        // 2. Opaque Textured Tangent-Space PBR Pipeline (@group(0..3))
         let pbr_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Textured PBR Pipeline Layout"),
             bind_group_layouts: &[
                 &frame_bind_group_layout,
                 &object_bind_group_layout,
                 &texture_system.material_bind_group_layout,
+                &lighting_bind_group_layout,
             ],
             push_constant_ranges: &[],
         });
@@ -683,6 +815,11 @@ impl PbrRenderer {
             hdr_format,
             texture_system,
             materials,
+            shadow_system,
+            _ibl: ibl,
+            lighting_uniforms,
+            lighting_buffer,
+            lighting_bind_group,
             sky_pipeline,
             pbr_pipeline,
             particle_pipeline,
@@ -888,6 +1025,21 @@ impl PbrRenderer {
     pub fn set_car_shadow(&mut self, pos: Vec3, yaw_rad: f32) {
         self.car_shadow_pos = pos;
         self.car_shadow_yaw = yaw_rad;
+    }
+
+    /// Streams up to 32 active dynamic point & spotlight sources into the Forward+ light buffer.
+    pub fn set_dynamic_lights(&mut self, lights: &[DynamicLight]) {
+        let count = lights.len().min(MAX_DYNAMIC_LIGHTS);
+        self.lighting_uniforms.light_meta[0] = count as u32;
+        for i in 0..count {
+            self.lighting_uniforms.lights[i] = lights[i];
+        }
+    }
+
+    pub fn set_object_casts_shadow(&mut self, obj_idx: usize, casts_shadow: bool) {
+        if let Some(obj) = self.objects.get_mut(obj_idx) {
+            obj.casts_shadow = casts_shadow;
+        }
     }
 
     pub fn active_render_scale(&self) -> f32 {
@@ -1125,6 +1277,7 @@ impl PbrRenderer {
             bind_group,
             uniform,
             visible: true,
+            casts_shadow: safe_mat != 1 && safe_mat != 2 && safe_mat != 3,
         });
         idx
     }
@@ -1256,6 +1409,24 @@ impl PbrRenderer {
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniform));
 
+        // Update 2-Cascade PCF Shadow Matrices centered around player/camera focus
+        let cam_fwd = (camera.target - eye).normalize_or_zero();
+        let focus = if self.car_shadow_pos.y > -500.0 {
+            self.car_shadow_pos
+        } else {
+            camera.target
+        };
+        let key_dir = Vec3::new(0.36, 0.86, 0.36).normalize();
+        self.shadow_system
+            .update_cascades(&self.queue, focus, cam_fwd, key_dir);
+        self.lighting_uniforms.shadow_vp_near = self.shadow_system.light_vp[0].to_cols_array_2d();
+        self.lighting_uniforms.shadow_vp_far = self.shadow_system.light_vp[1].to_cols_array_2d();
+        self.queue.write_buffer(
+            &self.lighting_buffer,
+            0,
+            bytemuck::bytes_of(&self.lighting_uniforms),
+        );
+
         let inv_sw = 1.0 / (self.post_targets.scene_w.max(1) as f32);
         let inv_sh = 1.0 / (self.post_targets.scene_h.max(1) as f32);
         self.queue.write_buffer(
@@ -1283,6 +1454,40 @@ impl PbrRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Spielcade Engine v2 HDR Frame Encoder"),
             });
+
+        // PASS 0: 2-Cascade Directional Shadow Map Depth Pass (Near 0..42m | Far 42..165m)
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Spielcade 2-Cascade CSM Pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_system.atlas_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.shadow_system.pipeline);
+            let cs = SHADOW_CASCADE_SIZE as f32;
+            for cascade in 0..2usize {
+                pass.set_viewport((cascade as f32) * cs, 0.0, cs, cs, 0.0, 1.0);
+                pass.set_bind_group(0, &self.shadow_system.cascade_bgs[cascade], &[]);
+                for obj in &self.objects {
+                    if !obj.visible || !obj.casts_shadow {
+                        continue;
+                    }
+                    let mesh = &self.meshes[obj.mesh_idx];
+                    pass.set_bind_group(1, &obj.bind_group, &[]);
+                    pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                    pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                }
+            }
+        }
 
         // PASS 1: Opaque Textured PBR -> Early-Z Skybox -> Additive HDR VFX -> Offscreen HDR Target
         {
@@ -1316,6 +1521,7 @@ impl PbrRenderer {
             // 1a. Draw all opaque textured PBR meshes first to populate depth buffer for Early-Z!
             pass.set_pipeline(&self.pbr_pipeline);
             pass.set_bind_group(0, &self.frame_bind_group, &[]);
+            pass.set_bind_group(3, &self.lighting_bind_group, &[]);
             for obj in &self.objects {
                 if !obj.visible {
                     continue;
