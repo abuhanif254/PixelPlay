@@ -394,36 +394,64 @@ impl CyberCanyonTrack {
 
             for i in seg_start..=seg_end {
                 let s = self.samples[i % TRACK_SEGMENTS];
-                // Exact integer-harmonic periodic angle guarantees seamless join at i=0 / i=TRACK_SEGMENTS
-                let a = ((i % TRACK_SEGMENTS) as f32 / TRACK_SEGMENTS as f32) * std::f32::consts::TAU;
+                let seg_mod = i % TRACK_SEGMENTS;
+                let a = (seg_mod as f32 / TRACK_SEGMENTS as f32) * std::f32::consts::TAU;
                 let phase = if side > 0.0 { 1.7 } else { 0.0 };
-                let macro_ridge = (a * 5.0 + phase).sin() * 12.0 + (a * 11.0 - phase).cos() * 7.0;
-                let crag = (a * 19.0 + phase).sin() * 2.4 + (a * 31.0 - phase).cos() * 1.4;
+                let macro_ridge = (a * 5.0 + phase).sin() * 18.0 + (a * 11.0 - phase).cos() * 11.0;
+                let crag = (a * 19.0 + phase).sin() * 2.8 + (a * 31.0 - phase).cos() * 1.6;
                 let gorge = Self::bridge_gorge_open(i);
-                let base_peak = (48.0 + macro_ridge + crag * 0.6).clamp(26.0, 76.0);
-                // Plunge cliffs dramatically below bridge deck across the open suspension bridge gorge!
-                let height_peak = base_peak * (1.0 - gorge) - 16.0 * gorge;
-                let out_offset = ROAD_HALF_WIDTH + 1.4 + gorge * 14.0;
-                let inward_n = (-s.right * side + Vec3::Y * 0.28).normalize();
 
-                // Max outer offset stays <= 31.4m in tight canyon sections -> zero inner-corner cliff folding!
-                let drop = gorge * 26.0;
+                // Hug rock closer right near the concrete tunnel portal, open wide for scenic meadows everywhere else!
+                let near_tunnel = if seg_mod >= TUNNEL_SEG_START.saturating_sub(8)
+                    && seg_mod <= TUNNEL_SEG_END + 8
+                {
+                    1.0_f32
+                } else {
+                    0.0_f32
+                };
+                // Open right side on scenic overlooks/straightaways into gentle terraced foothills, soaring mountains behind!
+                let is_outer_side = side > 0.0;
+                let base_peak = if is_outer_side {
+                    (78.0 + macro_ridge + crag * 0.8).clamp(44.0, 128.0)
+                } else {
+                    (52.0 + macro_ridge * 0.75 + crag * 0.6).clamp(24.0, 86.0)
+                };
+                let height_peak = base_peak * (1.0 - gorge) - 18.0 * gorge;
+                // Keep inner-curve lateral extent strictly <= 31.5m so hairpins NEVER fold, while outer peaks soar wide!
+                let start_off = if near_tunnel > 0.5 {
+                    ROAD_HALF_WIDTH + 2.2
+                } else if is_outer_side {
+                    ROAD_HALF_WIDTH + 18.5 + gorge * 14.0
+                } else {
+                    ROAD_HALF_WIDTH + 12.5 + gorge * 12.0
+                };
+                let span_mul = if is_outer_side { 2.45 } else { 0.92 };
+                let drop = gorge * 28.0;
+
+                // Tiered alpine foothills -> steep granite mountain face -> sunlit ridge crest
                 let profile: [(f32, f32, f32); 7] = [
-                    (out_offset, -3.5 - drop, 0.25),
-                    (out_offset + 1.4 + crag.abs() * 0.14, 5.5 + crag * 0.25 - drop, 0.52),
-                    (out_offset + 3.4 + crag * 0.20, 14.5 + macro_ridge * 0.18 - drop * 1.1, 0.68),
-                    (out_offset + 6.2 - crag * 0.18, 24.5 + macro_ridge * 0.30 - drop * 1.3, 0.78),
-                    (out_offset + 10.2 + crag * 0.22, height_peak * 0.68, 0.88),
-                    (out_offset + 14.5 - crag * 0.18, height_peak * 0.90, 0.95),
-                    (out_offset + 18.2, height_peak, 1.0),
+                    (start_off, -2.5 - drop, 0.68),
+                    (start_off + 3.2 * span_mul, 4.5 + crag * 0.35 - drop, 0.78),
+                    (start_off + 6.4 * span_mul, 16.5 + macro_ridge * 0.22 - drop * 1.1, 0.84),
+                    (start_off + 10.2 * span_mul, 32.0 + macro_ridge * 0.36 - drop * 1.2, 0.90),
+                    (start_off + 14.2 * span_mul, height_peak * 0.70, 0.94),
+                    (start_off + 17.5 * span_mul, height_peak * 0.92, 0.98),
+                    (start_off + 20.5 * span_mul, height_peak, 1.0),
                 ];
 
-                for &(lat_dist, h, ao) in &profile {
+                // Compute authentic per-tier slope normal so Mode 8.0 blends green meadow on ledges & rock on faces!
+                for t_idx in 0..tiers {
+                    let (lat_dist, h, ao) = profile[t_idx];
                     let pos = s.pos + s.right * (side * lat_dist) + Vec3::Y * h;
+                    let (l_prev, h_prev, _) = profile[t_idx.saturating_sub(1)];
+                    let (l_next, h_next, _) = profile[(t_idx + 1).min(tiers - 1)];
+                    let dl = (l_next - l_prev).max(0.5);
+                    let dh = h_next - h_prev;
+                    let slope_n = (-s.right * (side * dh) + Vec3::Y * dl).normalize_or_zero();
                     vertices.push(PbrVertex::new(
                         pos.to_array(),
-                        inward_n.to_array(),
-                        [h * 0.04, s.s_meters * 0.04],
+                        slope_n.to_array(),
+                        [lat_dist * 0.032, s.s_meters * 0.032],
                         ao,
                     ));
                 }
@@ -438,16 +466,174 @@ impl CyberCanyonTrack {
                     let d = r1 + t;
                     let e = r1 + t + 1;
                     if side > 0.0 {
-                        // Right canyon wall: inward normal is -right = up x forward
                         indices.extend_from_slice(&[a, b, d, b, e, d]);
                     } else {
-                        // Left canyon wall: inward normal is +right = forward x up
                         indices.extend_from_slice(&[a, d, b, b, d, e]);
                     }
                 }
             }
         }
 
+        let mut mesh = MeshData { vertices, indices };
+        mesh.compute_tangents();
+        mesh
+    }
+
+    /// 16 frustum-culled sunlit rolling green meadow & grassy roadside field verges flanking the highway.
+    pub fn build_meadow_fields_chunks(&self) -> Vec<MeshData> {
+        (0..TRACK_CHUNKS)
+            .map(|c| {
+                let seg_start = (c * TRACK_SEGMENTS) / TRACK_CHUNKS;
+                let seg_end = ((c + 1) * TRACK_SEGMENTS) / TRACK_CHUNKS;
+                let count = seg_end - seg_start;
+                let mut vertices = Vec::new();
+                let mut indices = Vec::new();
+
+                for &side in &[-1.0_f32, 1.0_f32] {
+                    let base_v = vertices.len() as u32;
+                    let cols = 4usize;
+                    for i in seg_start..=seg_end {
+                        let s = self.samples[i % TRACK_SEGMENTS];
+                        let a = ((i % TRACK_SEGMENTS) as f32 / TRACK_SEGMENTS as f32) * std::f32::consts::TAU;
+                        let gorge = Self::bridge_gorge_open(i);
+                        let hill = (a * 7.0 + side * 1.1).sin() * 1.6 + (a * 13.0).cos() * 0.8;
+                        let outer_ext = if side > 0.0 { 22.0 } else { 16.5 };
+                        let strips: [(f32, f32, f32); 4] = [
+                            (ROAD_HALF_WIDTH + 0.35, -0.18 - gorge * 18.0, 0.72),
+                            (ROAD_HALF_WIDTH + 5.5, 0.15 + hill * 0.25 - gorge * 24.0, 0.90),
+                            (ROAD_HALF_WIDTH + outer_ext * 0.65, 1.4 + hill * 0.65 - gorge * 28.0, 0.96),
+                            (ROAD_HALF_WIDTH + outer_ext, 3.8 + hill - gorge * 30.0, 1.0),
+                        ];
+                        for &(lat, dy, ao) in &strips {
+                            let pos = s.pos + s.right * (side * lat) + Vec3::Y * dy;
+                            let n = (Vec3::Y - s.right * (side * 0.12)).normalize();
+                            vertices.push(PbrVertex::new(
+                                pos.to_array(),
+                                n.to_array(),
+                                [lat * 0.085, s.s_meters * 0.085],
+                                ao,
+                            ));
+                        }
+                    }
+
+                    for local_i in 0..count {
+                        let r0 = base_v + (local_i * cols) as u32;
+                        let r1 = base_v + ((local_i + 1) * cols) as u32;
+                        for k in 0..(cols - 1) as u32 {
+                            let a = r0 + k;
+                            let b = r0 + k + 1;
+                            let d = r1 + k;
+                            let e = r1 + k + 1;
+                            if side > 0.0 {
+                                indices.extend_from_slice(&[a, b, d, b, e, d]);
+                            } else {
+                                indices.extend_from_slice(&[a, d, b, b, d, e]);
+                            }
+                        }
+                    }
+                }
+                let mut mesh = MeshData { vertices, indices };
+                mesh.compute_tangents();
+                mesh
+            })
+            .collect()
+    }
+
+    /// Vast sunlit rolling alpine valley green pasture spanning the entire circuit interior & outer plains.
+    pub fn build_valley_floor_mesh(&self) -> MeshData {
+        let grid = 36usize;
+        let extent = 640.0_f32;
+        let mut vertices = Vec::with_capacity((grid + 1) * (grid + 1));
+        let mut indices = Vec::with_capacity(grid * grid * 6);
+
+        for iz in 0..=grid {
+            let vz = iz as f32 / grid as f32;
+            let z = (vz * 2.0 - 1.0) * extent;
+            for ix in 0..=grid {
+                let vx = ix as f32 / grid as f32;
+                let x = (vx * 2.0 - 1.0) * extent;
+                // Gentle rolling sunlit valley fields sitting safely below road level (-18m.. -6m)
+                let dist_center = (x * x + z * z).sqrt();
+                let gentle_hills = (x * 0.011).sin() * (z * 0.013).cos() * 7.5
+                    + ((x + z) * 0.022).sin() * 3.2;
+                // Keep valley floor nicely depressed beneath road & suspension bridge gorge
+                let ring_trough = (-((dist_center - 260.0) / 115.0).powi(2)).exp();
+                let y = -18.5 + gentle_hills * (1.0 - ring_trough * 0.65) - ring_trough * 12.0;
+                vertices.push(PbrVertex::new(
+                    [x, y, z],
+                    [0.0, 1.0, 0.0],
+                    [x * 0.045, z * 0.045],
+                    0.92,
+                ));
+            }
+        }
+        let stride = (grid + 1) as u32;
+        for iz in 0..grid as u32 {
+            for ix in 0..grid as u32 {
+                let a = iz * stride + ix;
+                let b = a + 1;
+                let d = a + stride;
+                let e = d + 1;
+                indices.extend_from_slice(&[a, d, b, b, d, e]);
+            }
+        }
+        let mut mesh = MeshData { vertices, indices };
+        mesh.compute_tangents();
+        mesh
+    }
+
+    /// Majestic 360-degree panoramic distant alpine mountain range encircling the valley horizon!
+    pub fn build_distant_mountains_mesh(&self) -> MeshData {
+        let segs = 72usize;
+        let rings = 4usize;
+        let mut vertices = Vec::with_capacity((segs + 1) * rings);
+        let mut indices = Vec::with_capacity(segs * (rings - 1) * 6);
+
+        for i in 0..=segs {
+            let a = (i as f32 / segs as f32) * std::f32::consts::TAU;
+            let ca = a.cos();
+            let sa = a.sin();
+            let peak_h = 135.0
+                + (a * 3.0 + 0.4).sin() * 58.0
+                + (a * 7.0 - 0.8).cos() * 42.0
+                + (a * 13.0 + 1.2).sin() * 24.0;
+            let peak_h = peak_h.clamp(78.0, 265.0);
+            let r_base = 445.0 + (a * 4.0).sin() * 45.0;
+
+            let profile = [
+                (r_base, -26.0, 0.62),
+                (r_base + 55.0, peak_h * 0.46, 0.80),
+                (r_base + 125.0, peak_h, 1.0),
+                (r_base + 215.0, peak_h * 0.25, 0.72),
+            ];
+            for r_i in 0..rings {
+                let (rad, h, ao) = profile[r_i];
+                let pos = Vec3::new(ca * rad, h, sa * rad);
+                let (r_p, h_p, _) = profile[r_i.saturating_sub(1)];
+                let (r_n, h_n, _) = profile[(r_i + 1).min(rings - 1)];
+                let dr = (r_n - r_p).max(1.0);
+                let dh = h_n - h_p;
+                let inward = Vec3::new(-ca, 0.0, -sa);
+                let n = (inward * dh + Vec3::Y * dr).normalize_or_zero();
+                vertices.push(PbrVertex::new(
+                    pos.to_array(),
+                    n.to_array(),
+                    [a * 14.0, h * 0.018],
+                    ao,
+                ));
+            }
+        }
+        for i in 0..segs as u32 {
+            let r0 = i * (rings as u32);
+            let r1 = (i + 1) * (rings as u32);
+            for k in 0..(rings - 1) as u32 {
+                let a = r0 + k;
+                let b = r0 + k + 1;
+                let d = r1 + k;
+                let e = r1 + k + 1;
+                indices.extend_from_slice(&[a, b, d, b, e, d]);
+            }
+        }
         let mut mesh = MeshData { vertices, indices };
         mesh.compute_tangents();
         mesh
@@ -538,14 +724,13 @@ impl CyberCanyonTrack {
             .collect()
     }
 
-    /// Merged structural dark-titanium overhead gantries and megastructure spires framing the canyon.
+    /// Merged structural architectural overhead sector timing gantries (plain monolith blocks replaced by Blender 3D villas & towers!).
     pub fn build_gantry_structures_mesh(&self) -> MeshData {
         let mut combined = MeshData::default();
-        let pillar = build_monolith_box(0.55, 6.4, 0.75);
-        let crossbar = build_monolith_box(ROAD_HALF_WIDTH + 1.4, 0.55, 0.9);
-        let spire = build_monolith_box(4.8, 36.0, 4.8);
+        let pillar = build_monolith_box(0.50, 6.4, 0.70);
+        let crossbar = build_monolith_box(ROAD_HALF_WIDTH + 1.4, 0.52, 0.85);
 
-        // Overhead cyber gantries at open-air checkpoint sectors (skipped inside tunnel & bridge!)
+        // Overhead motorsport gantries at open-air checkpoint sectors (skipped inside tunnel & bridge!)
         for &seg in &self.checkpoint_segments {
             if (TUNNEL_SEG_START..=TUNNEL_SEG_END).contains(&seg)
                 || (BRIDGE_SEG_START..=BRIDGE_SEG_END).contains(&seg)
@@ -563,20 +748,143 @@ impl CyberCanyonTrack {
             combined.push_transformed(&crossbar, top_m);
         }
 
-        // Distant dramatic brutalist cyber-monolith skyline towers perched along canyon rims (clear of bridge gorge!)
-        for i in (0..TRACK_SEGMENTS).step_by(18) {
-            if (BRIDGE_SEG_START.saturating_sub(12)..=BRIDGE_SEG_END + 12).contains(&i) {
+        combined
+    }
+
+    /// Fallback meshes for scenic Blender 5.3 buildings & pine trees (hot-swapped live by `canyon_props.glb`!).
+    pub fn build_coastal_villa_fallback_mesh() -> MeshData {
+        let mut m = MeshData::default();
+        m.push_transformed(&build_monolith_box(8.5, 2.2, 6.0), Mat4::from_translation(Vec3::new(0.0, 2.2, 0.0)));
+        m.push_transformed(&build_monolith_box(7.2, 2.0, 5.0), Mat4::from_translation(Vec3::new(0.8, 6.2, -0.5)));
+        m
+    }
+
+    pub fn build_modern_tower_fallback_mesh() -> MeshData {
+        let mut m = MeshData::default();
+        m.push_transformed(&build_monolith_box(7.5, 4.0, 7.5), Mat4::from_translation(Vec3::new(0.0, 4.0, 0.0)));
+        m.push_transformed(&build_monolith_box(6.0, 18.0, 6.0), Mat4::from_translation(Vec3::new(0.0, 24.0, 0.0)));
+        m
+    }
+
+    pub fn build_pit_grandstand_fallback_mesh() -> MeshData {
+        let mut m = MeshData::default();
+        m.push_transformed(&build_monolith_box(6.0, 4.2, 16.0), Mat4::from_translation(Vec3::new(0.0, 4.2, 0.0)));
+        m
+    }
+
+    pub fn build_pine_tree_fallback_mesh() -> MeshData {
+        let mut m = MeshData::default();
+        m.push_transformed(&build_cylinder(0.32, 4.2, 6, false), Mat4::from_translation(Vec3::new(0.0, 2.0, 0.0)));
+        m.push_transformed(&build_cylinder(2.2, 8.5, 7, false), Mat4::from_translation(Vec3::new(0.0, 7.8, 0.0)));
+        m
+    }
+
+    /// 22 modern luxury Coastal_Villa hillside residences overlooking the meadows, highway & gorge!
+    pub fn coastal_villa_instances(&self) -> Vec<(Mat4, [f32; 4])> {
+        let mut out = Vec::new();
+        for i in (14..TRACK_SEGMENTS).step_by(16) {
+            if (TUNNEL_SEG_START.saturating_sub(6)..=TUNNEL_SEG_END + 6).contains(&i)
+                || (BRIDGE_SEG_START.saturating_sub(6)..=BRIDGE_SEG_END + 6).contains(&i)
+                || i < 12
+                || i > TRACK_SEGMENTS - 14
+            {
                 continue;
             }
             let s = self.samples[i];
-            let side = if (i / 18) % 2 == 0 { 1.0 } else { -1.0 };
-            let tower_pos = s.pos + s.right * (side * (ROAD_HALF_WIDTH + 24.0)) + Vec3::Y * 32.0;
-            let rot = Quat::from_rotation_y((i as f32) * 0.35);
-            let scale = Vec3::new(1.0, 0.8 + ((i % 5) as f32) * 0.25, 1.0);
-            combined.push_transformed(&spire, Mat4::from_scale_rotation_translation(scale, rot, tower_pos));
+            let side = if (i / 16) % 2 == 0 { 1.0 } else { -1.0 };
+            let offset = ROAD_HALF_WIDTH + if side > 0.0 { 22.0 } else { 18.5 };
+            let elev = if side > 0.0 { 4.2 } else { 2.6 };
+            let pos = s.pos + s.right * (side * offset) + Vec3::Y * elev;
+            // Face the villa terrace smoothly toward the scenic highway
+            let face_dir = (-s.right * side).normalize_or_zero();
+            let yaw = face_dir.x.atan2(face_dir.z);
+            let scale = 0.88 + ((i % 5) as f32) * 0.08;
+            let tint = match i % 3 {
+                0 => [0.98, 0.95, 0.90, 0.0], // Warm Mediterranean limestone
+                1 => [0.92, 0.94, 0.96, 0.0], // Crisp architectural concrete
+                _ => [0.95, 0.91, 0.85, 0.0], // Sunlit travertine
+            };
+            out.push((
+                Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_y(yaw), pos),
+                tint,
+            ));
         }
+        out
+    }
 
-        combined
+    /// 12 stepped Modern_Tower luxury coastal resort glass towers along the high panoramic ridges!
+    pub fn modern_tower_instances(&self) -> Vec<(Mat4, [f32; 4])> {
+        let mut out = Vec::new();
+        for i in (24..TRACK_SEGMENTS).step_by(28) {
+            if (BRIDGE_SEG_START.saturating_sub(10)..=BRIDGE_SEG_END + 10).contains(&i)
+                || (TUNNEL_SEG_START..=TUNNEL_SEG_END).contains(&i)
+            {
+                continue;
+            }
+            let s = self.samples[i];
+            // Place tall skyline resort towers along the spacious outer mountain terrace
+            let pos = s.pos + s.right * (ROAD_HALF_WIDTH + 34.0) + Vec3::Y * 9.5;
+            let yaw = (-s.right.x).atan2(-s.right.z) + ((i % 3) as f32 - 1.0) * 0.18;
+            let sy = 0.85 + ((i % 4) as f32) * 0.18;
+            let sxz = 0.92 + ((i % 3) as f32) * 0.10;
+            out.push((
+                Mat4::from_scale_rotation_translation(Vec3::new(sxz, sy, sxz), Quat::from_rotation_y(yaw), pos),
+                [0.94, 0.95, 0.98, 0.0],
+            ));
+        }
+        out
+    }
+
+    /// 2 motorsport Pit_Grandstand & Race Control pavilions flanking the Start/Finish straight!
+    pub fn pit_grandstand_instances(&self) -> Vec<(Mat4, [f32; 4])> {
+        let mut out = Vec::new();
+        for &(seg, side) in &[(2usize, 1.0_f32), (353usize, -1.0_f32)] {
+            let s = self.samples[seg];
+            let pos = s.pos + s.right * (side * (ROAD_HALF_WIDTH + 10.5)) + Vec3::Y * 0.3;
+            let mut rot = Self::sample_basis(&s);
+            if side < 0.0 {
+                rot *= Mat4::from_rotation_y(std::f32::consts::PI);
+            }
+            out.push((Mat4::from_translation(pos) * rot, [0.96, 0.96, 0.98, 0.0]));
+        }
+        out
+    }
+
+    /// 160+ lush organic Alpine Pine_Tree instances lining the sunlit green fields, verges & villa gardens!
+    pub fn pine_tree_instances(&self) -> Vec<(Mat4, [f32; 4])> {
+        let mut out = Vec::with_capacity(180);
+        for i in (0..TRACK_SEGMENTS).step_by(3) {
+            if (TUNNEL_SEG_START.saturating_sub(3)..=TUNNEL_SEG_END + 3).contains(&i)
+                || (BRIDGE_SEG_START.saturating_sub(4)..=BRIDGE_SEG_END + 4).contains(&i)
+            {
+                continue;
+            }
+            let s = self.samples[i];
+            let h1 = ((i as f32) * 12.9898).sin() * 43758.5453;
+            let r1 = h1.fract().abs();
+            let h2 = ((i as f32) * 78.233 + 1.7).sin() * 24634.6345;
+            let r2 = h2.fract().abs();
+
+            // Place lush evergreen trees on alternating & dual sides across the green roadside fields!
+            for &side in &[-1.0_f32, 1.0_f32] {
+                if side < 0.0 && (i % 6 == 0) {
+                    continue;
+                }
+                let jitter = if side > 0.0 { r1 } else { r2 };
+                let lat = ROAD_HALF_WIDTH + 3.6 + jitter * if side > 0.0 { 16.5 } else { 10.5 };
+                let dy = 0.1 + ((lat - ROAD_HALF_WIDTH) * 0.14).min(3.5);
+                let pos = s.pos + s.right * (side * lat) + Vec3::Y * dy;
+                let scale = 0.72 + jitter * 0.74;
+                let yaw = jitter * std::f32::consts::TAU;
+                // Natural subtle evergreen hue variety (deep spruce to sunlit alpine pine!)
+                let tint = [0.85 + jitter * 0.25, 0.92 + (1.0 - jitter) * 0.18, 0.82 + jitter * 0.18, 0.0];
+                out.push((
+                    Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_y(yaw), pos),
+                    tint,
+                ));
+            }
+        }
+        out
     }
 
     /// Cantilevered steel box-girder suspension bridge deck skirting beneath the open gorge span.

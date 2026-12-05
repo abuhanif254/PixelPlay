@@ -123,39 +123,37 @@ fn fs_bake_env_face(in: FullscreenOut) -> @location(0) vec4<f32> {
     let sun_dot = max(dot(dir, key_dir), 0.0);
     let sun_side = clamp(dot(dir.xz, normalize(key_dir.xz)) * 0.5 + 0.5, 0.0, 1.0);
 
-    // Rich Golden-Hour Sunset under Storm Clouds HDR Environment (drives automotive clearcoat + wet puddle reflections!)
-    let zenith = vec3<f32>(0.045, 0.088, 0.22);
-    let mid_sky = mix(vec3<f32>(0.14, 0.21, 0.36), vec3<f32>(0.38, 0.24, 0.22), sun_side);
-    let horizon_canyon = mix(vec3<f32>(0.24, 0.32, 0.46), vec3<f32>(1.15, 0.50, 0.20), pow(sun_side, 1.4));
-    let ground = vec3<f32>(0.032, 0.036, 0.048);
+    // Radiant Golden-Hour Coastal-Alpine HDR Environment (crisp daylight automotive clearcoat & glass reflections!)
+    let zenith = vec3<f32>(0.11, 0.26, 0.58);
+    let mid_sky = mix(vec3<f32>(0.28, 0.46, 0.74), vec3<f32>(0.68, 0.48, 0.42), sun_side);
+    let horizon_canyon = mix(vec3<f32>(0.46, 0.58, 0.74), vec3<f32>(1.35, 0.74, 0.36), pow(sun_side, 1.3));
+    let ground = vec3<f32>(0.11, 0.14, 0.11); // Subtle green-earth bounce under car fenders!
 
     var col = mix(ground, horizon_canyon, smoothstep(-0.22, 0.06, elev));
     col = mix(col, mid_sky, smoothstep(0.02, 0.40, elev));
     col = mix(col, zenith, smoothstep(0.36, 0.92, elev));
 
-    // Bright cloud breaks & warm sunset-lit storm cloud bellies for crisp car paint reflections
+    // Bright sunlit cumulus clouds for vivid car clearcoat & building curtain-wall glass reflections
     if (dir.y > 0.0) {
         let uv_c = dir.xz / (dir.y + 0.28);
         let n1 = noise_env(uv_c * 1.8) * 0.6 + noise_env(uv_c * 4.2) * 0.4;
-        let cloud_lit = smoothstep(0.35, 0.82, n1) * smoothstep(0.0, 0.26, dir.y);
-        let cloud_tint = mix(vec3<f32>(0.42, 0.52, 0.72), vec3<f32>(1.05, 0.58, 0.28), sun_side);
-        col = mix(col, cloud_tint, cloud_lit * 0.52);
+        let cloud_lit = smoothstep(0.38, 0.84, n1) * smoothstep(0.0, 0.24, dir.y);
+        let cloud_tint = mix(vec3<f32>(0.92, 0.90, 0.88), vec3<f32>(1.35, 0.86, 0.48), sun_side);
+        col = mix(col, cloud_tint, cloud_lit * 0.55);
     }
 
     // Primary HDR Golden-Hour Sun specular source matching directional CSM key light (0.52, 0.56, 0.64)
-    col = col + vec3<f32>(4.2, 2.8, 1.45) * pow(sun_dot, 36.0);
-    col = col + vec3<f32>(1.15, 0.62, 0.26) * pow(sun_dot, 5.0) * 0.55;
+    col = col + vec3<f32>(4.8, 3.4, 1.85) * pow(sun_dot, 36.0);
+    col = col + vec3<f32>(1.25, 0.74, 0.34) * pow(sun_dot, 5.0) * 0.55;
 
-    // Subtle warm highway overhead sodium lamp specular streaks reflected across curved clearcoat & puddles
-    let strip_band = smoothstep(0.08, 0.50, dir.y) * (1.0 - smoothstep(0.68, 0.92, dir.y));
-    let lamp_wave = pow(max(0.0, cos(dir.z * 9.0 - dir.x * 11.0)), 18.0);
-    let sky_break = pow(max(0.0, sin(dir.z * 11.0 + dir.x * 6.0)), 14.0);
-    col = col + vec3<f32>(1.0, 0.76, 0.42) * lamp_wave * strip_band * 1.35;
-    col = col + mix(vec3<f32>(0.72, 0.84, 1.0), accent, 0.15) * sky_break * strip_band * 0.95;
+    // Subtle bright overhead sky breaks reflected cleanly across curved automotive bodywork
+    let strip_band = smoothstep(0.10, 0.52, dir.y) * (1.0 - smoothstep(0.68, 0.92, dir.y));
+    let sky_break = pow(max(0.0, sin(dir.z * 9.0 + dir.x * 5.0)), 14.0);
+    col = col + mix(vec3<f32>(0.92, 0.95, 1.0), accent, 0.08) * sky_break * strip_band * 0.85;
 
     // Warm golden horizon reflection band
-    let horiz = exp(-abs(dir.y) * 8.5);
-    col = col + horizon_canyon * horiz * 0.55;
+    let horiz = exp(-abs(dir.y) * 8.0);
+    col = col + horizon_canyon * horiz * 0.48;
 
     return vec4<f32>(max(col, vec3<f32>(0.0)), 1.0);
 }

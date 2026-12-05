@@ -885,7 +885,159 @@ def build_canyon_props(preview_dir=None):
     bollard = create_revolved_y("Bollard_Dynamic", bol_prof, segs=14)
     finalize_obj(bollard, mat=mat_bollard, smooth=True)
 
-    # 5. Embedded Tunnel_Arch_COL collider
+    # 5. Architectural Coastal_Villa (Modern Luxury Hillside Villa — deep plinth never floats on slopes!)
+    mat_arch = make_pbr_mat("arch_concrete_glass", (0.76, 0.74, 0.70), metallic=0.14, roughness=0.45)
+    mat_foliage = make_pbr_mat("pine_foliage", (0.14, 0.30, 0.12), metallic=0.02, roughness=0.78)
+
+    villa = [
+        # Deep retaining stone plinth plunging -6m into mountain slope
+        create_box("v_plinth", (18.4, 7.2, 13.4), (0.0, -2.8, 0.0)),
+        # Ground floor cantilevered terrace deck + perimeter balustrade beams
+        create_box("v_deck1", (19.6, 0.55, 14.8), (0.0, 1.05, 0.5)),
+        create_box("v_rail_f", (19.4, 0.95, 0.16), (0.0, 1.75, 7.6)),
+        # Ground floor glass pavilion core + structural stone side walls
+        create_box("v_core1", (14.4, 3.6, 9.6), (-0.8, 3.1, -0.8)),
+        create_box("v_wall_l", (1.2, 4.0, 11.4), (-8.4, 3.3, -0.4)),
+        create_box("v_wall_r", (1.2, 4.0, 8.2), (7.6, 3.3, -1.8)),
+        # 2nd floor cantilevered slab + offset luxury upper suite
+        create_box("v_slab2", (18.8, 0.62, 13.6), (0.6, 5.2, -0.2)),
+        create_box("v_core2", (13.6, 3.4, 8.8), (1.4, 7.2, -1.0)),
+        create_box("v_col_fr", (0.48, 3.9, 0.48), (8.6, 3.2, 5.4)),
+        create_box("v_col_fl", (0.48, 3.9, 0.48), (-7.8, 3.2, 5.4)),
+        # Sweeping overhang roof slab + rooftop architectural timber pergola rafters
+        create_box("v_roof", (16.8, 0.55, 11.8), (1.2, 9.2, -0.6)),
+        create_box("v_perg1", (0.35, 0.30, 6.2), (-5.8, 9.25, 2.2)),
+        create_box("v_perg2", (0.35, 0.30, 6.2), (-4.0, 9.25, 2.2)),
+        create_box("v_perg3", (0.35, 0.30, 6.2), (-2.2, 9.25, 2.2)),
+    ]
+    join_parts(villa, "Coastal_Villa", mat=mat_arch, smooth=False, bevel=0.0)
+
+    # 6. Architectural Modern_Tower (Stepped Glass-Curtain Coastal/Alpine Resort Tower — 48m tall!)
+    tower = [
+        # Deep sloped foundation plinth (-12m..0m)
+        create_box("mt_base", (17.5, 12.5, 17.5), (0.0, -6.2, 0.0)),
+        # Wide double-height glass lobby podium + perimeter columns
+        create_box("mt_podium", (16.2, 7.6, 16.2), (0.0, 3.8, 0.0)),
+        create_box("mt_pod_cap", (17.2, 0.75, 17.2), (0.0, 7.9, 0.0)),
+        # Main recessed glass-curtain core shaft (lower + upper setback)
+        create_box("mt_shaft1", (12.6, 20.0, 12.6), (0.0, 18.2, 0.0)),
+        create_box("mt_shaft2", (9.6, 14.5, 9.6), (-0.8, 35.4, -0.6)),
+        # Protruding vertical architectural concrete shear fins
+        create_box("mt_fin_l", (1.2, 34.0, 3.2), (-6.6, 24.5, 0.0)),
+        create_box("mt_fin_r", (1.2, 26.0, 3.2), (6.6, 20.5, 0.0)),
+        # Rooftop observation crown slab + spire mast
+        create_box("mt_crown", (11.2, 0.9, 11.2), (-0.8, 43.0, -0.6)),
+        create_box("mt_pent", (6.2, 3.4, 6.2), (-1.0, 45.1, -0.8), taper_top=0.72),
+        create_beam("mt_spire", (-1.0, 46.8, -0.8), (-1.0, 54.5, -0.8), 0.24, 0.24, 5),
+    ]
+    # Crisp horizontal cantilevered floor-slab balconies every ~4.6m
+    for fl in range(6):
+        fy = 12.2 + fl * 4.6
+        fw = 13.8 if fl < 4 else 10.8
+        fx = 0.0 if fl < 4 else -0.8
+        fz = 0.0 if fl < 4 else -0.6
+        tower.append(create_box(f"mt_ledge_{fl}", (fw, 0.55, fw), (fx, fy, fz)))
+    join_parts(tower, "Modern_Tower", mat=mat_arch, smooth=False, bevel=0.0)
+
+    # 7. Motorsport Pit_Grandstand & Race Control Timing Tower (placed at Start/Finish straight!)
+    grandstand = [
+        # Foundation plinth + concrete front paddock wall
+        create_box("gs_plinth", (13.0, 5.0, 34.0), (0.0, -2.4, 0.0)),
+        create_box("gs_front", (1.2, 2.2, 33.4), (-5.6, 1.1, 0.0)),
+        create_box("gs_back", (1.4, 9.8, 33.4), (5.6, 4.9, 0.0)),
+        # Cantilevered sloped stadium roof canopy
+        create_box("gs_roof", (13.4, 0.65, 34.2), (-0.4, 11.2, 0.0), rot_deg_xyz=(0, 0, -10)),
+        # Adjacent 3-story glass Race Control Timing Tower at end of grandstand
+        create_box("gs_tower", (7.8, 14.5, 8.2), (1.0, 7.25, 20.6)),
+        create_box("gs_t_deck", (9.4, 0.55, 9.8), (0.8, 10.6, 20.6)),
+        create_box("gs_t_roof", (9.8, 0.65, 10.2), (0.8, 14.8, 20.6)),
+    ]
+    # 5 stepped spectator seating tiers
+    for t in range(5):
+        tx = -4.2 + t * 2.0
+        ty = 1.6 + t * 1.15
+        grandstand.append(create_box(f"gs_tier_{t}", (2.1, 1.1, 32.8), (tx, ty, 0.0)))
+    # 5 structural cantilevered roof support ribs
+    for r in range(5):
+        rz = -14.0 + r * 7.0
+        grandstand.append(create_beam(f"gs_rib_{r}", (5.2, 9.6, rz), (-6.4, 12.2, rz), 0.34, 0.34, 4))
+    join_parts(grandstand, "Pit_Grandstand", mat=mat_arch, smooth=False, bevel=0.0)
+
+    # 8. Sculpted Organic Alpine Pine_Tree (layered ragged conifer boughs + UV height tags for Mode 9.0!)
+    bm_tree = bmesh.new()
+    # Tapered cedar bark trunk plunging -1.8m into sloped ground (never floats on hillsides!)
+    trunk_segs = 7
+    trunk_rings = []
+    for y_t, rad in ((-1.8, 0.44), (0.0, 0.38), (2.5, 0.28), (5.2, 0.16)):
+        ring = []
+        for k in range(trunk_segs):
+            ang = (k / trunk_segs) * math.tau
+            ring.append(bm_tree.verts.new(sp(math.cos(ang) * rad, y_t, math.sin(ang) * rad)))
+        trunk_rings.append(ring)
+    for r_i in range(len(trunk_rings) - 1):
+        for k in range(trunk_segs):
+            kn = (k + 1) % trunk_segs
+            bm_tree.faces.new((trunk_rings[r_i][k], trunk_rings[r_i][kn], trunk_rings[r_i + 1][kn], trunk_rings[r_i + 1][k]))
+
+    # 5 overlapping ruffled 10-point organic conifer bough tiers (alternating branch tips & notches!)
+    bough_tiers = [
+        (2.6, 5.4, 3.15, 0.45),
+        (4.5, 7.6, 2.65, 0.40),
+        (6.5, 9.8, 2.15, 0.35),
+        (8.6, 11.9, 1.55, 0.28),
+        (10.6, 14.4, 0.98, 0.04),
+    ]
+    bough_pts = 10
+    for idx_b, (y_bot, y_top, r_bot, r_top) in enumerate(bough_tiers):
+        phase = idx_b * 0.42
+        bot_ring = []
+        top_ring = []
+        for k in range(bough_pts):
+            ang = (k / bough_pts) * math.tau + phase
+            # Star-ruffled conifer branch edge silhouette (protruding boughs vs recessed gaps!)
+            ruffle = 1.16 if (k % 2 == 0) else 0.78
+            droop = -0.28 if (k % 2 == 0) else 0.06
+            bot_ring.append(bm_tree.verts.new(sp(math.cos(ang) * r_bot * ruffle, y_bot + droop, math.sin(ang) * r_bot * ruffle)))
+            if r_top > 0.08:
+                top_ring.append(bm_tree.verts.new(sp(math.cos(ang) * r_top, y_top, math.sin(ang) * r_top)))
+        if r_top > 0.08:
+            for k in range(bough_pts):
+                kn = (k + 1) % bough_pts
+                bm_tree.faces.new((bot_ring[k], bot_ring[kn], top_ring[kn], top_ring[k]))
+            # Subtle underside skirt closing bough tier cleanly
+            mid_v = bm_tree.verts.new(sp(0.0, y_bot + 0.35, 0.0))
+            for k in range(bough_pts):
+                kn = (k + 1) % bough_pts
+                bm_tree.faces.new((bot_ring[kn], bot_ring[k], mid_v))
+        else:
+            apex = bm_tree.verts.new(sp(0.0, y_top, 0.0))
+            for k in range(bough_pts):
+                kn = (k + 1) % bough_pts
+                bm_tree.faces.new((bot_ring[k], bot_ring[kn], apex))
+
+    bmesh.ops.recalc_face_normals(bm_tree, faces=bm_tree.faces)
+    bmesh.ops.triangulate(bm_tree, faces=bm_tree.faces)
+    uv_layer = bm_tree.loops.layers.uv.new("UVMap")
+    for f in bm_tree.faces:
+        # Blender Z == Spielcade Y height: tag trunk (< 2.3m or radius < 0.48m at low y) vs foliage crown (0.28..1.0)!
+        avg_z = sum(v.co.z for v in f.verts) / len(f.verts)
+        avg_r = sum(math.hypot(v.co.x, v.co.y) for v in f.verts) / len(f.verts)
+        is_trunk = avg_z < 2.25 or (avg_z < 5.0 and avg_r < 0.42)
+        for lp in f.loops:
+            v = lp.vert.co
+            u = (math.atan2(v.y, v.x) / math.tau + 0.5) * 2.0
+            vv = 0.08 if is_trunk else max(0.28, min(0.98, 0.28 + ((v.z - 2.2) / 12.2) * 0.70))
+            lp[uv_layer].uv = (u, vv)
+    tree_mesh = bpy.data.meshes.new("Pine_Tree")
+    bm_tree.to_mesh(tree_mesh)
+    bm_tree.free()
+    tree_obj = bpy.data.objects.new("Pine_Tree", tree_mesh)
+    bpy.context.collection.objects.link(tree_obj)
+    tree_obj.data.materials.append(mat_foliage)
+    for p in tree_obj.data.polygons:
+        p.use_smooth = False
+
+    # 9. Embedded Tunnel_Arch_COL collider
     col_parts = [
         create_box("tc_l", (2.2, 9.2, 5.10), (-hs, 4.3, 0.0)),
         create_box("tc_r", (2.2, 9.2, 5.10), (hs, 4.3, 0.0)),
@@ -899,16 +1051,20 @@ def build_canyon_props(preview_dir=None):
 
     if preview_dir:
         os.makedirs(preview_dir, exist_ok=True)
-        # Render Bridge_Pylon + Tunnel_Arch showcase cleanly spaced apart for inspection
+        # Render scenic buildings, pine trees, grandstand & bridge showcase cleanly spaced for visual audit!
         orig_locs = {o.name: o.location.copy() for o in bpy.data.objects}
-        bpy.data.objects["Tunnel_Arch"].location = sp(-22.0, 0.0, 0.0)
-        bpy.data.objects["Bridge_Pylon"].location = sp(18.0, 0.0, 0.0)
-        bpy.data.objects["Chevron_Sign"].location = sp(-2.5, 0.0, 14.0)
-        bpy.data.objects["Bollard_Dynamic"].location = sp(2.5, 0.45, 16.0)
+        bpy.data.objects["Tunnel_Arch"].location = sp(-46.0, 0.0, -18.0)
+        bpy.data.objects["Bridge_Pylon"].location = sp(42.0, 0.0, -24.0)
+        bpy.data.objects["Modern_Tower"].location = sp(-16.0, 0.0, -22.0)
+        bpy.data.objects["Coastal_Villa"].location = sp(-14.0, 0.0, 14.0)
+        bpy.data.objects["Pit_Grandstand"].location = sp(18.0, 0.0, 10.0)
+        bpy.data.objects["Pine_Tree"].location = sp(0.0, 0.0, 22.0)
+        bpy.data.objects["Chevron_Sign"].location = sp(-4.5, 0.0, 26.0)
+        bpy.data.objects["Bollard_Dynamic"].location = sp(4.5, 0.45, 26.0)
         render_studio_preview(
-            os.path.join(preview_dir, "canyon_props_showcase.png"),
-            cam_pos_sp=(0.0, 22.0, 84.0),
-            target_sp=(0.0, 16.0, 0.0),
+            os.path.join(preview_dir, "scenic_world_props_preview.png"),
+            cam_pos_sp=(0.0, 24.0, 88.0),
+            target_sp=(0.0, 14.0, 0.0),
             floor_y=0.0,
             assemble_wheels=False,
         )

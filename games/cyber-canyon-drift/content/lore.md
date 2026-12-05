@@ -20,4 +20,4 @@ Cyber-Canyon Drift is the flagship title of Spielcade 2.0's exclusive 3D archite
 
 3D ASSETS & PBR ATTRIBUTION
 
-Base supercar bodywork adapted from "CarConcept" (Khronos glTF-Sample-Assets, © Eric Chadwick / Darmstadt Graphics Group, licensed under CC-BY 4.0 — re-conditioned in Blender 5.3 for Spielcade's articulated 9-slot SceneGraph with custom active GT aero wing). Photographed environment PBR materials ("asphalt_track", "cliff_side", "brushed_concrete_04", "metal_plate_02") sourced from Poly Haven (CC0 Public Domain).
+Base supercar bodywork adapted from "CarConcept" (Khronos glTF-Sample-Assets, © Eric Chadwick / Darmstadt Graphics Group, licensed under CC-BY 4.0 — re-conditioned in Blender 5.3 for Spielcade's articulated 9-slot SceneGraph with custom active GT aero wing). Photographed environment PBR materials ("asphalt_track", "cliff_side", "leafy_grass", "brushed_concrete_04", "metal_plate_02") sourced from Poly Haven (CC0 Public Domain).

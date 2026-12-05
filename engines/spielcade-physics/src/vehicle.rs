@@ -43,35 +43,35 @@ pub struct VehicleConfig {
 
 impl Default for VehicleConfig {
     fn default() -> Self {
-        // Tuned for VX-09 Obsidian Viper Mk.II (1,320 kg mid-engine canyon hyper-coupe)
+        // Tuned for Grand-Touring Supercar (1,340 kg mid-engine chassis — planted, expressive pitch/roll!)
         Self {
-            mass_kg: 1320.0,
+            mass_kg: 1340.0,
             wheel_radius: 0.39,
-            suspension_rest_len: 0.34,
-            suspension_max_travel: 0.28,
-            front_spring_k: 26_500.0,
-            rear_spring_k: 25_000.0,
-            bump_damping: 3_300.0,
-            rebound_damping: 4_700.0,
-            front_arb_k: 12_000.0,
-            rear_arb_k: 9_800.0,
+            suspension_rest_len: 0.35,
+            suspension_max_travel: 0.29,
+            front_spring_k: 24_200.0,
+            rear_spring_k: 22_800.0,
+            bump_damping: 3_050.0,
+            rebound_damping: 4_400.0,
+            front_arb_k: 10_500.0,
+            rear_arb_k: 8_600.0,
             wheel_mounts: [
-                Vec3::new(0.98, 0.60, 1.38),   // 0: Front-Left  (+X, +Z)
-                Vec3::new(-0.98, 0.60, 1.38),  // 1: Front-Right (-X, +Z)
-                Vec3::new(1.04, 0.60, -1.36),  // 2: Rear-Left   (+X, -Z)
-                Vec3::new(-1.04, 0.60, -1.36), // 3: Rear-Right  (-X, -Z)
+                Vec3::new(0.95, 0.60, 1.38),   // 0: Front-Left  (+X, +Z)
+                Vec3::new(-0.95, 0.60, 1.38),  // 1: Front-Right (-X, +Z)
+                Vec3::new(0.98, 0.60, -1.36),  // 2: Rear-Left   (+X, -Z)
+                Vec3::new(-0.98, 0.60, -1.36), // 3: Rear-Right  (-X, -Z)
             ],
-            max_steer_rad: 0.48,
-            peak_drive_force: 22_500.0,
-            peak_brake_force: 28_000.0,
-            max_speed_ms: 76.0,       // ~274 km/h natural top speed
-            nitro_max_speed_ms: 97.5, // ~351 km/h Nitro Overdrive
-            downforce_coeff: 1.85,
-            drag_coeff: 0.42,
-            pacejka_b: 7.4,
-            pacejka_c: 1.48,
-            pacejka_d: 1.55,
-            pacejka_e: 0.55,
+            max_steer_rad: 0.44,
+            peak_drive_force: 22_800.0,
+            peak_brake_force: 29_000.0,
+            max_speed_ms: 78.0,       // ~281 km/h natural top speed
+            nitro_max_speed_ms: 98.0, // ~353 km/h Nitro Overdrive
+            downforce_coeff: 2.05,
+            drag_coeff: 0.40,
+            pacejka_b: 8.2,
+            pacejka_c: 1.42,
+            pacejka_d: 1.62,
+            pacejka_e: 0.48,
         }
     }
 }
@@ -144,12 +144,14 @@ pub struct VehicleRig {
     prev_compressions: [f32; 4],
     prev_vel: Vec3,
     steer_filtered: f32,
+    throttle_filtered: f32,
+    brake_filtered: f32,
     shift_cooldown: f32,
     curb_phase: f32,
 }
 
-const GEAR_RATIOS: [f32; 6] = [3.15, 2.18, 1.62, 1.24, 0.98, 0.79];
-const FINAL_DRIVE: f32 = 3.42;
+const GEAR_RATIOS: [f32; 7] = [3.42, 2.48, 1.88, 1.46, 1.16, 0.94, 0.76];
+const FINAL_DRIVE: f32 = 3.55;
 
 impl VehicleRig {
     pub fn spawn(world: &mut PhysicsWorld, pos: Vec3, rot: Quat, config: VehicleConfig) -> Self {
@@ -197,6 +199,8 @@ impl VehicleRig {
             prev_compressions: [0.12; 4],
             prev_vel: Vec3::ZERO,
             steer_filtered: 0.0,
+            throttle_filtered: 0.0,
+            brake_filtered: 0.0,
             shift_cooldown: 0.0,
             curb_phase: 0.0,
         }
@@ -208,6 +212,8 @@ impl VehicleRig {
         self.prev_compressions = [0.12; 4];
         self.prev_vel = Vec3::ZERO;
         self.steer_filtered = 0.0;
+        self.throttle_filtered = 0.0;
+        self.brake_filtered = 0.0;
         self.shift_cooldown = 0.0;
         self.telemetry = VehicleTelemetry {
             rpm: 1200.0,
@@ -293,19 +299,37 @@ impl VehicleRig {
         let raw_throttle = if coast_only { 0.0 } else { input.throttle() };
         let want_drift = !coast_only && input.is_down(InputState::KEY_DRIFT);
 
-        // Speed-sensitive steering response (crisp low-speed agility, poised high-speed sweep)
-        let speed_steer_scale = 1.0 / (1.0 + (speed * 0.022).powi(2));
-        let target_steer = raw_steer * speed_steer_scale.clamp(0.42, 1.0);
-        let steer_rate = if raw_steer.abs() > 0.05 { 11.5 } else { 15.0 };
+        // Smooth realistic analog pedal ramps with instant brake-override safety (just like real ECU drive-by-wire!)
+        let brake_target = (-raw_throttle).max(0.0);
+        let gas_target = if brake_target > 0.05 { 0.0 } else { raw_throttle.max(0.0) };
+        let gas_rate = if gas_target > self.throttle_filtered { 10.0 } else { 18.0 };
+        let brk_rate = if brake_target > self.brake_filtered { 18.0 } else { 15.0 };
+        if brake_target > 0.05 {
+            self.throttle_filtered = 0.0;
+        } else {
+            self.throttle_filtered += (gas_target - self.throttle_filtered) * (dt * gas_rate).min(1.0);
+        }
+        self.brake_filtered += (brake_target - self.brake_filtered) * (dt * brk_rate).min(1.0);
+
+        // Realistic Speed-Sensitive Steering Rack:
+        //   - Agile 25 deg lock for tight hairpins & low-speed cruising
+        //   - Poised ~4.8 deg progressive lock at 220+ km/h (zero twitchy highway snapping!)
+        //   - Natural caster self-centering return rate
+        let speed_steer_scale = (1.0 / (1.0 + (speed * 0.032).powf(1.85))).clamp(0.20, 1.0);
+        let shaped_steer = raw_steer.signum() * raw_steer.abs().powf(1.15);
+        let target_steer = shaped_steer * speed_steer_scale;
+        let steer_rate = if raw_steer.abs() > 0.05 { 7.2 } else { 11.8 };
         self.steer_filtered += (target_steer - self.steer_filtered) * (dt * steer_rate).min(1.0);
 
         let slip_angle = v_right.atan2(v_fwd.abs().max(2.0)).clamp(-1.05, 1.05);
+        let natural_oversteer = speed > 22.0 && slip_angle.abs() > 0.16 && self.throttle_filtered > 0.15;
         let drifting_now = !coast_only
-            && ((want_drift && speed > 18.0 && (raw_steer.abs() > 0.06 || slip_angle.abs() > 0.12))
+            && ((want_drift && speed > 15.0 && (raw_steer.abs() > 0.05 || slip_angle.abs() > 0.10))
+                || natural_oversteer
                 || (self.telemetry.is_drifting
-                    && speed > 16.0
-                    && slip_angle.abs() > 0.14
-                    && raw_throttle >= -0.25));
+                    && speed > 14.0
+                    && slip_angle.abs() > 0.12
+                    && brake_target < 0.35));
 
         // --------------------------------------------------------------------
         // 1. Cast 4 Independent Suspension Rays & Measure Compressions
@@ -368,52 +392,65 @@ impl VehicleRig {
             self.config.max_speed_ms
         };
 
-        // 6-speed gearbox & RPM tracking
+        // 7-speed close-ratio DCT supercar gearbox & RPM tracking (crisp 80ms upshift cut!)
         self.shift_cooldown = (self.shift_cooldown - dt).max(0.0);
         let speed_abs = v_fwd.abs();
         let wheel_omega = speed_abs / self.config.wheel_radius;
-        if v_fwd < -1.0 && raw_throttle < -0.1 {
+        if v_fwd < -1.0 && self.brake_filtered > 0.1 {
             self.telemetry.gear = -1;
-            self.telemetry.rpm = (1400.0 + speed_abs * 210.0).clamp(1200.0, 7200.0);
+            self.telemetry.rpm = (1300.0 + speed_abs * 190.0).clamp(1150.0, 6800.0);
         } else {
             if self.telemetry.gear < 1 {
                 self.telemetry.gear = 1;
             }
-            let gear_idx = (self.telemetry.gear as usize - 1).min(5);
+            let gear_idx = (self.telemetry.gear as usize - 1).min(GEAR_RATIOS.len() - 1);
+            let idle_load = 1050.0 + self.throttle_filtered * 420.0;
             let target_rpm = (wheel_omega * GEAR_RATIOS[gear_idx] * FINAL_DRIVE * 9.5493)
-                .clamp(1150.0, 8650.0);
-            self.telemetry.rpm += (target_rpm - self.telemetry.rpm) * (dt * 16.0).min(1.0);
+                .clamp(idle_load, 8750.0);
+            self.telemetry.rpm += (target_rpm - self.telemetry.rpm) * (dt * 15.0).min(1.0);
             if self.shift_cooldown <= 0.0 {
-                if self.telemetry.rpm > 8100.0 && self.telemetry.gear < 6 && raw_throttle > 0.1 {
+                if self.telemetry.rpm > 8150.0
+                    && (self.telemetry.gear as usize) < GEAR_RATIOS.len()
+                    && self.throttle_filtered > 0.1
+                {
                     self.telemetry.gear += 1;
-                    self.shift_cooldown = 0.22;
-                } else if self.telemetry.rpm < 3500.0 && self.telemetry.gear > 1 {
+                    self.shift_cooldown = 0.18;
+                } else if self.telemetry.rpm < 3400.0 && self.telemetry.gear > 1 {
                     self.telemetry.gear -= 1;
-                    self.shift_cooldown = 0.20;
+                    self.shift_cooldown = 0.18;
                 }
             }
         }
 
-        let shift_cut = if self.shift_cooldown > 0.14 { 0.35 } else { 1.0 };
-        let rpm_norm = ((self.telemetry.rpm - 1150.0) / 7450.0).clamp(0.0, 1.0);
-        let torque_curve = 0.72 + 0.42 * (rpm_norm * std::f32::consts::PI).sin();
+        let shift_cut = if self.shift_cooldown > 0.11 { 0.48 } else { 1.0 };
+        let rpm_norm = ((self.telemetry.rpm - 1050.0) / 7700.0).clamp(0.0, 1.0);
+        let torque_curve = 0.76 + 0.38 * (rpm_norm * std::f32::consts::PI).sin();
 
         // --------------------------------------------------------------------
         // 3. Per-Wheel Pacejka Combined-Slip Tire Forces & Weight Transfer
         // --------------------------------------------------------------------
         for i in 0..4 {
             let is_front = i < 2;
+            let is_left = i % 2 == 0;
             let mount_local = self.config.wheel_mounts[i];
             let mount_world = pos + rot * mount_local;
 
-            // Simcade subtle counter-steer alignment assist when drifting
-            let counter_assist = if is_front && drifting_now {
-                slip_angle * 0.28
+            // Natural proportional counter-steer assist during slides + true Ackermann geometry!
+            let counter_assist = if is_front && slip_angle.abs() > 0.08 && speed > 14.0 {
+                (slip_angle * if drifting_now { 0.38 } else { 0.18 }).clamp(-0.32, 0.32)
             } else {
                 0.0
             };
+            let base_steer = -self.steer_filtered * self.config.max_steer_rad + counter_assist;
+            // Inner wheel turns ~11% tighter than outer wheel (authentic Ackermann steering linkage!)
+            let ackermann = if is_front {
+                let is_inner = (base_steer > 0.0 && is_left) || (base_steer < 0.0 && !is_left);
+                if is_inner { 1.07 } else { 0.94 }
+            } else {
+                1.0
+            };
             let wheel_steer_rad = if is_front {
-                (-self.steer_filtered * self.config.max_steer_rad + counter_assist).clamp(-0.62, 0.62)
+                (base_steer * ackermann).clamp(-0.56, 0.56)
             } else {
                 0.0
             };
@@ -487,11 +524,13 @@ impl VehicleRig {
             self.wheels[i].slip_angle = alpha;
 
             let mut grip = props.grip_mul;
-            if !is_front && drifting_now {
-                // Handbrake / drift engagement smoothly loosens rear tire lateral bite for wide slides
-                grip *= 0.62;
+            if !is_front && want_drift && speed > 14.0 {
+                // Hydraulic drift handbrake smoothly releases rear lateral bite
+                grip *= 0.66;
+            } else if !is_front && drifting_now {
+                grip *= 0.78;
             } else if is_front && drifting_now {
-                grip *= 1.12; // Crisp front apex bite during drift!
+                grip *= 1.08;
             }
 
             let bx = self.config.pacejka_b * alpha;
@@ -504,37 +543,58 @@ impl VehicleRig {
             let mut f_lat = -normal_load * grip * pacejka_norm * low_speed_blend
                 - vw_lat * normal_load * 0.22 * (1.0 - low_speed_blend);
 
-            // Longitudinal drive / brake / rolling resistance force (25% front / 75% rear AWD-drift split)
+            // Longitudinal ABS brake / drive / realistic engine braking (brake priority -> instant Brembo bite!)
             let mut f_long = -vw_long * props.rolling_drag * (normal_load / 3200.0);
-            if raw_throttle > 0.05 && vw_long < max_speed {
-                let drive_split = if is_front { 0.26 } else { 0.74 };
-                let boost_mul = if boosting { 1.62 } else { 1.0 };
-                let speed_taper = (1.0 - (vw_long / max_speed).max(0.0).powi(3)).clamp(0.15, 1.0);
+            if self.brake_filtered > 0.03 {
+                if vw_long > 1.6 {
+                    // 64% front / 36% rear ABS-modulated brake bias -> authentic nose-dive + crisp trail-braking!
+                    let brake_bias = if is_front { 0.64 } else { 0.36 };
+                    let abs_pulse = if speed > 12.0 && self.brake_filtered > 0.75 {
+                        0.92 + 0.08 * (self.curb_phase * 2.4).sin()
+                    } else {
+                        1.0
+                    };
+                    f_long -= self.brake_filtered * self.config.peak_brake_force * brake_bias * 0.5 * abs_pulse;
+                    self.wheels[i].slip_ratio = -0.32 * self.brake_filtered;
+                } else if vw_long > -18.0 {
+                    let rev_split = if is_front { 0.25 } else { 0.75 };
+                    f_long -= self.brake_filtered * 11_000.0 * rev_split * 0.5;
+                    self.wheels[i].slip_ratio = -0.15;
+                }
+            } else if self.throttle_filtered > 0.03 && vw_long < max_speed {
+                let drive_split = if is_front { 0.24 } else { 0.76 };
+                let boost_mul = if boosting { 1.56 } else { 1.0 };
+                let speed_taper = (1.0 - (vw_long / max_speed).max(0.0).powi(3)).clamp(0.16, 1.0);
+                // Gentle wet-surface Traction Control modulation prevents wild spin on puddles
+                let tc_mod = if hit.surface == SurfaceMaterial::StandingPuddle && !want_drift {
+                    0.82
+                } else {
+                    1.0
+                };
                 f_long += self.config.peak_drive_force
                     * drive_split
                     * 0.5
-                    * raw_throttle
+                    * self.throttle_filtered
                     * torque_curve
                     * shift_cut
                     * boost_mul
-                    * speed_taper;
-                self.wheels[i].slip_ratio = (raw_throttle * 0.25 * boost_mul).min(1.0);
-            } else if raw_throttle < -0.05 {
-                if vw_long > 1.8 {
-                    // 62% front / 38% rear brake bias -> authentic forward nose-dive weight transfer!
-                    let brake_bias = if is_front { 0.62 } else { 0.38 };
-                    f_long += raw_throttle * self.config.peak_brake_force * brake_bias * 0.5;
-                    self.wheels[i].slip_ratio = -0.35;
-                } else if vw_long > -18.0 {
-                    let rev_split = if is_front { 0.25 } else { 0.75 };
-                    f_long += raw_throttle * 11_000.0 * rev_split * 0.5;
-                    self.wheels[i].slip_ratio = -0.15;
-                }
+                    * speed_taper
+                    * tc_mod;
+                self.wheels[i].slip_ratio = (self.throttle_filtered * 0.24 * boost_mul).min(1.0);
             } else if coast_only {
                 f_long -= vw_long * 420.0;
                 self.wheels[i].slip_ratio = 0.0;
             } else {
+                // Authentic off-throttle engine braking (naturally loads front tires for smooth corner turn-in!)
+                if !is_front && vw_long > 2.5 {
+                    f_long -= (420.0 + rpm_norm * 980.0) * 0.5;
+                }
                 self.wheels[i].slip_ratio = 0.0;
+            }
+
+            // Hydraulic rear handbrake braking pulse when initiating drift with Space
+            if !is_front && want_drift && vw_long > 12.0 && slip_angle.abs() < 0.26 {
+                f_long -= 3_400.0;
             }
 
             // Combined-slip traction circle clamp
@@ -549,14 +609,14 @@ impl VehicleRig {
             let tire_force = w_fwd * f_long + w_right * f_lat;
             total_force += tire_force;
 
-            // Apply horizontal tire torque using a realistic motorsport roll-center lever arm:
-            // gives vivid dive/squat/body-roll without flipping the chassis during 1.8G canyon drifts!
-            let roll_center_point = hit.point + hit.normal * 0.30;
+            // Realistic motorsport roll-center lever arm (`0.22m` above contact patch):
+            // produces unmistakable authentic dive on braking, squat on launch & sweeping body roll!
+            let roll_center_point = hit.point + hit.normal * 0.22;
             total_torque += (roll_center_point - com_world).cross(tire_force);
         }
 
         // --------------------------------------------------------------------
-        // 4. Aerodynamic Drag, Speed Downforce & Simcade Drift Stability Layer
+        // 4. Aerodynamic Drag, Speed Downforce & Natural Grand-Touring Stability Control (ESC)
         // --------------------------------------------------------------------
         if speed > 0.5 {
             let drag = -linvel.normalize() * (self.config.drag_coeff * speed * speed);
@@ -565,21 +625,25 @@ impl VehicleRig {
         }
 
         if grounded_count >= 2 {
-            // Simcade Drift Stability Assist:
-            //   - Smoothly initiates & sustains dramatic 35-48 deg slides when holding Space
-            //   - Actively prevents uncontrollable reverse spinouts on keyboard/touch
+            // Natural Proportional Electronic Stability & Drift-Angle Envelope:
+            //   - Lets Pacejka tires and weight transfer dictate natural cornering & slides
+            //   - Smoothly damps excessive yaw rate and catches over-rotation beyond ~40 deg
             let yaw_rate = angvel.dot(chassis_up);
             if drifting_now {
-                let desired_yaw = -raw_steer * 1.65;
-                let yaw_err = desired_yaw - yaw_rate;
-                total_torque += chassis_up * (yaw_err * 2_400.0);
-                // Keep sweeping canyon drifts carrying exhilarating exit momentum
-                if v_fwd < max_speed * 0.92 && raw_throttle > 0.05 {
-                    total_force += chassis_fwd * 4_200.0;
+                let target_yaw = (-self.steer_filtered * 1.42 - slip_angle * 0.45).clamp(-1.7, 1.7);
+                let yaw_err = target_yaw - yaw_rate;
+                total_torque += chassis_up * (yaw_err * 1_650.0);
+                // Smooth slip-angle envelope catch prevents abrupt 180-deg spinouts on keyboard
+                if slip_angle.abs() > 0.68 {
+                    let excess = slip_angle.signum() * (slip_angle.abs() - 0.68);
+                    total_torque += chassis_up * (excess * 3_800.0);
+                }
+                if v_fwd < max_speed * 0.88 && self.throttle_filtered > 0.15 {
+                    total_force += chassis_fwd * (2_600.0 * self.throttle_filtered);
                 }
             } else {
-                // Gentle yaw-rate damping keeps straight-line 320 km/h runs laser-planted
-                total_torque -= chassis_up * (yaw_rate * 950.0);
+                // Poised high-speed directional stability & progressive yaw damping
+                total_torque -= chassis_up * (yaw_rate * (920.0 + speed * 8.5));
             }
         }
 

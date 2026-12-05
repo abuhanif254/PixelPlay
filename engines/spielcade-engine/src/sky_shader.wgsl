@@ -79,45 +79,44 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let sun_dot = max(dot(dir, sun_dir), 0.0);
     let sun_horiz = clamp(dot(normalize(vec3<f32>(dir.x, 0.0, dir.z) + vec3<f32>(0.0001, 0.0, 0.0)), normalize(vec3<f32>(sun_dir.x, 0.0, sun_dir.z))), 0.0, 1.0);
 
-    // Golden-Hour Sunset Breaking Under Monsoon Storm Clouds (warm amber horizon vs deep sapphire zenith)
-    let zenith = vec3<f32>(0.024, 0.052, 0.145);
-    let mid_sky = mix(vec3<f32>(0.085, 0.125, 0.245), vec3<f32>(0.24, 0.16, 0.22), sun_horiz * 0.65);
-    let horizon_cool = vec3<f32>(0.18, 0.23, 0.34);
-    let horizon_warm = vec3<f32>(0.88, 0.38, 0.15);
-    let horizon_mist = mix(horizon_cool, horizon_warm, pow(sun_horiz, 1.6) * 0.85 + 0.15);
-    let abyss = vec3<f32>(0.018, 0.024, 0.042);
+    // Radiant Cinematic Golden-Hour Alpine/Coastal Grand-Tour Sky (rich sapphire zenith + sunlit warm horizon)
+    let zenith = vec3<f32>(0.075, 0.195, 0.48);
+    let mid_sky = mix(vec3<f32>(0.22, 0.40, 0.68), vec3<f32>(0.56, 0.44, 0.48), sun_horiz * 0.55);
+    let horizon_cool = vec3<f32>(0.44, 0.56, 0.72);
+    let horizon_warm = vec3<f32>(1.18, 0.66, 0.32);
+    let horizon_mist = mix(horizon_cool, horizon_warm, pow(sun_horiz, 1.35) * 0.82 + 0.18);
+    let abyss = vec3<f32>(0.065, 0.115, 0.185);
 
     var col = mix(abyss, horizon_mist, smoothstep(-0.14, 0.04, elev));
-    col = mix(col, mid_sky, smoothstep(0.02, 0.32, elev));
-    col = mix(col, zenith, smoothstep(0.28, 0.86, elev));
+    col = mix(col, mid_sky, smoothstep(0.02, 0.34, elev));
+    col = mix(col, zenith, smoothstep(0.30, 0.88, elev));
 
     if (dir.y > -0.02) {
-        let sky_uv = dir.xz / (max(dir.y, 0.04) + 0.22);
-        let drift = vec2<f32>(time * 0.014, -time * 0.009);
-        let c1 = cloud_fbm3(sky_uv * 1.35 + drift);
-        let c2 = noise2_fast(sky_uv * 3.1 - drift * 1.5 + vec2<f32>(c1 * 1.1, -c1 * 0.8));
-        let cloud_density = smoothstep(0.36, 0.82, c1 * 0.70 + c2 * 0.36);
-        let horizon_fade = smoothstep(0.0, 0.22, dir.y);
+        let sky_uv = dir.xz / (max(dir.y, 0.04) + 0.24);
+        let drift = vec2<f32>(time * 0.010, -time * 0.006);
+        let c1 = cloud_fbm3(sky_uv * 1.25 + drift);
+        let c2 = noise2_fast(sky_uv * 2.9 - drift * 1.4 + vec2<f32>(c1 * 1.1, -c1 * 0.8));
+        let cloud_density = smoothstep(0.42, 0.84, c1 * 0.70 + c2 * 0.34);
+        let horizon_fade = smoothstep(0.0, 0.20, dir.y);
 
-        // Fiery golden sunset rims along broken storm-cloud edges
-        let rim_lit = smoothstep(0.40, 0.78, c2) * (1.0 - smoothstep(0.58, 0.94, cloud_density));
-        let cloud_dark = vec3<f32>(0.042, 0.052, 0.088);
-        let cloud_silver = vec3<f32>(0.34, 0.38, 0.50);
-        let cloud_gold = vec3<f32>(1.18, 0.56, 0.22);
-        let cloud_lit = mix(cloud_silver, cloud_gold, pow(sun_dot, 1.8) * 0.85 + sun_horiz * 0.25);
-        let cloud_col = mix(cloud_dark, cloud_lit, rim_lit * 0.88 + 0.12);
-        col = mix(col, cloud_col, cloud_density * horizon_fade * 0.78);
+        // Sunlit warm cumulus clouds with golden-ivory sunlit tops & soft coastal blue-violet undersides
+        let rim_lit = smoothstep(0.36, 0.78, c2) * (1.0 - smoothstep(0.62, 0.95, cloud_density));
+        let cloud_shadow = vec3<f32>(0.24, 0.30, 0.44);
+        let cloud_ivory = vec3<f32>(0.96, 0.88, 0.80);
+        let cloud_gold = vec3<f32>(1.38, 0.86, 0.46);
+        let cloud_lit = mix(cloud_ivory, cloud_gold, pow(sun_dot, 1.6) * 0.85 + sun_horiz * 0.22);
+        let cloud_col = mix(cloud_shadow, cloud_lit, rim_lit * 0.85 + 0.22);
+        col = mix(col, cloud_col, cloud_density * horizon_fade * 0.76);
 
-        // Warm HDR Sunset Disc + Atmospheric Mie Scatter Halo
-        let sun_scatter = pow(sun_dot, 10.0) * (1.0 - cloud_density * 0.45) * 0.72;
-        let sun_disc = pow(sun_dot, 220.0) * (1.0 - cloud_density * 0.65) * 3.4;
-        col = col + vec3<f32>(1.05, 0.52, 0.20) * sun_scatter + vec3<f32>(1.55, 1.12, 0.72) * sun_disc;
+        // Luminous Golden-Hour Sun Disc + Warm Atmospheric Mie Halo
+        let sun_scatter = pow(sun_dot, 8.0) * (1.0 - cloud_density * 0.40) * 0.68;
+        let sun_disc = pow(sun_dot, 220.0) * (1.0 - cloud_density * 0.60) * 3.8;
+        col = col + vec3<f32>(1.15, 0.68, 0.30) * sun_scatter + vec3<f32>(1.85, 1.42, 0.92) * sun_disc;
     }
 
-    let horiz_band = exp(-abs(dir.y) * 8.5);
-    col = col + mix(vec3<f32>(0.18, 0.22, 0.30), vec3<f32>(0.72, 0.34, 0.14), sun_horiz) * horiz_band * 0.55;
-    // Keep accent subtle (unused-var safe)
-    col = col + accent * 0.002;
+    let horiz_band = exp(-abs(dir.y) * 7.5);
+    col = col + mix(vec3<f32>(0.36, 0.46, 0.62), vec3<f32>(0.92, 0.52, 0.24), sun_horiz) * horiz_band * 0.42;
+    col = col + accent * 0.001;
 
     return vec4<f32>(col, 1.0);
 }

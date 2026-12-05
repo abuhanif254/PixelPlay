@@ -216,6 +216,16 @@ impl VehicleState {
         self.world.dynamic_prop_matrix(self.bollard_props[idx], alpha)
     }
 
+    #[inline]
+    pub fn apply_external_impulse(&mut self, impulse: Vec3) {
+        self.rig.apply_impulse(&mut self.world, impulse);
+    }
+
+    #[inline]
+    pub fn mass_kg(&self) -> f32 {
+        self.rig.config.mass_kg
+    }
+
     /// Advances deterministic 120 Hz Rapier3D physics (2 substeps per 60 Hz frame) + race logic.
     pub fn step(&mut self, track: &CyberCanyonTrack, input: &InputState, dt: f32) {
         self.checkpoint_just_hit = false;

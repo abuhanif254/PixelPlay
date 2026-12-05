@@ -61,7 +61,6 @@ struct SkidQuad {
 }
 
 const TRAIL_LEN: usize = 24;
-const RAIN_COUNT: usize = 160;
 const MAX_SKID_QUADS: usize = 2200; // ~550m of persistent 4-wheel rubber skidmarks in 1 draw call!
 const MAX_SMOKE_PARTICLES: usize = 360;
 
@@ -121,6 +120,26 @@ impl CyberVfxSystem {
         x ^= x << 5;
         self.rng_state = x;
         (x as f32) / (u32::MAX as f32)
+    }
+
+    pub fn spawn_collision_sparks(&mut self, pos: Vec3) {
+        for _ in 0..16 {
+            if self.sparks.len() >= 280 {
+                break;
+            }
+            let vx = (self.rand01() - 0.5) * 14.0;
+            let vy = 2.5 + self.rand01() * 7.5;
+            let vz = (self.rand01() - 0.5) * 14.0;
+            let life = 0.25 + self.rand01() * 0.30;
+            self.sparks.push(SparkParticle {
+                pos,
+                vel: Vec3::new(vx, vy, vz),
+                life,
+                max_life: 0.55,
+                size: 0.14,
+                color: [1.0, 0.72, 0.22],
+            });
+        }
     }
 
     pub fn step(&mut self, car: &VehicleState, dt: f32) {
@@ -501,30 +520,30 @@ impl CyberVfxSystem {
             );
         }
 
-        // D. Atmospheric Monsoon Rain Streaks around the camera frustum (Additive)
-        let speed_factor = (speed_ms / 80.0).clamp(0.0, 1.0);
-        let rain_slant =
-            (Vec3::new(-0.18, -1.0, 0.0) - cam_fwd * (0.28 + speed_factor * 0.45)).normalize();
-        let rain_side = rain_slant.cross(cam_fwd).normalize_or_zero() * 0.014;
-        let rain_len = 0.75 + speed_factor * 0.55;
+        // D. Subtle Golden-Hour Atmospheric Sun-Motes / High-Speed Airflow Shimmer (zero harsh rain streaks!)
+        let speed_factor = (speed_ms / 85.0).clamp(0.0, 1.0);
+        let mote_count = if speed_ms > 22.0 { 42 } else { 20 };
+        let flow_dir = (-cam_fwd * (0.65 + speed_factor * 0.35) + Vec3::new(0.08, -0.06, 0.0)).normalize();
+        let mote_side = flow_dir.cross(cam_up).normalize_or_zero() * 0.018;
+        let mote_len = 0.12 + speed_factor * 0.75;
 
-        for i in 0..RAIN_COUNT {
+        for i in 0..mote_count {
             let fi = i as f32;
-            let rx = ((fi * 17.31).sin() * 43758.545).fract().abs() * 24.0 - 12.0;
-            let rz = ((fi * 29.73).cos() * 29183.123).fract().abs() * 24.0 + 2.5;
-            let fall_phase = (((fi * 11.17).sin() * 12345.67).fract().abs() + elapsed_sec * 1.85) % 1.0;
-            let ry = 10.5 - fall_phase * 14.0;
+            let rx = ((fi * 17.31).sin() * 43758.545).fract().abs() * 26.0 - 13.0;
+            let rz = ((fi * 29.73).cos() * 29183.123).fract().abs() * 22.0 + 3.5;
+            let drift_phase = (((fi * 11.17).sin() * 12345.67).fract().abs() + elapsed_sec * (0.18 + speed_factor * 1.1)) % 1.0;
+            let ry = 4.2 - drift_phase * 5.2;
 
-            let drop_pos = cam_eye + cam_fwd * rz + cam_right * rx + Vec3::Y * ry;
-            let top = drop_pos - rain_slant * (rain_len * 0.5);
-            let bot = drop_pos + rain_slant * (rain_len * 0.5);
-            let col = [0.55, 0.78, 0.98, 0.22];
+            let mote_pos = cam_eye + cam_fwd * rz + cam_right * rx + Vec3::Y * ry;
+            let top = mote_pos - flow_dir * (mote_len * 0.5);
+            let bot = mote_pos + flow_dir * (mote_len * 0.5);
+            let col = [1.0, 0.88, 0.62, 0.08 + speed_factor * 0.07];
             push_quad(
                 &mut self.vertices,
-                top - rain_side,
-                top + rain_side,
-                bot + rain_side,
-                bot - rain_side,
+                top - mote_side,
+                top + mote_side,
+                bot + mote_side,
+                bot - mote_side,
                 col,
                 col,
             );

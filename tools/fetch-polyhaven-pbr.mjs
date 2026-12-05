@@ -167,39 +167,45 @@ async function processPolyHavenMaterial(spec, dirs) {
       let rough = armRaw ? armRaw[idx + 1] / 255 : roughRaw ? roughRaw[idx] / 255 : 0.65;
       let metal = armRaw ? armRaw[idx + 2] / 255 : spec.metallicDefault;
 
-      // Apply authentic cinema grading & wet-asphalt rain-puddle conditioning
+      // Apply authentic cinema golden-hour grading & wet-asphalt rain-sheen conditioning
       if (spec.outName === 'asphalt_wet') {
-        // Darken dry scanned racetrack tarmac into rich damp motorway charcoal + mirror rain puddles!
+        // Rich scenic damp motorway charcoal + reflective golden-hour rain sheen puddles!
         const puddleField = fbmP(u, v, 3, 3, 4, 4109);
-        const puddle = smoothstep(0.56, 0.72, puddleField);
-        const dampDarken = 0.42 * (1.0 - puddle * 0.45);
+        const puddle = smoothstep(0.58, 0.74, puddleField);
+        const dampDarken = 0.54 * (1.0 - puddle * 0.36);
         r *= dampDarken;
-        g *= dampDarken * 1.03;
-        b *= dampDarken * 1.08;
-        rough = clamp(rough * 0.78 * (1.0 - puddle) + 0.055 * puddle, 0.05, 0.72);
-        // Flatten normal inside mirror standing puddles!
-        nx *= 1.0 - puddle * 0.90;
-        ny *= 1.0 - puddle * 0.90;
+        g *= dampDarken * 1.02;
+        b *= dampDarken * 1.05;
+        rough = clamp(rough * 0.78 * (1.0 - puddle) + 0.06 * puddle, 0.055, 0.74);
+        nx *= 1.0 - puddle * 0.88;
+        ny *= 1.0 - puddle * 0.88;
         nz = Math.sqrt(Math.max(0.05, 1.0 - nx * nx - ny * ny));
         metal = 0.03;
       } else if (spec.outName === 'basalt_cliff') {
-        // Rich dark wet volcanic canyon basalt — keeps full real rock strata detail without washed-out grey!
-        r *= 0.46;
-        g *= 0.48;
-        b *= 0.54;
-        rough = clamp(rough * 0.85, 0.34, 0.88);
-        metal = 0.04;
-      } else if (spec.outName === 'concrete_gantry') {
-        r *= 0.68;
-        g *= 0.70;
-        b *= 0.74;
-        rough = clamp(rough * 0.92, 0.42, 0.86);
-        metal = 0.08;
-      } else if (spec.outName === 'guardrail_steel') {
+        // Natural sunlit alpine granite/limestone cliff rock (keeps rich natural strata & warm sunlight response!)
+        r *= 0.80;
+        g *= 0.78;
+        b *= 0.76;
+        rough = clamp(rough * 0.92, 0.45, 0.92);
+        metal = 0.03;
+      } else if (spec.outName === 'meadow_grass') {
+        // Lush sunlit coastal-alpine green meadow & rolling valley fields!
         r *= 0.78;
-        g *= 0.80;
-        b *= 0.84;
-        rough = clamp(rough * 0.72, 0.22, 0.58);
+        g *= 0.98;
+        b *= 0.62;
+        rough = clamp(rough * 0.95, 0.62, 0.94);
+        metal = 0.01;
+      } else if (spec.outName === 'concrete_gantry') {
+        r *= 0.82;
+        g *= 0.81;
+        b *= 0.80;
+        rough = clamp(rough * 0.90, 0.42, 0.84);
+        metal = 0.06;
+      } else if (spec.outName === 'guardrail_steel') {
+        r *= 0.82;
+        g *= 0.84;
+        b *= 0.86;
+        rough = clamp(rough * 0.70, 0.22, 0.56);
         metal = clamp(Math.max(metal, 0.78), 0.0, 1.0);
       }
 
@@ -224,15 +230,15 @@ async function processPolyHavenMaterial(spec, dirs) {
 
   let totalBytes = 0;
   for (const [suffix, rawBuf, quality] of [
-    ['albedo', albedoOut, 88],
-    ['normal', normalOut, 92],
-    ['orm', ormOut, 86],
+    ['albedo', albedoOut, 82],
+    ['normal', normalOut, 88],
+    ['orm', ormOut, 82],
   ]) {
     const img = sharp(rawBuf, { raw: { width: size, height: size, channels: 4 } });
     const webpFile = `${spec.outName}_${suffix}.webp`;
     const webpBuf = await img
       .clone()
-      .webp({ quality, effort: 5, nearLossless: suffix === 'normal' })
+      .webp({ quality, effort: 5, nearLossless: false })
       .toBuffer();
 
     fs.writeFileSync(path.join(dirs.r2AssetsDir, webpFile), webpBuf);
@@ -269,16 +275,41 @@ async function main() {
 
   const specs = [
     { outName: 'asphalt_wet', polyId: 'asphalt_track', size: 1024, metallicDefault: 0.03 },
-    { outName: 'basalt_cliff', polyId: 'cliff_side', size: 1024, metallicDefault: 0.04 },
-    { outName: 'concrete_gantry', polyId: 'brushed_concrete_04', size: 512, metallicDefault: 0.08 },
+    { outName: 'basalt_cliff', polyId: 'cliff_side', size: 1024, metallicDefault: 0.03 },
+    { outName: 'meadow_grass', polyId: 'leafy_grass', size: 512, metallicDefault: 0.01 },
+    { outName: 'concrete_gantry', polyId: 'brushed_concrete_04', size: 512, metallicDefault: 0.06 },
     { outName: 'guardrail_steel', polyId: 'metal_plate_02', size: 512, metallicDefault: 0.80 },
   ];
 
   let total = 0;
+  const manifestMaterials = [];
   for (const s of specs) {
     total += await processPolyHavenMaterial(s, dirs);
+    manifestMaterials.push({
+      name: s.outName,
+      size: s.size,
+      maps: {
+        albedo: `${s.outName}_albedo.webp`,
+        normal: `${s.outName}_normal.webp`,
+        orm: `${s.outName}_orm.webp`,
+      },
+    });
   }
-  console.log(`[polyhaven-pbr] Done! 4 real Poly Haven CC0 photographic PBR sets -> ${(total / 1024 / 1024).toFixed(2)} MB WebP.`);
+
+  // Merge into pbr-manifest.json so car_paint & car_carbon entries stay synced cleanly
+  const mPathR2 = path.join(dirs.r2AssetsDir, 'pbr-manifest.json');
+  const mPathLocal = path.join(dirs.localAssetsDir, 'pbr-manifest.json');
+  const existing = fs.existsSync(mPathR2) ? JSON.parse(fs.readFileSync(mPathR2, 'utf8')).materials ?? [] : [];
+  const byName = new Map(existing.map((m) => [m.name, m]));
+  for (const m of manifestMaterials) byName.set(m.name, m);
+  const fullManifest = JSON.stringify(
+    { schemaVersion: 1, slug: args.slug, version: args.version, materials: Array.from(byName.values()) },
+    null,
+    2
+  );
+  fs.writeFileSync(mPathR2, fullManifest);
+  fs.writeFileSync(mPathLocal, fullManifest);
+  console.log(`[polyhaven-pbr] Done! 5 real Poly Haven CC0 photographic PBR sets -> ${(total / 1024 / 1024).toFixed(2)} MB WebP.`);
 }
 
 main().catch((err) => {

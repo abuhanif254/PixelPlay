@@ -42,6 +42,10 @@ const KNOWN_PROP_SLOTS = new Set([
   'Tunnel_Arch',
   'Bridge_Pylon',
   'Bollard_Dynamic',
+  'Coastal_Villa',
+  'Modern_Tower',
+  'Pit_Grandstand',
+  'Pine_Tree',
 ]);
 
 const ALL_KNOWN_SLOTS = new Set([...KNOWN_CAR_SLOTS, ...KNOWN_PROP_SLOTS]);

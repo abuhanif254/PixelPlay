@@ -415,16 +415,69 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         emissive = vec3<f32>(0.0);
     }
 
+    // Mode 7.0: Photorealistic Architectural Buildings (Travertine Concrete + Reflective Glass Curtain Walls + Warm Interior Windows!)
+    if (mode > 6.5 && mode < 7.5) {
+        let is_wall = step(abs(n_geo.y), 0.45);
+        let floor_f = fract(in.world_pos.y * 0.24);
+        let col_coord = (in.world_pos.x + in.world_pos.z) * 0.38;
+        let col_f = fract(col_coord);
+        let is_window = is_wall
+            * step(0.24, floor_f) * (1.0 - step(0.84, floor_f))
+            * step(0.14, col_f) * (1.0 - step(0.88, col_f));
+
+        // Pseudo-random per-room warm sunset interior lighting pattern (alive hillside villas & resort towers!)
+        let cell_id = floor(in.world_pos.y * 0.24) * 37.0 + floor(col_coord) * 19.0;
+        let room_hash = fract(sin(cell_id) * 43758.5453);
+        let room_lit = step(0.56, room_hash) * is_window;
+
+        let concrete_col = albedo * vec3<f32>(0.96, 0.93, 0.88);
+        let glass_col = vec3<f32>(0.05, 0.10, 0.16);
+        albedo = mix(concrete_col, glass_col, is_window);
+        metallic = mix(0.06, 0.72, is_window);
+        roughness = mix(clamp(roughness, 0.46, 0.85), 0.07, is_window);
+        clearcoat = mix(0.05, 0.95, is_window);
+        emissive = vec3<f32>(1.0, 0.72, 0.36) * room_lit * (0.55 + 0.45 * fract(room_hash * 7.3));
+    }
+
+    // Mode 8.0: Scenic Layered Alpine Mountains (Sunlit Grass Foothills -> Photographed Granite Cliff -> High Alpine Ridge!)
+    if (mode > 7.5 && mode < 8.5) {
+        let slope_flat = smoothstep(0.58, 0.86, n_geo.y);
+        let low_alt = 1.0 - smoothstep(26.0, 62.0, in.world_pos.y);
+        let grass_blend = slope_flat * low_alt;
+        let high_peak = smoothstep(78.0, 158.0, in.world_pos.y) * smoothstep(0.30, 0.75, n_geo.y);
+
+        let meadow_col = vec3<f32>(0.11, 0.22, 0.068) * (0.78 + 0.22 * orm_sample.r);
+        let ridge_col = vec3<f32>(0.68, 0.70, 0.74) * (0.85 + 0.15 * orm_sample.r);
+        albedo = mix(albedo, meadow_col, grass_blend * 0.85);
+        albedo = mix(albedo, ridge_col, high_peak * 0.72);
+        roughness = mix(roughness, 0.84, grass_blend);
+    }
+
+    // Mode 9.0: Organic Alpine Pine Trees (Warm Cedar Bark Trunk + Rich Multi-Tone Golden-Hour Evergreen Crown!)
+    if (mode > 8.5 && mode < 9.5) {
+        let is_foliage = step(0.22, in.uv.y);
+        let crown_h = clamp((in.uv.y - 0.22) / 0.76, 0.0, 1.0);
+        let bark_col = vec3<f32>(0.17, 0.10, 0.06) * (0.75 + 0.25 * orm_sample.r);
+        let pine_deep = vec3<f32>(0.038, 0.115, 0.036);
+        let pine_sun = vec3<f32>(0.135, 0.275, 0.072);
+        let foliage_col = mix(pine_deep, pine_sun, crown_h * 0.82 + 0.18 * orm_sample.r);
+        albedo = mix(bark_col, foliage_col, is_foliage) * in.inst_tint.rgb;
+        metallic = 0.02;
+        roughness = mix(0.88, 0.74, is_foliage);
+        clearcoat = 0.0;
+        emissive = vec3<f32>(0.0);
+    }
+
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);
 
-    // 1. Key Golden-Hour Sunset Directional Light — modulated by 2-Cascade PCF Shadow Map!
+    // 1. Radiant Golden-Hour Sun Directional Light — modulated by 2-Cascade PCF Shadow Map!
     let key_dir = normalize(vec3<f32>(0.52, 0.56, 0.64));
-    let key_rad = vec3<f32>(2.45, 1.72, 1.15) * shadow_vis;
+    let key_rad = vec3<f32>(2.85, 2.18, 1.48) * shadow_vis;
     var lo = eval_light(n, v, key_dir, key_rad, albedo, metallic, roughness, f0, clearcoat);
 
-    // 2. Complementary Cool Twilight Sky Rim Fill (cinematic warm-key vs cool-shadow separation!)
+    // 2. Crisp Coastal Azure Sky Fill Light opposite the sun (natural warm-sun vs cool-shadow contrast!)
     let rim_dir = normalize(vec3<f32>(-0.58, 0.45, -0.68));
-    let rim_rad = mix(vec3<f32>(0.42, 0.64, 1.02), accent, 0.12) * (0.95 + 0.30 * nitro);
+    let rim_rad = vec3<f32>(0.55, 0.78, 1.18) * (0.95 + 0.22 * nitro);
     lo = lo + eval_light(n, v, rim_dir, rim_rad, albedo, metallic, roughness, f0, clearcoat);
 
     // 3. Up to 32 Dynamic Point & Spotlight Sources (Dual Headlight Cones + Streetlamps + Brake Glow)
@@ -486,16 +539,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         spec_ibl = spec_ibl + cc_pref * cc_f * clearcoat * 0.85;
     }
 
-    // Slightly ground-shadow IBL ambient in deeply shadowed regions for rich contrast
-    let shadow_ao = mix(0.68, 1.0, shadow_vis);
-    let ambient = (kd_ibl * irradiance * albedo * 0.56 + spec_ibl * 0.88) * contact_ao * shadow_ao;
+    // Slightly ground-shadow IBL ambient in deeply shadowed regions for crisp sunlit depth
+    let shadow_ao = mix(0.64, 1.0, shadow_vis);
+    let ambient = (kd_ibl * irradiance * albedo * 0.72 + spec_ibl * 0.94) * contact_ao * shadow_ao;
 
-    // 5. Golden-Hour Atmospheric Perspective Mist blending crisply into Sunset Skybox
+    // 5. Painterly Golden-Hour Alpine Atmospheric Perspective blending into Radiant Skybox
     let fog_density = max(frame.camera_pos.w, 0.001);
-    let height_mist = exp(-max(in.world_pos.y + 4.0, 0.0) * 0.025);
-    let fog_factor = clamp(1.0 - exp(-cam_dist * fog_density * (0.72 + 0.45 * height_mist)), 0.0, 0.82);
-    let sun_scatter_fog = pow(max(dot(-v, key_dir), 0.0), 3.0);
-    let fog_color = mix(vec3<f32>(0.075, 0.098, 0.155), vec3<f32>(0.36, 0.20, 0.12), sun_scatter_fog * 0.72);
+    let height_mist = exp(-max(in.world_pos.y + 8.0, 0.0) * 0.018);
+    let fog_factor = clamp(1.0 - exp(-cam_dist * fog_density * (0.68 + 0.42 * height_mist)), 0.0, 0.78);
+    let sun_scatter_fog = pow(max(dot(-v, key_dir), 0.0), 2.8);
+    let fog_color = mix(vec3<f32>(0.30, 0.42, 0.60), vec3<f32>(0.78, 0.52, 0.32), sun_scatter_fog * 0.68);
 
     var hdr = ambient + lo + emissive;
     hdr = mix(hdr, fog_color, fog_factor);

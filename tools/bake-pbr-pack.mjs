@@ -511,20 +511,22 @@ function generateCarPaint(size) {
 
       height[pIdx] = orangePeel * 0.55 + flake * 0.45;
 
-      // Exotic Ferrari/McLaren Rosso Corsa Carmine metallic clearcoat with realistic micro-flake sparkle
-      const r = 0.54 + flake * 0.09 + sparkle * 0.14;
-      const g = 0.022 + flake * 0.010 + sparkle * 0.026;
-      const b = 0.028 + flake * 0.012 + sparkle * 0.032;
+      // Neutral Bright Metallic-Pearl Automotive Flake Base: multiplied by per-car `inst_tint` so
+      // Player (Ferrari Crimson) + 6 AI Supercars (Pearl White, Giallo Gold, Cobalt Blue, Emerald,
+      // Sunset Orange, Titanium) all share 1 single high-craft metallic clearcoat PBR texture!
+      const r = 0.78 + flake * 0.10 + sparkle * 0.12;
+      const g = 0.80 + flake * 0.10 + sparkle * 0.12;
+      const b = 0.84 + flake * 0.10 + sparkle * 0.12;
 
-      albedo[rgbaIdx] = linearToSrgbByte(r);
-      albedo[rgbaIdx + 1] = linearToSrgbByte(g);
-      albedo[rgbaIdx + 2] = linearToSrgbByte(b);
+      albedo[rgbaIdx] = linearToSrgbByte(Math.min(r, 1.0));
+      albedo[rgbaIdx + 1] = linearToSrgbByte(Math.min(g, 1.0));
+      albedo[rgbaIdx + 2] = linearToSrgbByte(Math.min(b, 1.0));
       albedo[rgbaIdx + 3] = 255;
 
-      // True automotive clearcoat ORM: basecoat metallic ~0.36..0.50 so rich crimson holds from every angle!
+      // True automotive clearcoat ORM: basecoat metallic ~0.36..0.48 so vivid color holds from every angle!
       orm[rgbaIdx] = byte(0.96 + orangePeel * 0.04);
-      orm[rgbaIdx + 1] = byte(clamp(0.18 + (1.0 - flake) * 0.07 - sparkle * 0.04, 0.12, 0.28));
-      orm[rgbaIdx + 2] = byte(clamp(0.36 + flake * 0.08 + sparkle * 0.06, 0.34, 0.52));
+      orm[rgbaIdx + 1] = byte(clamp(0.16 + (1.0 - flake) * 0.07 - sparkle * 0.04, 0.11, 0.26));
+      orm[rgbaIdx + 2] = byte(clamp(0.36 + flake * 0.08 + sparkle * 0.06, 0.34, 0.50));
       orm[rgbaIdx + 3] = 255;
     }
   }
@@ -626,7 +628,9 @@ async function main() {
   }
 
   const materials = [];
+  const handled = new Set();
   for (const [name, size, gen] of specs) {
+    handled.add(name);
     if (args.only && !args.only.has(name)) {
       if (existingMap.has(name)) {
         const entry = existingMap.get(name);
@@ -641,6 +645,18 @@ async function main() {
     const res = await writeMaterialSet(name, size, gen, dirs);
     grandTotalBytes += res.totalWebpBytes;
     materials.push(res.manifestEntry);
+  }
+  // Preserve extra Poly Haven packs (like `meadow_grass`) present in existing manifest
+  if (args.only) {
+    for (const [name, entry] of existingMap.entries()) {
+      if (!handled.has(name)) {
+        materials.push(entry);
+        for (const f of Object.values(entry.maps ?? {})) {
+          const fp = path.join(dirs.r2AssetsDir, f);
+          if (fs.existsSync(fp)) grandTotalBytes += fs.statSync(fp).size;
+        }
+      }
+    }
   }
 
   const pbrManifest = {

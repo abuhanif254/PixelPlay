@@ -112,10 +112,10 @@ fn fs_tonemap_aces(in: FullscreenOut) -> @location(0) vec4<f32> {
     let bloom_rgb = textureSample(t_bloom, s_linear, in.uv).rgb;
     var hdr = scene_rgb + bloom_rgb * (bloom_strength + nitro * 0.18);
 
-    let vig = 1.0 - smoothstep(0.32, 0.92, r2 * (1.2 + nitro * 0.35)) * (0.26 + nitro * 0.14);
+    let vig = 1.0 - smoothstep(0.36, 0.96, r2 * (1.1 + nitro * 0.32)) * (0.14 + nitro * 0.12);
     hdr = hdr * vig;
 
-    let mapped = aces_filmic(hdr * 1.08);
+    let mapped = aces_filmic(hdr * 1.12);
     let gamma = pow(max(mapped, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
     // Pack perceptual luma in alpha for single-fetch FXAA 3.11 pass
     let luma = dot(gamma, vec3<f32>(0.299, 0.587, 0.114));

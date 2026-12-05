@@ -59,9 +59,10 @@ describe('Spielcade Engine v2.0 Milestone 5 — Tactile Immersion: Skidmarks, Vo
       path.join(repoRoot, 'apps', 'web', 'lib', 'audio', 'spielcade-synth-audio.ts'),
       'utf8'
     );
-    expect(audioSrc).toContain('triggerTurboBlowOff');
-    expect(audioSrc).toContain('engineSubOsc');
-    expect(audioSrc).toContain('curbOsc');
+    expect(audioSrc).toContain('scheduleTravelStep');
+    expect(audioSrc).toContain('playRhodesNote');
+    expect(audioSrc).toContain('triggerSoftAirRelease');
+    expect(audioSrc).toContain('curbFilter');
     expect(audioSrc).toContain('driftAngleDeg');
 
     const hudSrc = fs.readFileSync(

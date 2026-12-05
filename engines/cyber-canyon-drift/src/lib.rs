@@ -7,6 +7,7 @@
 //!   - Zero-Bloat Binary glTF 2.0 (`.glb`) Importer, Hierarchical `SceneGraph`, GPU Hardware Instancing & Frustum Culling
 //!   - Persistent 3D Tire Skidmarks, Volumetric Drift Smoke, 4-Mode Motorsport Camera Rig + 360-deg Orbit Showcase
 
+pub mod ai_traffic;
 pub mod car_mesh;
 pub mod ghost;
 pub mod physics;
@@ -24,6 +25,7 @@ use spielcade_engine::{
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::ai_traffic::AiTrafficSystem;
 use crate::car_mesh::build_cyber_car_meshes;
 use crate::ghost::{GhostRecorder, GhostRecording};
 use crate::physics::{VehicleState, TOTAL_CHECKPOINTS, TOTAL_LAPS};
@@ -85,9 +87,12 @@ struct CyberCanyonGame {
     // Named PBR Material slots (populated off-main-thread via `spielcade_upload_texture`)
     mat_asphalt: usize,
     mat_basalt: usize,
+    mat_meadow: usize,
     mat_rail_left: usize,
     mat_rail_right: usize,
     mat_gantry: usize,
+    mat_building: usize,
+    mat_foliage: usize,
     mat_curb: usize,
     mat_car_paint: usize,
     mat_car_carbon: usize,
@@ -106,6 +111,20 @@ struct CyberCanyonGame {
     mesh_chevron: usize,
     mesh_tunnel_arch: usize,
     mesh_bridge_pylon: usize,
+    mesh_coastal_villa: usize,
+    mesh_modern_tower: usize,
+    mesh_pit_grandstand: usize,
+    mesh_pine_tree: usize,
+
+    // Live 6-Supercar AI Traffic & Grand-Tour Opponent Pack (GPU-instanced!)
+    ai_traffic: AiTrafficSystem,
+    ai_chassis_batch: usize,
+    ai_canopy_batch: usize,
+    ai_carbon_batch: usize,
+    ai_head_batch: usize,
+    ai_tail_batch: usize,
+    ai_tire_batch: usize,
+    ai_rim_batch: usize,
 
     // Hierarchical `SceneGraph` for articulated player VX-09 hypercar
     car_graph: SceneGraph,
@@ -173,58 +192,84 @@ impl CyberCanyonGame {
         run_seed: u64,
         on_event: Option<js_sys::Function>,
     ) -> Self {
-        renderer.set_fog_density(0.0028);
+        renderer.set_fog_density(0.0018);
         renderer.set_sky_enabled(true);
-        renderer.set_bloom_strength(0.36);
+        renderer.set_bloom_strength(0.32);
 
         let track = CyberCanyonTrack::build();
 
-        // 0. Register Engine v2.0 Textured PBR Material Slots (instant cohesive fallbacks
-        //    upgraded live to real photographed Poly Haven 1024px / 512px WebP PBR maps!)
+        // 0. Register Engine v2.5 Cinematic Real-World PBR Material Slots (upgraded live via Poly Haven scans!)
         let mat_asphalt = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [2.4, 0.11, 0.0, 0.0],
-                factors: [0.90, 1.0, 1.0, 0.85],
-                emissive_flags: [1.0, 1.0, 1.0, 2.0], // Mode 2.0: Wet highway + crisp lines + car AO
+                factors: [0.90, 1.0, 1.0, 0.72],
+                emissive_flags: [1.0, 1.0, 1.0, 2.0], // Mode 2.0: Scenic damp highway + crisp lines + car AO
             },
-            [38, 40, 44, 255],
-            [220, 76, 20, 255],
+            [48, 50, 54, 255],
+            [220, 82, 16, 255],
         );
         let mat_basalt = renderer.create_material_with_fallback(
             MaterialUniforms {
-                uv_scale_offset: [0.85, 0.85, 0.0, 0.0],
-                factors: [1.20, 1.0, 1.0, 0.45],
-                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Real photographed Poly Haven cliff strata PBR
+                uv_scale_offset: [0.95, 0.95, 0.0, 0.0],
+                factors: [1.20, 1.0, 1.0, 0.18],
+                emissive_flags: [1.0, 1.0, 1.0, 8.0], // Mode 8.0: Alpine Mountain Tri-Slope Grass -> Granite -> Snow Ridge
             },
-            [56, 54, 52, 255],
-            [215, 204, 12, 255],
+            [116, 114, 110, 255],
+            [215, 212, 10, 255],
+        );
+        let mat_meadow = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.25, 1.25, 0.0, 0.0],
+                factors: [1.05, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Pure photographed Poly Haven `leafy_grass` sunlit fields!
+            },
+            [68, 118, 52, 255],
+            [220, 218, 4, 255],
         );
         let mat_rail_left = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.8, 0.0, 0.0],
-                factors: [1.15, 1.0, 1.0, 0.20],
+                factors: [1.15, 1.0, 1.0, 0.18],
                 emissive_flags: [0.98, 0.94, 0.82, 5.0], // Mode 5.0: Galvanized steel + spaced white cat-eyes
             },
-            [92, 96, 102, 255],
-            [225, 96, 195, 255],
+            [112, 116, 122, 255],
+            [225, 92, 198, 255],
         );
         let mat_rail_right = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.8, 0.0, 0.0],
-                factors: [1.15, 1.0, 1.0, 0.20],
+                factors: [1.15, 1.0, 1.0, 0.18],
                 emissive_flags: [1.0, 0.34, 0.12, 5.0], // Mode 5.0: Galvanized steel + spaced amber-red cat-eyes
             },
-            [92, 96, 102, 255],
-            [225, 96, 195, 255],
+            [112, 116, 122, 255],
+            [225, 92, 198, 255],
         );
         let mat_gantry = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [2.0, 3.0, 0.0, 0.0],
-                factors: [1.15, 1.0, 1.0, 0.20],
+                factors: [1.15, 1.0, 1.0, 0.15],
                 emissive_flags: [1.0, 1.0, 1.0, 0.0],
             },
-            [74, 78, 84, 255],
-            [225, 148, 84, 255],
+            [102, 104, 108, 255],
+            [225, 152, 48, 255],
+        );
+        let mat_building = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.6, 1.6, 0.0, 0.0],
+                factors: [1.05, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 7.0], // Mode 7.0: Architectural Travertine Concrete + Reflective Glass + Warm Windows!
+            },
+            [188, 182, 174, 255],
+            [225, 148, 16, 255],
+        );
+        let mat_foliage = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [2.0, 2.0, 0.0, 0.0],
+                factors: [0.80, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 9.0], // Mode 9.0: Organic Alpine Pine Cedar Bark + Sunlit Conifer Crown!
+            },
+            [92, 132, 68, 255],
+            [215, 206, 6, 255],
         );
         let mat_curb = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -235,14 +280,15 @@ impl CyberCanyonGame {
             [180, 180, 180, 255],
             [220, 148, 12, 255],
         );
+        // Neutral bright metallic-pearl flake clearcoat base (tinted per-car via `base_color` / `InstanceRaw`!)
         let mat_car_paint = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [3.5, 4.5, 0.0, 0.0],
-                factors: [0.42, 1.0, 1.0, 0.0],
+                factors: [0.40, 1.0, 1.0, 0.0],
                 emissive_flags: [1.0, 1.0, 1.0, 0.0],
             },
-            [178, 28, 32, 255],
-            [248, 48, 102, 255],
+            [212, 216, 222, 255],
+            [248, 44, 102, 255],
         );
         let mat_car_carbon = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -254,7 +300,7 @@ impl CyberCanyonGame {
             [235, 76, 108, 255],
         );
 
-        // 1. Spatially Frustum-Culled 16-Chunk Environment (1.68 km canyon + tunnel + suspension bridge!)
+        // 1. Spatially Frustum-Culled 16-Chunk Scenic World (Highway + Green Fields + Layered Alpine Mountains!)
         for road_chunk in track.build_road_chunks() {
             let m = renderer.upload_mesh(&road_chunk);
             let obj = renderer.add_object_with_material(
@@ -268,6 +314,45 @@ impl CyberCanyonGame {
             );
             renderer.set_object_casts_shadow(obj, false);
         }
+
+        // 16 frustum-culled sunlit rolling green meadow verges + continuous valley pasture floor!
+        for meadow_chunk in track.build_meadow_fields_chunks() {
+            let m = renderer.upload_mesh(&meadow_chunk);
+            let obj = renderer.add_object_with_material(
+                m,
+                mat_meadow,
+                Mat4::IDENTITY,
+                [1.0, 1.0, 1.0, 0.0],
+                1.0,
+                1.0,
+                0.0,
+            );
+            renderer.set_object_casts_shadow(obj, false);
+        }
+        let valley_mesh = renderer.upload_mesh(&track.build_valley_floor_mesh());
+        let valley_obj = renderer.add_object_with_material(
+            valley_mesh,
+            mat_meadow,
+            Mat4::IDENTITY,
+            [0.95, 1.0, 0.92, 0.0],
+            1.0,
+            1.0,
+            0.0,
+        );
+        renderer.set_object_casts_shadow(valley_obj, false);
+
+        // 360-degree panoramic soaring distant alpine mountain range encircling the valley!
+        let dist_mtn_mesh = renderer.upload_mesh(&track.build_distant_mountains_mesh());
+        let dist_mtn_obj = renderer.add_object_with_material(
+            dist_mtn_mesh,
+            mat_basalt,
+            Mat4::IDENTITY,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+        );
+        renderer.set_object_casts_shadow(dist_mtn_obj, false);
 
         // Raised 3D FIA Red & White alternating motorsport apex rumble curbs (zero fake glow!)
         let curbs_mesh = renderer.upload_mesh(&track.build_apex_curbs_mesh());
@@ -401,6 +486,39 @@ impl CyberCanyonGame {
             .collect();
         renderer.add_instanced_batch(mesh_chevron, 0, 0.25, 0.30, 0.0, true, &chevron_insts);
 
+        // 1c. High-Detail Blender 5.3 Scenic Buildings & Alpine Pine Forest (4 single GPU-instanced draw calls!)
+        let mesh_coastal_villa = renderer.upload_mesh(&CyberCanyonTrack::build_coastal_villa_fallback_mesh());
+        let villa_insts: Vec<InstanceRaw> = track
+            .coastal_villa_instances()
+            .into_iter()
+            .map(|(m, c)| InstanceRaw::from_matrix(m, c))
+            .collect();
+        renderer.add_instanced_batch(mesh_coastal_villa, mat_building, 1.0, 1.0, 0.25, true, &villa_insts);
+
+        let mesh_modern_tower = renderer.upload_mesh(&CyberCanyonTrack::build_modern_tower_fallback_mesh());
+        let tower_insts: Vec<InstanceRaw> = track
+            .modern_tower_instances()
+            .into_iter()
+            .map(|(m, c)| InstanceRaw::from_matrix(m, c))
+            .collect();
+        renderer.add_instanced_batch(mesh_modern_tower, mat_building, 1.0, 1.0, 0.30, false, &tower_insts);
+
+        let mesh_pit_grandstand = renderer.upload_mesh(&CyberCanyonTrack::build_pit_grandstand_fallback_mesh());
+        let grandstand_insts: Vec<InstanceRaw> = track
+            .pit_grandstand_instances()
+            .into_iter()
+            .map(|(m, c)| InstanceRaw::from_matrix(m, c))
+            .collect();
+        renderer.add_instanced_batch(mesh_pit_grandstand, mat_building, 1.0, 1.0, 0.20, true, &grandstand_insts);
+
+        let mesh_pine_tree = renderer.upload_mesh(&CyberCanyonTrack::build_pine_tree_fallback_mesh());
+        let tree_insts: Vec<InstanceRaw> = track
+            .pine_tree_instances()
+            .into_iter()
+            .map(|(m, c)| InstanceRaw::from_matrix(m, c))
+            .collect();
+        renderer.add_instanced_batch(mesh_pine_tree, mat_foliage, 1.0, 1.0, 0.0, false, &tree_insts);
+
         // 2. Sleek Motorsport Sector Timing Arches (material_type = 4.0 -> Mode 3.0)
         let cp_mesh = renderer.upload_mesh(&CyberCanyonTrack::build_checkpoint_arch_mesh());
         let mut checkpoint_objs = [0usize; CHECKPOINTS_PER_LAP];
@@ -503,12 +621,12 @@ impl CyberCanyonGame {
         }
         car_graph.propagate_transforms();
 
-        // Deep obsidian metallic-flake hypercar body with automotive wet clearcoat (1.0)!
+        // Exotic Ferrari/McLaren Rosso Corsa Carmine metallic-flake supercar body with wet clearcoat (1.0)!
         let car_chassis_obj = renderer.add_object_with_material(
             mesh_chassis,
             mat_car_paint,
             car_xform,
-            [1.0, 1.0, 1.0, 0.0],
+            [0.86, 0.048, 0.056, 0.0],
             1.0,
             1.0,
             1.0,
@@ -590,6 +708,17 @@ impl CyberCanyonGame {
             renderer.set_object_casts_shadow(brake_disc_objs[i], false);
         }
 
+        // 4b. 6 Real 3D AI Grand-Tour Opponent Supercars (sharing real CarConcept `.glb` meshes via GPU instancing!)
+        let ai_traffic = AiTrafficSystem::spawn(&track);
+        let (ai_ch, ai_ca, ai_cb, ai_hd, ai_tl, ai_ti, ai_rm) = ai_traffic.build_body_instances();
+        let ai_chassis_batch = renderer.add_instanced_batch(mesh_chassis, mat_car_paint, 1.0, 1.0, 1.0, true, &ai_ch);
+        let ai_canopy_batch = renderer.add_instanced_batch(mesh_canopy, 0, 0.94, 0.05, 1.0, false, &ai_ca);
+        let ai_carbon_batch = renderer.add_instanced_batch(mesh_carbon, mat_car_carbon, 1.0, 1.0, 0.55, false, &ai_cb);
+        let ai_head_batch = renderer.add_instanced_batch(mesh_trim, 0, 0.1, 0.15, 0.0, false, &ai_hd);
+        let ai_tail_batch = renderer.add_instanced_batch(mesh_tail, 0, 0.1, 0.15, 0.0, false, &ai_tl);
+        let ai_tire_batch = renderer.add_instanced_batch(mesh_tire, 0, 0.08, 0.72, 0.0, false, &ai_ti);
+        let ai_rim_batch = renderer.add_instanced_batch(mesh_rim, 0, 0.94, 0.16, 0.0, false, &ai_rm);
+
         // 5. Holographic Ghost Rival Car (material_type = 5.0)
         let ghost_rival = GhostRecording::build_studio_par_ghost(&track);
         let ghost_obj = renderer.add_object(
@@ -603,7 +732,7 @@ impl CyberCanyonGame {
 
         let mut camera = Camera::new(width as f32 / height.max(1) as f32);
         camera.fov_y_rad = 54.0_f32.to_radians();
-        camera.far = 520.0;
+        camera.far = 1100.0;
 
         let fwd3 = Vec3::new(car.yaw.sin(), 0.0, car.yaw.cos());
         let init_eye = car.pos - fwd3 * 6.8 + Vec3::Y * 2.25;
@@ -637,9 +766,12 @@ impl CyberCanyonGame {
             smooth_cam_target: init_target,
             mat_asphalt,
             mat_basalt,
+            mat_meadow,
             mat_rail_left,
             mat_rail_right,
             mat_gantry,
+            mat_building,
+            mat_foliage,
             mat_curb,
             mat_car_paint,
             mat_car_carbon,
@@ -656,6 +788,18 @@ impl CyberCanyonGame {
             mesh_chevron,
             mesh_tunnel_arch,
             mesh_bridge_pylon,
+            mesh_coastal_villa,
+            mesh_modern_tower,
+            mesh_pit_grandstand,
+            mesh_pine_tree,
+            ai_traffic,
+            ai_chassis_batch,
+            ai_canopy_batch,
+            ai_carbon_batch,
+            ai_head_batch,
+            ai_tail_batch,
+            ai_tire_batch,
+            ai_rim_batch,
             car_graph,
             car_root_node,
             car_wing_node,
@@ -700,6 +844,37 @@ impl CyberCanyonGame {
     fn tick(&mut self, dt: f32) {
         self.elapsed_sec += dt;
         self.car.step(&self.track, &self.input, dt);
+
+        // Advance 6 live 3D AI opponent supercars + resolve elastic collisions & near-miss overtake bonuses!
+        let traffic_fx = self.ai_traffic.step(
+            &self.track,
+            self.car.pos,
+            self.car.speed_ms,
+            self.car.mass_kg(),
+            self.elapsed_sec,
+            dt,
+        );
+        if traffic_fx.collision_impulse.length_squared() > 1.0 {
+            self.car.apply_external_impulse(traffic_fx.collision_impulse);
+            self.car.shake_impulse = (self.car.shake_impulse + 0.45).min(1.0);
+            if let Some(cp) = traffic_fx.collision_point {
+                self.vfx.spawn_collision_sparks(cp);
+            }
+        }
+        if traffic_fx.clean_overtakes > 0 && !self.car.finished {
+            let bonus = (traffic_fx.clean_overtakes as f32) * 150.0;
+            self.car.total_score += bonus;
+            self.car.nitro = (self.car.nitro + (traffic_fx.clean_overtakes as f32) * 6.0).min(100.0);
+        }
+        let (ai_ch, ai_ca, ai_cb, ai_hd, ai_tl, ai_ti, ai_rm) = self.ai_traffic.build_body_instances();
+        self.renderer.update_instanced_batch(self.ai_chassis_batch, &ai_ch);
+        self.renderer.update_instanced_batch(self.ai_canopy_batch, &ai_ca);
+        self.renderer.update_instanced_batch(self.ai_carbon_batch, &ai_cb);
+        self.renderer.update_instanced_batch(self.ai_head_batch, &ai_hd);
+        self.renderer.update_instanced_batch(self.ai_tail_batch, &ai_tl);
+        self.renderer.update_instanced_batch(self.ai_tire_batch, &ai_ti);
+        self.renderer.update_instanced_batch(self.ai_rim_batch, &ai_rm);
+
         self.vfx.step(&self.car, dt);
 
         if self.car.run_started && !self.car.finished {
@@ -1195,12 +1370,17 @@ impl CyberCanyonGame {
             "basalt_cliff" => {
                 let _ = self.renderer.upload_material_texture(self.mat_basalt, slot, width, height, rgba);
             }
+            "meadow_grass" => {
+                let _ = self.renderer.upload_material_texture(self.mat_meadow, slot, width, height, rgba);
+                let _ = self.renderer.upload_material_texture(self.mat_foliage, slot, width, height, rgba);
+            }
             "guardrail_steel" => {
                 let _ = self.renderer.upload_material_texture(self.mat_rail_left, slot, width, height, rgba);
                 let _ = self.renderer.upload_material_texture(self.mat_rail_right, slot, width, height, rgba);
             }
             "concrete_gantry" => {
                 let _ = self.renderer.upload_material_texture(self.mat_gantry, slot, width, height, rgba);
+                let _ = self.renderer.upload_material_texture(self.mat_building, slot, width, height, rgba);
                 let _ = self.renderer.upload_material_texture(self.mat_curb, slot, width, height, rgba);
             }
             "car_paint" => {
@@ -1244,6 +1424,10 @@ impl CyberCanyonGame {
                 "Chevron_Sign" => Some(self.mesh_chevron),
                 "Tunnel_Arch" => Some(self.mesh_tunnel_arch),
                 "Bridge_Pylon" => Some(self.mesh_bridge_pylon),
+                "Coastal_Villa" => Some(self.mesh_coastal_villa),
+                "Modern_Tower" => Some(self.mesh_modern_tower),
+                "Pit_Grandstand" => Some(self.mesh_pit_grandstand),
+                "Pine_Tree" => Some(self.mesh_pine_tree),
                 _ => None,
             };
             let Some(slot) = target_slot else {
@@ -1265,6 +1449,7 @@ impl CyberCanyonGame {
     fn restart(&mut self, new_seed: u64) {
         self.run_seed = new_seed;
         self.car.reset_to_start(&self.track);
+        self.ai_traffic.reset(&self.track);
         self.vfx.reset();
         self.renderer.set_decals(&[]);
         self.renderer.set_smoke_particles(&[]);
