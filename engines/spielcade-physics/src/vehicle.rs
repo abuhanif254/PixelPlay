@@ -88,6 +88,7 @@ pub struct WheelVisualState {
     pub slip_ratio: f32,
     pub grounded: bool,
     pub contact_point: Vec3,
+    pub contact_normal: Vec3,
     pub surface: SurfaceMaterial,
 }
 
@@ -104,6 +105,7 @@ impl Default for WheelVisualState {
             slip_ratio: 0.0,
             grounded: false,
             contact_point: Vec3::ZERO,
+            contact_normal: Vec3::Y,
             surface: SurfaceMaterial::WetAsphalt,
         }
     }
@@ -438,6 +440,7 @@ impl VehicleRig {
             let props = hit.surface.properties();
             self.wheels[i].grounded = true;
             self.wheels[i].contact_point = hit.point;
+            self.wheels[i].contact_normal = hit.normal;
             self.wheels[i].surface = hit.surface;
 
             let spring_k = if is_front {

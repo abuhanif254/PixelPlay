@@ -88,7 +88,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "0.6.0",
+      "wasmVersion": "0.9.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -116,10 +116,20 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Initiate drifts early before apex entry with Space to build a 4.0x multiplier while recharging Nitro Overdrive.",
         "Straighten your nose cleanly after each corner to bank your unbanked drift chain before risking a high-speed barrier scrape.",
         "Save Nitro Overdrive for straight exits and chain it directly across the 6 glowing razor-lime Apex Boost Pads.",
-        "Press C to test Low Drift Cam or Hood Cam — Hood Cam offers the sharpest sightlines for clipping Sector 4-6 hairpins.",
+        "Press C (or click the camera pill) to switch between Chase, Wide Drift, Hood, and road-hugging Bumper Cam — crossing the finish line triggers a 360-degree Orbit showcase.",
         "Hit R anytime after a mistake for a zero-latency reset against your translucent holographic Ghost Rival."
       ],
       "changelog": [
+        {
+          "version": "0.9.0",
+          "date": "2026-12-05",
+          "notes": [
+            "Spielcade Engine v2.0 Milestone 5: Added GPU Alpha-Blended Decal (`fs_skidmark` with hardware depth bias) and Volumetric Smoke (`fs_smoke`) pipelines to `spielcade-engine`.",
+            "Engineered persistent 4-wheel terrain-conforming 3D tire skidmark ribbons (up to 2,200 pooled quads driven by live Rapier3D Pacejka slip angles, wheel load & surface material) alongside billowing volumetric drift tire smoke and puddle rooster-tail spray plumes.",
+            "Upgraded WebAudio synth engine to v2: 3-oscillator V10/cyber-turbine harmonic stack, pressurized turbo blow-off valve (BOV) on high-RPM shifts & Nitro release, slip-angle-driven tire screech, standing puddle splash, and dedicated low-frequency apex curb suspension thump.",
+            "Expanded camera rig to 4 switchable modes (Chase, Wide Drift, Hood, Road-Hugging Bumper) plus automatic 360-degree Orbit Finish showcase, and added live 2-Axis G-Force Meter, Drift Angle readout & one-click Camera switcher to the cockpit HUD."
+          ]
+        },
         {
           "version": "0.6.0",
           "date": "2026-12-05",

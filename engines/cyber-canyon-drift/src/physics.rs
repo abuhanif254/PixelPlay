@@ -30,6 +30,7 @@ pub struct VehicleState {
     pub rpm: f32,
     pub gear: i8,
     pub lateral_g: f32,
+    pub long_g: f32,
     pub is_drifting: bool,
     pub is_boosting: bool,
     pub is_braking: bool,
@@ -94,6 +95,7 @@ impl VehicleState {
             rpm: 1200.0,
             gear: 1,
             lateral_g: 0.0,
+            long_g: 0.0,
             is_drifting: false,
             is_boosting: false,
             is_braking: false,
@@ -152,6 +154,7 @@ impl VehicleState {
         self.rpm = 1200.0;
         self.gear = 1;
         self.lateral_g = 0.0;
+        self.long_g = 0.0;
         self.is_drifting = false;
         self.is_boosting = false;
         self.is_braking = false;
@@ -291,6 +294,7 @@ impl VehicleState {
         self.rpm = t.rpm;
         self.gear = t.gear;
         self.lateral_g = t.lateral_g;
+        self.long_g = t.long_g;
         self.is_drifting = t.is_drifting;
         self.is_braking = t.is_braking;
         self.on_curb = t.on_curb;

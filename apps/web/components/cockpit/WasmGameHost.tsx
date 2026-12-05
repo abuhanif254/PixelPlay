@@ -10,6 +10,7 @@ import {
   Volume2,
   VolumeX,
   Activity,
+  Camera,
   PanelRightClose,
   PanelRightOpen,
   ShieldCheck,
@@ -191,6 +192,13 @@ export default function WasmGameHost({
       return next;
     });
   }, []);
+
+  const cycleCamera = useCallback(() => {
+    if (!bridgeRef.current || phase !== 'playing') return;
+    const now = performance.now();
+    bridgeRef.current.send({ type: 'INPUT_KEY', code: 'KeyC', pressed: true, timestamp: now });
+    bridgeRef.current.send({ type: 'INPUT_KEY', code: 'KeyC', pressed: false, timestamp: now + 16 });
+  }, [phase]);
 
   const toggleFullscreen = useCallback(async () => {
     if (!containerRef.current) return;
@@ -454,6 +462,29 @@ export default function WasmGameHost({
             </div>
 
             <div className="flex items-center gap-3 px-3.5 py-1.5 rounded-lg bg-[#06070B]/80 backdrop-blur-md border border-white/10 font-mono tabular-nums">
+              {(typeof telemetry.lateralG === 'number' || typeof telemetry.longG === 'number') && (
+                <div
+                  className="hidden sm:flex flex-col items-center justify-center"
+                  title="Live 2-Axis G-Force Meter"
+                >
+                  <div className="relative w-9 h-9 rounded-full border border-white/15 bg-black/55">
+                    <div className="absolute inset-x-1 top-1/2 h-px bg-white/10" />
+                    <div className="absolute inset-y-1 left-1/2 w-px bg-white/10" />
+                    <div
+                      className="absolute w-2 h-2 rounded-full -translate-x-1/2 -translate-y-1/2 transition-transform duration-75"
+                      style={{
+                        left: `${50 + Math.max(-1, Math.min(1, (telemetry.lateralG ?? 0) / 2.2)) * 38}%`,
+                        top: `${50 + Math.max(-1, Math.min(1, (telemetry.longG ?? 0) / 2.2)) * 38}%`,
+                        backgroundColor:
+                          Math.hypot(telemetry.lateralG ?? 0, telemetry.longG ?? 0) > 1.35
+                            ? '#C8FF00'
+                            : accent,
+                        boxShadow: `0 0 8px ${accent}`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
               {typeof telemetry.gear === 'number' && (
                 <div className="flex flex-col items-center justify-center px-2 py-0.5 rounded bg-white/5 border border-white/10 min-w-[34px]">
                   <span className="text-[9px] uppercase text-zinc-500 leading-none">Gear</span>
@@ -503,7 +534,9 @@ export default function WasmGameHost({
             <div className="absolute bottom-14 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none">
               {(telemetry.driftScore ?? 0) > 10 && (
                 <div className="px-3 py-1 rounded-full bg-[#06070B]/85 border border-[#C8FF00]/40 backdrop-blur-md font-mono text-xs font-bold text-[#C8FF00] tabular-nums shadow-[0_0_24px_rgba(200,255,0,0.28)]">
-                  x{(telemetry.driftMultiplier ?? 1).toFixed(1)} DRIFT +{telemetry.driftScore?.toLocaleString()}
+                  x{(telemetry.driftMultiplier ?? 1).toFixed(1)} DRIFT
+                  {(telemetry.driftAngleDeg ?? 0) >= 8 ? ` ${telemetry.driftAngleDeg}°` : ''} +
+                  {telemetry.driftScore?.toLocaleString()}
                 </div>
               )}
               {typeof telemetry.nitroPct === 'number' && (
@@ -728,6 +761,15 @@ export default function WasmGameHost({
               className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
             >
               {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={cycleCamera}
+              title="Switch Camera View (C)"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer font-mono text-[10px] font-bold"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>{telemetry?.cameraMode || 'CHASE'}</span>
             </button>
             <button
               type="button"

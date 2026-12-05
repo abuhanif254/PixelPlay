@@ -124,6 +124,10 @@ export interface TelemetryFrame {
   rpm?: number;
   gear?: number;
   lateralG?: number;
+  longG?: number;
+  driftAngleDeg?: number;
+  cameraMode?: string;
+  culledObjects?: number;
   onCurb?: boolean;
   onPuddle?: boolean;
   renderScale?: number;

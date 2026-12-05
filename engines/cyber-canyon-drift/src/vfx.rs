@@ -1,5 +1,8 @@
+use std::collections::VecDeque;
+
 use glam::Vec3;
 use spielcade_engine::ParticleVertex;
+use spielcade_physics::SurfaceMaterial;
 
 use crate::physics::VehicleState;
 
@@ -11,7 +14,18 @@ struct SparkParticle {
     max_life: f32,
     size: f32,
     color: [f32; 3],
-    is_spray: bool,
+}
+
+#[derive(Clone, Copy)]
+struct SmokeParticle {
+    pos: Vec3,
+    vel: Vec3,
+    life: f32,
+    max_life: f32,
+    size: f32,
+    grow_rate: f32,
+    color: [f32; 3],
+    base_alpha: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -22,37 +36,80 @@ struct TrailNode {
     intensity: f32,
 }
 
+#[derive(Clone, Copy)]
+struct SkidAnchor {
+    left: Vec3,
+    right: Vec3,
+    center: Vec3,
+    color: [f32; 3],
+    alpha: f32,
+    v_dist: f32,
+}
+
+#[derive(Clone, Copy)]
+struct SkidQuad {
+    a_left: Vec3,
+    a_right: Vec3,
+    b_left: Vec3,
+    b_right: Vec3,
+    color: [f32; 3],
+    alpha_a: f32,
+    alpha_b: f32,
+    v_a: f32,
+    v_b: f32,
+}
+
 const TRAIL_LEN: usize = 24;
 const RAIN_COUNT: usize = 160;
+const MAX_SKID_QUADS: usize = 2200; // ~550m of persistent 4-wheel rubber skidmarks in 1 draw call!
+const MAX_SMOKE_PARTICLES: usize = 360;
 
-/// Zero-allocation pooled 3D VFX system emitting:
-/// - Fiery HDR golden-orange drift sparks
-/// - Wet-asphalt tire mist spray
-/// - Glowing crimson/cyan tail-light laser ribbons
-/// - Diagonal monsoon rain streaks around the camera
+/// Milestone 5 Zero-Allocation Pooled 3D VFX & Persistent Decal System:
+/// 1. Persistent terrain-conforming 3D Tire Skidmark Ribbons (`decal_vertices`, Alpha-Blended)
+/// 2. Volumetric Soft Alpha-Blended Drift Tire Smoke & Rain Rooster Spray (`smoke_vertices`)
+/// 3. Fiery HDR Drift & Barrier Contact Sparks, Tail Laser Trails & Monsoon Rain (`vertices`, Additive)
 pub struct CyberVfxSystem {
-    particles: Vec<SparkParticle>,
+    sparks: Vec<SparkParticle>,
+    smoke: Vec<SmokeParticle>,
     trail: Vec<TrailNode>,
     trail_sample_acc: f32,
+    skid_quads: VecDeque<SkidQuad>,
+    skid_anchors: [Option<SkidAnchor>; 4],
+    skid_dirty: bool,
     rng_state: u32,
+    pub decal_vertices: Vec<ParticleVertex>,
+    pub smoke_vertices: Vec<ParticleVertex>,
     pub vertices: Vec<ParticleVertex>,
 }
 
 impl CyberVfxSystem {
     pub fn new() -> Self {
         Self {
-            particles: Vec::with_capacity(320),
+            sparks: Vec::with_capacity(300),
+            smoke: Vec::with_capacity(MAX_SMOKE_PARTICLES),
             trail: Vec::with_capacity(TRAIL_LEN),
             trail_sample_acc: 0.0,
+            skid_quads: VecDeque::with_capacity(MAX_SKID_QUADS),
+            skid_anchors: [None; 4],
+            skid_dirty: true,
             rng_state: 0x9E37_79B9,
+            decal_vertices: Vec::with_capacity(MAX_SKID_QUADS * 6),
+            smoke_vertices: Vec::with_capacity(MAX_SMOKE_PARTICLES * 6),
             vertices: Vec::with_capacity(4800),
         }
     }
 
     pub fn reset(&mut self) {
-        self.particles.clear();
+        self.sparks.clear();
+        self.smoke.clear();
         self.trail.clear();
         self.trail_sample_acc = 0.0;
+        self.skid_quads.clear();
+        self.skid_anchors = [None; 4];
+        self.skid_dirty = true;
+        self.decal_vertices.clear();
+        self.smoke_vertices.clear();
+        self.vertices.clear();
     }
 
     #[inline]
@@ -66,39 +123,208 @@ impl CyberVfxSystem {
     }
 
     pub fn step(&mut self, car: &VehicleState, dt: f32) {
-        let fwd = Vec3::new(car.yaw.sin(), 0.0, car.yaw.cos());
-        let right = Vec3::new(-car.yaw.cos(), 0.0, car.yaw.sin());
+        let fwd = (car.rot * Vec3::Z).normalize_or_zero();
+        let right = (car.rot * (-Vec3::X)).normalize_or_zero();
         let speed_ratio = (car.speed_ms / 85.0).clamp(0.0, 1.0);
 
-        // 1. Update existing sparks & tire mist spray
+        // 1. Update additive HDR sparks
         let mut i = 0;
-        while i < self.particles.len() {
-            let p = &mut self.particles[i];
+        while i < self.sparks.len() {
+            let p = &mut self.sparks[i];
             p.life -= dt;
             if p.life <= 0.0 {
-                self.particles.swap_remove(i);
+                self.sparks.swap_remove(i);
                 continue;
             }
-            if p.is_spray {
-                p.vel *= (1.0 - dt * 2.2).max(0.0);
-                p.vel.y += 1.4 * dt;
-                p.size += dt * 1.1;
-            } else {
-                p.vel.y -= 18.0 * dt; // Gravity pulls sparks down to wet asphalt
-                p.vel *= (1.0 - dt * 0.9).max(0.0);
-                if p.pos.y < car.pos.y + 0.05 && p.vel.y < 0.0 {
-                    p.vel.y = -p.vel.y * 0.35; // Spark bounce off wet road!
-                }
+            p.vel.y -= 18.0 * dt;
+            p.vel *= (1.0 - dt * 0.9).max(0.0);
+            if p.pos.y < car.pos.y + 0.05 && p.vel.y < 0.0 {
+                p.vel.y = -p.vel.y * 0.35;
             }
             p.pos += p.vel * dt;
             i += 1;
         }
 
-        // 2. Emit fiery golden-orange HDR drift sparks from rear tires & exact Rapier3D barrier contact points!
+        // 2. Update volumetric alpha-blended tire smoke & rooster spray puffs
+        let mut s_i = 0;
+        while s_i < self.smoke.len() {
+            let p = &mut self.smoke[s_i];
+            p.life -= dt;
+            if p.life <= 0.0 {
+                self.smoke.swap_remove(s_i);
+                continue;
+            }
+            p.vel *= (1.0 - dt * 2.1).max(0.0);
+            p.vel.y += 1.35 * dt; // Warm tire smoke rises & curls organically
+            p.size += p.grow_rate * dt;
+            p.pos += p.vel * dt;
+            s_i += 1;
+        }
+
+        // 3. Emit Pacejka Slip-Driven Persistent Tire Skidmarks & Volumetric Drift Smoke per wheel!
+        let wheels = *car.wheels();
+        for (wi, w) in wheels.iter().enumerate() {
+            let is_rear = wi >= 2;
+            let lat_slip = (w.slip_angle.abs() - 0.13).max(0.0) * 2.6;
+            let long_slip = (w.slip_ratio.abs() - 0.24).max(0.0) * 2.1;
+            let drift_floor = if car.is_drifting && is_rear { 0.58 } else { 0.0 };
+            let brake_floor = if car.is_braking && car.speed_ms > 20.0 { 0.42 } else { 0.0 };
+            let load_scale = (w.normal_load_n / 3400.0).clamp(0.25, 1.35);
+            let raw_intensity = lat_slip.max(long_slip).max(drift_floor).max(brake_floor) * load_scale;
+            let on_puddle = w.surface == SurfaceMaterial::StandingPuddle;
+            let should_mark = w.grounded
+                && car.speed_ms > 7.5
+                && (raw_intensity > 0.12 || (on_puddle && car.speed_ms > 22.0));
+
+            if should_mark {
+                let n = if w.contact_normal.length_squared() > 0.1 {
+                    w.contact_normal.normalize()
+                } else {
+                    Vec3::Y
+                };
+                // Lift 2.8cm along surface normal + hardware GPU depth bias -> zero z-fighting!
+                let center = w.contact_point + n * 0.028;
+                let half_w = if is_rear { 0.215 } else { 0.180 };
+                let (color, alpha) = if on_puddle {
+                    // Hydroplane watery displacement streak
+                    ([0.36, 0.48, 0.60], (0.28 + speed_ratio * 0.28).clamp(0.18, 0.55))
+                } else {
+                    // Deep charred vulcanized rubber streak
+                    ([0.012, 0.014, 0.018], (raw_intensity * 0.72).clamp(0.16, 0.80))
+                };
+
+                if let Some(prev) = self.skid_anchors[wi] {
+                    let delta = center - prev.center;
+                    let dist = delta.length();
+                    if dist > 3.8 {
+                        // Break cleanly across resets/teleports
+                        let side = right.reject_from(n).normalize_or_zero() * half_w;
+                        self.skid_anchors[wi] = Some(SkidAnchor {
+                            left: center - side,
+                            right: center + side,
+                            center,
+                            color,
+                            alpha,
+                            v_dist: 0.0,
+                        });
+                    } else if dist >= 0.24 {
+                        let travel_dir = delta / dist;
+                        let side = travel_dir.cross(n).normalize_or_zero() * half_w;
+                        let new_left = center - side;
+                        let new_right = center + side;
+                        let v_next = prev.v_dist + dist;
+
+                        if self.skid_quads.len() >= MAX_SKID_QUADS {
+                            self.skid_quads.pop_front();
+                        }
+                        self.skid_quads.push_back(SkidQuad {
+                            a_left: prev.left,
+                            a_right: prev.right,
+                            b_left: new_left,
+                            b_right: new_right,
+                            color,
+                            alpha_a: prev.alpha,
+                            alpha_b: alpha,
+                            v_a: prev.v_dist,
+                            v_b: v_next,
+                        });
+                        self.skid_anchors[wi] = Some(SkidAnchor {
+                            left: new_left,
+                            right: new_right,
+                            center,
+                            color,
+                            alpha,
+                            v_dist: v_next,
+                        });
+                        self.skid_dirty = true;
+                    }
+                } else {
+                    let side = right.reject_from(n).normalize_or_zero() * half_w;
+                    self.skid_anchors[wi] = Some(SkidAnchor {
+                        left: center - side,
+                        right: center + side,
+                        center,
+                        color,
+                        alpha,
+                        v_dist: 0.0,
+                    });
+                }
+
+                // Volumetric billowing drift smoke / puddle rooster-tail spray from exact contact patch!
+                let emit_smoke = (is_rear && raw_intensity > 0.34 && car.speed_ms > 15.0)
+                    || (on_puddle && car.speed_ms > 20.0);
+                if emit_smoke && self.smoke.len() < MAX_SMOKE_PARTICLES {
+                    let spawn_count = if on_puddle { 2 } else if car.is_drifting { 2 } else { 1 };
+                    for _ in 0..spawn_count {
+                        if self.smoke.len() >= MAX_SMOKE_PARTICLES {
+                            break;
+                        }
+                        let jitter = Vec3::new(
+                            (self.rand01() - 0.5) * 0.42,
+                            0.14 + self.rand01() * 0.22,
+                            (self.rand01() - 0.5) * 0.42,
+                        );
+                        let (smoke_col, base_alpha, init_size, grow, max_life) = if on_puddle {
+                            // Misty sunlit-twilight water rooster plume
+                            ([0.52, 0.66, 0.78], 0.34, 0.46, 1.55, 0.55 + self.rand01() * 0.25)
+                        } else {
+                            // Thick tire rubber smoke with warm subtle crimson tail-light tint!
+                            let tail_tint = if car.is_braking { 0.14 } else { 0.06 };
+                            let v = 0.62 + self.rand01() * 0.18;
+                            (
+                                [v + tail_tint, v * 0.96, v * 1.04],
+                                (0.26 + raw_intensity * 0.22).clamp(0.22, 0.50),
+                                0.52 + self.rand01() * 0.22,
+                                2.15 + speed_ratio * 0.85,
+                                0.75 + self.rand01() * 0.55,
+                            )
+                        };
+                        let vel = -fwd * (3.2 + speed_ratio * 6.5)
+                            + right * ((self.rand01() - 0.5) * 3.8 - car.slip_angle * 4.2)
+                            + Vec3::Y * (1.1 + self.rand01() * 1.8);
+                        self.smoke.push(SmokeParticle {
+                            pos: w.contact_point + jitter,
+                            vel,
+                            life: max_life,
+                            max_life,
+                            size: init_size,
+                            grow_rate: grow,
+                            color: smoke_col,
+                            base_alpha,
+                        });
+                    }
+                }
+            } else {
+                // Wheel stopped slipping or lifted -> cleanly terminate current ribbon
+                self.skid_anchors[wi] = None;
+            }
+        }
+
+        // Subtle high-speed wet-tarmac mist behind rear wheels even when driving straight
+        if car.speed_ms > 28.0 && self.smoke.len() < MAX_SMOKE_PARTICLES {
+            let side = if self.rand01() > 0.5 { 1.0 } else { -1.0 };
+            let spawn = car.pos - fwd * 1.85 + right * side + Vec3::Y * 0.22;
+            let max_life = 0.36 + self.rand01() * 0.20;
+            let vel = -fwd * (5.5 + speed_ratio * 8.0)
+                + right * ((self.rand01() - 0.5) * 2.2)
+                + Vec3::Y * (1.0 + self.rand01() * 1.3);
+            self.smoke.push(SmokeParticle {
+                pos: spawn,
+                vel,
+                life: max_life,
+                max_life,
+                size: 0.38 + speed_ratio * 0.28,
+                grow_rate: 1.15,
+                color: [0.42, 0.55, 0.68],
+                base_alpha: 0.16,
+            });
+        }
+
+        // 4. Emit fiery golden-orange HDR drift sparks & exact Rapier3D barrier contact sparks!
         if let Some(impact_pt) = car.last_impact_pos {
             let impact_n = car.last_impact_normal;
-            for _ in 0..12 {
-                if self.particles.len() >= 280 {
+            for _ in 0..14 {
+                if self.sparks.len() >= 280 {
                     break;
                 }
                 let jitter = Vec3::new(
@@ -106,24 +332,24 @@ impl CyberVfxSystem {
                     1.8 + self.rand01() * 5.2,
                     (self.rand01() - 0.5) * 4.5,
                 );
-                let vel = -fwd * (8.0 + car.speed_ms * 0.35) + impact_n * (5.5 + self.rand01() * 6.0) + jitter;
+                let vel =
+                    -fwd * (8.0 + car.speed_ms * 0.35) + impact_n * (5.5 + self.rand01() * 6.0) + jitter;
                 let hot = self.rand01();
                 let life = 0.28 + self.rand01() * 0.36;
                 let size = 0.12 + self.rand01() * 0.11;
-                self.particles.push(SparkParticle {
+                self.sparks.push(SparkParticle {
                     pos: impact_pt + impact_n * 0.15,
                     vel,
                     life,
                     max_life: 0.64,
                     size,
                     color: [3.8, 1.55 + hot * 1.2, 0.25 + hot * 0.35],
-                    is_spray: false,
                 });
             }
         } else if (car.is_drifting || car.shake_impulse > 0.25) && car.speed_ms > 20.0 {
             let burst = if car.shake_impulse > 0.35 { 8 } else { 5 };
             for _ in 0..burst {
-                if self.particles.len() >= 280 {
+                if self.sparks.len() >= 280 {
                     break;
                 }
                 let side = if self.rand01() > 0.5 { 0.96 } else { -0.96 };
@@ -135,50 +361,18 @@ impl CyberVfxSystem {
                 let hot = self.rand01();
                 let life = 0.28 + self.rand01() * 0.34;
                 let size = 0.11 + self.rand01() * 0.10;
-                self.particles.push(SparkParticle {
+                self.sparks.push(SparkParticle {
                     pos: spawn,
                     vel,
                     life,
                     max_life: 0.62,
                     size,
-                    color: [3.2, 1.25 + hot * 1.1, 0.25 + hot * 0.3], // Blazing HDR orange-gold!
-                    is_spray: false,
+                    color: [3.2, 1.25 + hot * 1.1, 0.25 + hot * 0.3],
                 });
             }
         }
 
-        // 3. Emit monsoon wet-asphalt & standing puddle tire spray plumes behind rear wheels
-        if car.speed_ms > 18.0 {
-            let spray_count = if car.on_puddle {
-                5
-            } else if car.is_drifting {
-                3
-            } else {
-                1
-            };
-            for _ in 0..spray_count {
-                if self.particles.len() >= 300 {
-                    break;
-                }
-                let side = if self.rand01() > 0.5 { 1.0 } else { -1.0 };
-                let spawn = car.pos - fwd * 1.75 + right * side + Vec3::Y * 0.22;
-                let vel = -fwd * (5.0 + speed_ratio * 10.0)
-                    + right * ((self.rand01() - 0.5) * 3.5)
-                    + Vec3::Y * (1.2 + self.rand01() * 1.8);
-                let life = 0.35 + self.rand01() * 0.28;
-                self.particles.push(SparkParticle {
-                    pos: spawn,
-                    vel,
-                    life,
-                    max_life: 0.63,
-                    size: 0.42 + speed_ratio * 0.35,
-                    color: [0.30, 0.44, 0.58], // Cool misty rain spray
-                    is_spray: true,
-                });
-            }
-        }
-
-        // 4. Record glowing crimson/cyan tail-light laser trail ribbon behind lightbar
+        // 5. Record glowing crimson/cyan tail-light laser trail ribbon behind lightbar
         self.trail_sample_acc += dt;
         if self.trail_sample_acc >= 0.022 && car.speed_ms > 12.0 {
             self.trail_sample_acc = 0.0;
@@ -203,14 +397,64 @@ impl CyberVfxSystem {
         }
     }
 
-    /// Rebuilds the single-draw-call additive particle vertex buffer for this frame.
+    /// Rebuilds the persistent tire skidmark decal vertices only when new rubber was laid down.
+    pub fn take_dirty_decals(&mut self) -> bool {
+        if !self.skid_dirty {
+            return false;
+        }
+        self.skid_dirty = false;
+        self.decal_vertices.clear();
+        let total = self.skid_quads.len();
+        let fade_window = (MAX_SKID_QUADS / 6).max(1);
+        for (idx, q) in self.skid_quads.iter().enumerate() {
+            // Smoothly fade oldest 15% of ring buffer when full so marks never pop abruptly
+            let age_fade = if total >= MAX_SKID_QUADS - fade_window && idx < fade_window {
+                (idx as f32) / (fade_window as f32)
+            } else {
+                1.0
+            };
+            let ca = [q.color[0], q.color[1], q.color[2], q.alpha_a * age_fade];
+            let cb = [q.color[0], q.color[1], q.color[2], q.alpha_b * age_fade];
+            let v0 = ParticleVertex { position: q.a_left.to_array(), uv: [0.0, q.v_a], color: ca };
+            let v1 = ParticleVertex { position: q.a_right.to_array(), uv: [1.0, q.v_a], color: ca };
+            let v2 = ParticleVertex { position: q.b_right.to_array(), uv: [1.0, q.v_b], color: cb };
+            let v3 = ParticleVertex { position: q.b_left.to_array(), uv: [0.0, q.v_b], color: cb };
+            self.decal_vertices.extend_from_slice(&[v0, v1, v2, v0, v2, v3]);
+        }
+        true
+    }
+
+    /// Rebuilds the alpha-blended volumetric smoke buffer AND additive HDR particle buffer for this frame.
     pub fn build_vertices(&mut self, cam_eye: Vec3, cam_target: Vec3, elapsed_sec: f32, speed_ms: f32) {
+        self.smoke_vertices.clear();
         self.vertices.clear();
+
         let cam_fwd = (cam_target - cam_eye).normalize_or_zero();
         let cam_right = cam_fwd.cross(Vec3::Y).normalize_or_zero();
         let cam_up = cam_right.cross(cam_fwd).normalize_or_zero();
 
-        // A. Glowing Twin Tail-Light Ribbons (2 sleek trails streaming from left & right tail bar edges)
+        // A. Volumetric Alpha-Blended Drift Tire Smoke & Rain Rooster Spray
+        for p in &self.smoke {
+            let life_t = (p.life / p.max_life).clamp(0.0, 1.0);
+            // Smooth quick fade-in (0.85..1.0) and lingering wispy fade-out (0.0..0.85)
+            let fade_in = ((1.0 - life_t) * 6.5).clamp(0.0, 1.0);
+            let alpha = fade_in * life_t * life_t * p.base_alpha;
+            let half = p.size * 0.5;
+            let rx = cam_right * half;
+            let ry = cam_up * half;
+            let c = [p.color[0], p.color[1], p.color[2], alpha];
+            push_quad(
+                &mut self.smoke_vertices,
+                p.pos - rx - ry,
+                p.pos + rx - ry,
+                p.pos + rx + ry,
+                p.pos - rx + ry,
+                c,
+                c,
+            );
+        }
+
+        // B. Glowing Twin Tail-Light Ribbons (Additive HDR)
         if self.trail.len() >= 2 {
             let n = self.trail.len();
             for i in 0..(n - 1) {
@@ -218,8 +462,6 @@ impl CyberVfxSystem {
                 let b = self.trail[i + 1];
                 let fade_a = (i as f32 / n as f32).powi(2) * a.intensity;
                 let fade_b = ((i + 1) as f32 / n as f32).powi(2) * b.intensity;
-
-                // Left tail ribbon & Right tail ribbon
                 let half_h = 0.075_f32;
                 for &(pa, pb) in &[(a.left, b.left), (a.right, b.right)] {
                     let up_off = Vec3::Y * half_h;
@@ -236,53 +478,36 @@ impl CyberVfxSystem {
             }
         }
 
-        // B. Drift Sparks (velocity-stretched fiery HDR streaks) & Wet Tire Spray Mist
-        for p in &self.particles {
+        // C. Velocity-Stretched Fiery HDR Drift & Barrier Sparks (Additive)
+        for p in &self.sparks {
             let t = (p.life / p.max_life).clamp(0.0, 1.0);
-            if p.is_spray {
-                let half = p.size * 0.5;
-                let rx = cam_right * half;
-                let ry = cam_up * half;
-                let c = [p.color[0], p.color[1], p.color[2], t * 0.24];
-                push_quad(
-                    &mut self.vertices,
-                    p.pos - rx - ry,
-                    p.pos + rx - ry,
-                    p.pos + rx + ry,
-                    p.pos - rx + ry,
-                    c,
-                    c,
-                );
-            } else {
-                // Stretch spark along its velocity vector for authentic high-shutter camera streak!
-                let v_dir = p.vel.normalize_or_zero();
-                let streak_len = (p.vel.length() * 0.042).clamp(0.22, 1.45);
-                let side = v_dir.cross(cam_fwd).normalize_or_zero() * (p.size * 0.45);
-                let head = p.pos + v_dir * (streak_len * 0.3);
-                let tail = p.pos - v_dir * (streak_len * 0.7);
-                let col_head = [p.color[0], p.color[1], p.color[2], t];
-                let col_tail = [p.color[0] * 0.7, p.color[1] * 0.35, 0.1, t * 0.15];
-                push_quad(
-                    &mut self.vertices,
-                    tail - side,
-                    tail + side,
-                    head + side,
-                    head - side,
-                    col_tail,
-                    col_head,
-                );
-            }
+            let v_dir = p.vel.normalize_or_zero();
+            let streak_len = (p.vel.length() * 0.042).clamp(0.22, 1.45);
+            let side = v_dir.cross(cam_fwd).normalize_or_zero() * (p.size * 0.45);
+            let head = p.pos + v_dir * (streak_len * 0.3);
+            let tail = p.pos - v_dir * (streak_len * 0.7);
+            let col_head = [p.color[0], p.color[1], p.color[2], t];
+            let col_tail = [p.color[0] * 0.7, p.color[1] * 0.35, 0.1, t * 0.15];
+            push_quad(
+                &mut self.vertices,
+                tail - side,
+                tail + side,
+                head + side,
+                head - side,
+                col_tail,
+                col_head,
+            );
         }
 
-        // C. Atmospheric Monsoon Rain Streaks around the camera frustum
+        // D. Atmospheric Monsoon Rain Streaks around the camera frustum (Additive)
         let speed_factor = (speed_ms / 80.0).clamp(0.0, 1.0);
-        let rain_slant = (Vec3::new(-0.18, -1.0, 0.0) - cam_fwd * (0.28 + speed_factor * 0.45)).normalize();
+        let rain_slant =
+            (Vec3::new(-0.18, -1.0, 0.0) - cam_fwd * (0.28 + speed_factor * 0.45)).normalize();
         let rain_side = rain_slant.cross(cam_fwd).normalize_or_zero() * 0.014;
         let rain_len = 0.75 + speed_factor * 0.55;
 
         for i in 0..RAIN_COUNT {
             let fi = i as f32;
-            // Deterministic toroidal rain volume centered around camera eye
             let rx = ((fi * 17.31).sin() * 43758.545).fract().abs() * 24.0 - 12.0;
             let rz = ((fi * 29.73).cos() * 29183.123).fract().abs() * 24.0 + 2.5;
             let fall_phase = (((fi * 11.17).sin() * 12345.67).fract().abs() + elapsed_sec * 1.85) % 1.0;

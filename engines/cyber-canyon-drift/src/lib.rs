@@ -38,6 +38,7 @@ enum CameraMode {
     Chase,
     LowDrift,
     Hood,
+    Bumper,
 }
 
 impl CameraMode {
@@ -45,7 +46,17 @@ impl CameraMode {
         match self {
             Self::Chase => Self::LowDrift,
             Self::LowDrift => Self::Hood,
-            Self::Hood => Self::Chase,
+            Self::Hood => Self::Bumper,
+            Self::Bumper => Self::Chase,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Chase => "CHASE",
+            Self::LowDrift => "DRIFT",
+            Self::Hood => "HOOD",
+            Self::Bumper => "BUMPER",
         }
     }
 }
@@ -810,47 +821,76 @@ impl CyberCanyonGame {
             }
         }
 
-        // Cinematic Low-Angle Spring-Damped Chase / Drift / Hood Camera
+        // 4-Mode Motorsport Camera Rig (Chase / Wide Drift / Hood / Road-Hugging Bumper)
+        // + Automatic 360-deg Cinematic Orbit Showcase upon crossing the Finish Line!
         let fwd_h = Vec3::new(self.car.yaw.sin(), 0.0, self.car.yaw.cos());
         let right_h = Vec3::new(-self.car.yaw.cos(), 0.0, self.car.yaw.sin());
         let speed_ratio = (self.car.speed_ms / 95.0).clamp(0.0, 1.0);
 
-        let (desired_eye, desired_target, desired_fov_deg) = match self.camera_mode {
-            CameraMode::Chase => {
-                let back = 6.7 + speed_ratio * 1.45;
-                let height = 2.20 + speed_ratio * 0.30;
-                let drift_swing = right_h * (self.car.slip_angle * 2.35);
-                (
-                    self.car.pos - fwd_h * back + Vec3::Y * height + drift_swing,
-                    self.car.pos + fwd_h * 9.5 + Vec3::Y * 1.05,
-                    54.0 + speed_ratio * 15.0 + if self.car.is_boosting { 6.5 } else { 0.0 },
-                )
+        let (desired_eye, desired_target, desired_fov_deg, cam_up) = if self.car.finished {
+            let orbit_ang = self.elapsed_sec * 0.58;
+            let orbit_off = Vec3::new(orbit_ang.sin() * 6.4, 1.85, orbit_ang.cos() * 6.4);
+            (
+                self.car.pos + orbit_off,
+                self.car.pos + Vec3::Y * 0.85,
+                50.0,
+                Vec3::Y,
+            )
+        } else {
+            let cam_bank = Quat::from_axis_angle(fwd_h, self.car.roll * 0.34) * Vec3::Y;
+            match self.camera_mode {
+                CameraMode::Chase => {
+                    let back = 6.7 + speed_ratio * 1.45;
+                    let height = 2.20 + speed_ratio * 0.30;
+                    let drift_swing = right_h * (self.car.slip_angle * 2.35);
+                    (
+                        self.car.pos - fwd_h * back + Vec3::Y * height + drift_swing,
+                        self.car.pos + fwd_h * 9.5 + Vec3::Y * 1.05,
+                        54.0 + speed_ratio * 15.0 + if self.car.is_boosting { 6.5 } else { 0.0 },
+                        cam_bank,
+                    )
+                }
+                CameraMode::LowDrift => {
+                    let back = 5.1 + speed_ratio * 0.90;
+                    let drift_swing = right_h * (self.car.slip_angle * 3.25);
+                    (
+                        self.car.pos - fwd_h * back + Vec3::Y * 1.34 + drift_swing,
+                        self.car.pos + fwd_h * 11.0 + Vec3::Y * 0.82,
+                        59.0 + speed_ratio * 15.0 + if self.car.is_boosting { 7.5 } else { 0.0 },
+                        cam_bank,
+                    )
+                }
+                CameraMode::Hood => (
+                    self.car.pos + fwd_h * 0.95 + Vec3::Y * 1.18,
+                    self.car.pos + fwd_h * 24.0 + Vec3::Y * 0.80,
+                    64.0 + speed_ratio * 12.0,
+                    cam_bank,
+                ),
+                CameraMode::Bumper => (
+                    self.car.pos + fwd_h * 2.48 + Vec3::Y * 0.56,
+                    self.car.pos + fwd_h * 28.0 + Vec3::Y * 0.50,
+                    70.0 + speed_ratio * 11.0 + if self.car.is_boosting { 5.0 } else { 0.0 },
+                    cam_bank,
+                ),
             }
-            CameraMode::LowDrift => {
-                let back = 5.2 + speed_ratio * 0.85;
-                let drift_swing = right_h * (self.car.slip_angle * 2.8);
-                (
-                    self.car.pos - fwd_h * back + Vec3::Y * 1.38 + drift_swing,
-                    self.car.pos + fwd_h * 11.5 + Vec3::Y * 0.85,
-                    58.0 + speed_ratio * 15.0 + if self.car.is_boosting { 7.5 } else { 0.0 },
-                )
-            }
-            CameraMode::Hood => (
-                self.car.pos + fwd_h * 0.95 + Vec3::Y * 1.18,
-                self.car.pos + fwd_h * 24.0 + Vec3::Y * 0.80,
-                64.0 + speed_ratio * 12.0,
-            ),
         };
 
-        let follow_lerp = match self.camera_mode {
-            CameraMode::Hood => 1.0,
-            _ => (dt * 9.5).min(1.0),
+        let follow_lerp = if self.car.finished {
+            (dt * 3.8).min(1.0)
+        } else {
+            match self.camera_mode {
+                CameraMode::Hood | CameraMode::Bumper => 1.0,
+                _ => (dt * 9.5).min(1.0),
+            }
         };
         self.smooth_cam_eye = self.smooth_cam_eye.lerp(desired_eye, follow_lerp);
         self.smooth_cam_target = self.smooth_cam_target.lerp(desired_target, (dt * 12.0).min(1.0));
 
-        let shake_amp =
-            self.car.shake_impulse * 0.20 + if self.car.is_boosting { 0.032 } else { 0.0 };
+        let shake_amp = if self.car.finished {
+            0.0
+        } else {
+            self.car.shake_impulse * 0.20 + if self.car.is_boosting { 0.032 } else { 0.0 }
+        };
         let shake = if shake_amp > 0.001 {
             Vec3::new(
                 (self.elapsed_sec * 57.0).sin() * shake_amp,
@@ -863,9 +903,8 @@ impl CyberCanyonGame {
 
         let target_fov = desired_fov_deg.to_radians();
         self.camera.fov_y_rad += (target_fov - self.camera.fov_y_rad) * (dt * 6.5).min(1.0);
-        let cam_bank = Quat::from_axis_angle(fwd_h, self.car.roll * 0.34) * Vec3::Y;
         self.camera
-            .set_look_at(self.smooth_cam_eye + shake, self.smooth_cam_target, cam_bank);
+            .set_look_at(self.smooth_cam_eye + shake, self.smooth_cam_target, cam_up);
 
         if self.car.finished && !self.run_emitted {
             self.run_emitted = true;
@@ -891,10 +930,14 @@ impl CyberCanyonGame {
             }
         }
 
-        // Upload single-draw-call additive VFX (sparks + wet tire spray + crimson light trails + monsoon rain)
+        // Upload persistent 3D skidmark decals (dirty-flagged), volumetric smoke & additive HDR VFX
+        if self.vfx.take_dirty_decals() {
+            self.renderer.set_decals(&self.vfx.decal_vertices);
+        }
         let eye = self.camera.eye_position();
         self.vfx
             .build_vertices(eye, self.camera.target, self.elapsed_sec, self.car.speed_ms);
+        self.renderer.set_smoke_particles(&self.vfx.smoke_vertices);
         self.renderer.set_particles(&self.vfx.vertices);
 
         // Build 32-Light Dynamic Array:
@@ -1026,6 +1069,22 @@ impl CyberCanyonGame {
                 &"lateralG".into(),
                 &JsValue::from(((self.car.lateral_g as f64) * 10.0).round() / 10.0),
             );
+            let _ = js_sys::Reflect::set(
+                &obj,
+                &"longG".into(),
+                &JsValue::from(((self.car.long_g as f64) * 10.0).round() / 10.0),
+            );
+            let _ = js_sys::Reflect::set(
+                &obj,
+                &"driftAngleDeg".into(),
+                &JsValue::from(self.car.slip_angle.to_degrees().abs().round() as u32),
+            );
+            let cam_label = if self.car.finished {
+                "ORBIT"
+            } else {
+                self.camera_mode.label()
+            };
+            let _ = js_sys::Reflect::set(&obj, &"cameraMode".into(), &JsValue::from_str(cam_label));
             let _ = js_sys::Reflect::set(&obj, &"onCurb".into(), &JsValue::from(self.car.on_curb));
             let _ = js_sys::Reflect::set(&obj, &"onPuddle".into(), &JsValue::from(self.car.on_puddle));
             let _ = js_sys::Reflect::set(
@@ -1184,6 +1243,8 @@ impl CyberCanyonGame {
         self.run_seed = new_seed;
         self.car.reset_to_start(&self.track);
         self.vfx.reset();
+        self.renderer.set_decals(&[]);
+        self.renderer.set_smoke_particles(&[]);
         self.ghost_recorder.reset();
         self.run_emitted = false;
         self.paused = false;

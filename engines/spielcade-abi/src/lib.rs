@@ -204,5 +204,9 @@ mod tests {
             shadow.contains("fn vs_shadow_instanced("),
             "shadow_shader.wgsl must expose vs_shadow_instanced entry point"
         );
+        // Milestone 5 Skidmark Decal & Volumetric Smoke shader guards
+        let particle = include_str!("../../spielcade-engine/src/particle_shader.wgsl");
+        assert!(particle.contains("fn fs_skidmark("), "particle_shader.wgsl must expose fs_skidmark");
+        assert!(particle.contains("fn fs_smoke("), "particle_shader.wgsl must expose fs_smoke");
     }
 }

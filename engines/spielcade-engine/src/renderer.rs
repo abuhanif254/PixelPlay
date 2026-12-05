@@ -10,7 +10,9 @@ use crate::mesh::{InstanceRaw, MeshData, PbrVertex};
 use crate::shadow::{CascadeShadowSystem, SHADOW_CASCADE_SIZE};
 use crate::texture::{MaterialTextureSlot, MaterialUniforms, MipKind, PbrMaterial, TextureSystem};
 
-const MAX_PARTICLE_VERTICES: usize = 7200; // 1,200 simultaneous 3D VFX quads in 1 draw call
+const MAX_PARTICLE_VERTICES: usize = 7200; // 1,200 simultaneous 3D additive VFX quads in 1 draw call
+const MAX_DECAL_VERTICES: usize = 14400; // 2,400 persistent 3D terrain-conforming tire skidmark quads
+const MAX_SMOKE_VERTICES: usize = 6000; // 1,000 soft alpha-blended volumetric smoke/spray puffs
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
@@ -136,6 +138,8 @@ pub struct PbrRenderer {
     sky_pipeline: wgpu::RenderPipeline,
     pbr_pipeline: wgpu::RenderPipeline,
     pbr_instanced_pipeline: wgpu::RenderPipeline,
+    decal_pipeline: wgpu::RenderPipeline,
+    smoke_pipeline: wgpu::RenderPipeline,
     particle_pipeline: wgpu::RenderPipeline,
     bright_down_pipeline: wgpu::RenderPipeline,
     kawase_down_pipeline: wgpu::RenderPipeline,
@@ -148,6 +152,10 @@ pub struct PbrRenderer {
     frame_bind_group: wgpu::BindGroup,
     object_bind_group_layout: wgpu::BindGroupLayout,
 
+    decal_vb: wgpu::Buffer,
+    decal_vertex_count: u32,
+    smoke_vb: wgpu::Buffer,
+    smoke_vertex_count: u32,
     particle_vb: wgpu::Buffer,
     particle_vertex_count: u32,
 
@@ -684,7 +692,99 @@ impl PbrRenderer {
                 cache: None,
             });
 
-        // 3. Additive HDR 3D Particle / VFX Pipeline
+        // 3a. Persistent 3D Tire Skidmark Ribbon Decal Pipeline (Alpha-Blended + GPU Depth Bias)
+        let decal_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Spielcade Tire Skidmark Decal Pipeline"),
+            layout: Some(&sky_layout),
+            vertex: wgpu::VertexState {
+                module: &particle_shader,
+                entry_point: Some("vs_particle"),
+                buffers: &[ParticleVertex::layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &particle_shader,
+                entry_point: Some("fs_skidmark"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: -2,
+                    slope_scale: -1.5,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let decal_vb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Dynamic Skidmark Decal VB"),
+            size: (MAX_DECAL_VERTICES * std::mem::size_of::<ParticleVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // 3b. Alpha-Blended Volumetric Tire Smoke & Rain Rooster Spray Pipeline
+        let smoke_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Spielcade Volumetric Smoke Pipeline"),
+            layout: Some(&sky_layout),
+            vertex: wgpu::VertexState {
+                module: &particle_shader,
+                entry_point: Some("vs_particle"),
+                buffers: &[ParticleVertex::layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &particle_shader,
+                entry_point: Some("fs_smoke"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let smoke_vb = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Dynamic Volumetric Smoke VB"),
+            size: (MAX_SMOKE_VERTICES * std::mem::size_of::<ParticleVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        // 3c. Additive HDR 3D Particle / VFX Pipeline
         let particle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Spielcade Additive Particle Pipeline"),
             layout: Some(&sky_layout),
@@ -880,6 +980,8 @@ impl PbrRenderer {
             sky_pipeline,
             pbr_pipeline,
             pbr_instanced_pipeline,
+            decal_pipeline,
+            smoke_pipeline,
             particle_pipeline,
             bright_down_pipeline,
             kawase_down_pipeline,
@@ -890,6 +992,10 @@ impl PbrRenderer {
             frame_buffer,
             frame_bind_group,
             object_bind_group_layout,
+            decal_vb,
+            decal_vertex_count: 0,
+            smoke_vb,
+            smoke_vertex_count: 0,
             particle_vb,
             particle_vertex_count: 0,
             post_sampler,
@@ -1139,6 +1245,24 @@ impl PbrRenderer {
             &self.fxaa_params_buf,
             self.bloom_strength,
         );
+    }
+
+    pub fn set_decals(&mut self, vertices: &[ParticleVertex]) {
+        let count = vertices.len().min(MAX_DECAL_VERTICES);
+        self.decal_vertex_count = count as u32;
+        if count > 0 {
+            self.queue
+                .write_buffer(&self.decal_vb, 0, bytemuck::cast_slice(&vertices[..count]));
+        }
+    }
+
+    pub fn set_smoke_particles(&mut self, vertices: &[ParticleVertex]) {
+        let count = vertices.len().min(MAX_SMOKE_VERTICES);
+        self.smoke_vertex_count = count as u32;
+        if count > 0 {
+            self.queue
+                .write_buffer(&self.smoke_vb, 0, bytemuck::cast_slice(&vertices[..count]));
+        }
     }
 
     pub fn set_particles(&mut self, vertices: &[ParticleVertex]) {
@@ -1768,6 +1892,14 @@ impl PbrRenderer {
                 }
             }
 
+            // 1a-decals. Persistent 3D Tire Skidmark Ribbons directly on wet asphalt (1 draw call!)
+            if self.decal_vertex_count > 0 {
+                pass.set_pipeline(&self.decal_pipeline);
+                pass.set_bind_group(0, &self.frame_bind_group, &[]);
+                pass.set_vertex_buffer(0, self.decal_vb.slice(..));
+                pass.draw(0..self.decal_vertex_count, 0..1);
+            }
+
             // 1b. Early-Z Skybox (only shades visible sky pixels — ~80% pixels rejected by GPU depth!)
             if self.sky_enabled {
                 pass.set_pipeline(&self.sky_pipeline);
@@ -1775,7 +1907,15 @@ impl PbrRenderer {
                 pass.draw(0..3, 0..1);
             }
 
-            // 1c. Additive HDR 3D Particles (Sparks, Wet Tire Spray, Tail Trails, Rain)
+            // 1c. Alpha-Blended Volumetric Tire Smoke & Rain Rooster Spray Plumes (1 draw call!)
+            if self.smoke_vertex_count > 0 {
+                pass.set_pipeline(&self.smoke_pipeline);
+                pass.set_bind_group(0, &self.frame_bind_group, &[]);
+                pass.set_vertex_buffer(0, self.smoke_vb.slice(..));
+                pass.draw(0..self.smoke_vertex_count, 0..1);
+            }
+
+            // 1d. Additive HDR 3D Particles (Sparks, Tail Laser Trails, Monsoon Rain)
             if self.particle_vertex_count > 0 {
                 pass.set_pipeline(&self.particle_pipeline);
                 pass.set_bind_group(0, &self.frame_bind_group, &[]);
