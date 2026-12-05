@@ -11,6 +11,7 @@
     "generate-registry": "pnpm --filter @spielcade/games generate-registry",
     "spielcade:new-game": "node tools/scaffold-game.mjs",
     "spielcade:assets": "node tools/asset-pipeline.mjs",
+    "spielcade:swap-glb": "node tools/swap-custom-glb.mjs",
     "spielcade:build-wasm": "node tools/build-wasm.mjs",
     "spielcade:publish-r2": "node tools/publish-r2.mjs"
   },

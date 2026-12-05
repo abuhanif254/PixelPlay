@@ -10,6 +10,9 @@
   },
   "observability": {
     "enabled": true
+  },
+  "vars": {
+    "NEXT_PUBLIC_ADSENSE_ENABLED": "true"
   }
   // Phase 3 R2 Asset Bucket binding (uncomment once R2 bucket `spielcade-game-assets` is provisioned):
   // "r2_buckets": [

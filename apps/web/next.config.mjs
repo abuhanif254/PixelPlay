@@ -2,6 +2,9 @@
 const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ['@spielcade/games', '@spielcade/wasm-abi'],
+  env: {
+    NEXT_PUBLIC_ADSENSE_ENABLED: process.env.NEXT_PUBLIC_ADSENSE_ENABLED ?? 'true',
+  },
   images: {
     unoptimized: true,
     formats: ['image/avif', 'image/webp'],

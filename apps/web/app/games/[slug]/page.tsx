@@ -365,25 +365,25 @@ export default async function ExclusiveGameCockpitPage({ params }: GamePageProps
                   How We Built {manifest.title}
                 </h2>
                 <p className="text-sm text-zinc-400 leading-relaxed mb-5">
-                  Explore our first-party technical devlogs covering our 118 KB Rust + WebGPU PBR renderer, OffscreenCanvas Web Worker isolation, and HMAC anti-cheat architecture.
+                  Explore our first-party technical devlogs covering Spielcade Engine v2.0 (120 Hz Rapier3D physics, 2-cascade PCF shadows, glTF 2.0 SceneGraph), OffscreenCanvas Web Worker isolation, and HMAC anti-cheat verification.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Link
+                    href="/blog/spielcade-engine-v2-rapier3d-csm-gltf-v1-launch"
+                    className="p-4 rounded-xl bg-[#06070B]/80 border border-white/[0.08] hover:border-white/20 transition-colors"
+                  >
+                    <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Engine v2.0 Release</div>
+                    <div className="text-sm font-semibold text-white mt-1">
+                      Rapier3D Physics, Cascaded Shadows &amp; glTF 2.0 in 339 KB →
+                    </div>
+                  </Link>
                   <Link
                     href="/blog/building-sub-150kb-rust-webgpu-racing-engine"
                     className="p-4 rounded-xl bg-[#06070B]/80 border border-white/[0.08] hover:border-white/20 transition-colors"
                   >
                     <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Engine Devlog</div>
                     <div className="text-sm font-semibold text-white mt-1">
-                      Building a 118 KB WebGPU 3D Racing Engine in Rust →
-                    </div>
-                  </Link>
-                  <Link
-                    href="/blog/cyber-canyon-drift-behind-the-scenes-pbr-physics"
-                    className="p-4 rounded-xl bg-[#06070B]/80 border border-white/[0.08] hover:border-white/20 transition-colors"
-                  >
-                    <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Design Breakdown</div>
-                    <div className="text-sm font-semibold text-white mt-1">
-                      Wet-Asphalt PBR Shaders, Drift Physics &amp; Ghost Racing →
+                      How We Built a WebGPU 3D Racing Engine in Rust &amp; WASM →
                     </div>
                   </Link>
                 </div>
