@@ -230,6 +230,40 @@ async function streamPbrAssetPack(activeBase, glue) {
   await Promise.race([Promise.allSettled(jobs.map(decodeAndUpload)), timeout]);
 }
 
+/**
+ * Streams a game's optional binary glTF 2.0 scene pack (`assets/scene-manifest.json` + `.glb` bundles)
+ * off the main thread into Rust `spielcade_load_glb` — zero main-thread stutter and instant hot-swap
+ * for artist-authored Blender `.glb` vehicles and modular world props.
+ */
+async function streamGlbScenePack(activeBase, glue) {
+  if (typeof glue.spielcade_load_glb !== 'function') return;
+
+  const manifestUrl = `${activeBase}/assets/scene-manifest.json`;
+  let pack;
+  try {
+    const res = await fetch(manifestUrl, { credentials: 'omit', mode: 'cors' });
+    if (!res.ok) return;
+    pack = await res.json();
+  } catch {
+    return;
+  }
+  if (!pack || !Array.isArray(pack.scenes) || pack.scenes.length === 0) return;
+
+  const loadOne = async (scene) => {
+    if (!scene?.name || !scene?.file) return;
+    const res = await fetch(`${activeBase}/assets/${scene.file}`, {
+      credentials: 'omit',
+      mode: 'cors',
+    });
+    if (!res.ok) return;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    glue.spielcade_load_glb(scene.name, bytes);
+  };
+
+  const timeout = new Promise((resolve) => setTimeout(resolve, 4500));
+  await Promise.race([Promise.allSettled(pack.scenes.map(loadOne)), timeout]);
+}
+
 async function bootPluginEngine() {
   const t0 = performance.now();
   self.postMessage({ type: 'BOOT_PROGRESS', phase: 'fetching', percent: 15 });
@@ -345,8 +379,11 @@ async function bootPluginEngine() {
       }
     }
 
-    // Stream high-craft PBR textures (Albedo + Normal + ORM) off-main-thread into GPU mipmaps
-    await streamPbrAssetPack(activeBase, glue);
+    // Stream high-craft PBR textures & binary glTF 2.0 (.glb) scene packs in parallel off-main-thread
+    await Promise.all([
+      streamPbrAssetPack(activeBase, glue),
+      streamGlbScenePack(activeBase, glue),
+    ]);
 
     self.postMessage({ type: 'BOOT_PROGRESS', phase: 'ready', percent: 100 });
     self.postMessage({

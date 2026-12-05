@@ -1,5 +1,55 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
+use spielcade_scene::{Aabb, GlbPrimitive};
+
+/// Per-instance GPU transform & tint payload (80 bytes, VertexStepMode::Instance).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct InstanceRaw {
+    pub model: [[f32; 4]; 4],
+    pub tint_emissive: [f32; 4], // rgb = albedo/emissive tint, a = emissive boost (HDR)
+}
+
+impl InstanceRaw {
+    pub const PBR_ATTRIBS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+        5 => Float32x4,
+        6 => Float32x4,
+        7 => Float32x4,
+        8 => Float32x4,
+        9 => Float32x4
+    ];
+
+    pub const SHADOW_ATTRIBS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+        5 => Float32x4,
+        6 => Float32x4,
+        7 => Float32x4,
+        8 => Float32x4
+    ];
+
+    #[inline]
+    pub fn from_matrix(model: Mat4, tint_emissive: [f32; 4]) -> Self {
+        Self {
+            model: model.to_cols_array_2d(),
+            tint_emissive,
+        }
+    }
+
+    pub fn pbr_layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<InstanceRaw>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::PBR_ATTRIBS,
+        }
+    }
+
+    pub fn shadow_layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<InstanceRaw>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &Self::SHADOW_ATTRIBS,
+        }
+    }
+}
 
 /// Engine v2.0 PBR vertex layout (56 bytes) with MikkTSpace-compatible tangent & handedness
 /// for tangent-space normal mapping plus dual UV/AO channel for lightmaps & wetness masks.
@@ -49,6 +99,41 @@ pub struct MeshData {
 }
 
 impl MeshData {
+    pub fn from_glb_primitive(prim: &GlbPrimitive) -> Self {
+        let vertices = prim
+            .vertices
+            .iter()
+            .map(|v| PbrVertex {
+                position: v.position,
+                normal: v.normal,
+                tangent: v.tangent,
+                uv: v.uv,
+                uv1_ao: v.uv1_ao,
+            })
+            .collect();
+        Self {
+            vertices,
+            indices: prim.indices.clone(),
+        }
+    }
+
+    pub fn compute_aabb(&self) -> Aabb {
+        let mut aabb = Aabb::default();
+        for v in &self.vertices {
+            let p = Vec3::from_array(v.position);
+            aabb.min = aabb.min.min(p);
+            aabb.max = aabb.max.max(p);
+        }
+        if aabb.is_valid() {
+            aabb
+        } else {
+            Aabb {
+                min: Vec3::splat(-0.5),
+                max: Vec3::splat(0.5),
+            }
+        }
+    }
+
     pub fn push_transformed(&mut self, other: &MeshData, transform: Mat4) {
         let base = self.vertices.len() as u32;
         let normal_mat = transform.inverse().transpose();

@@ -13,6 +13,7 @@ webgl-fallback = ["wgpu/webgl", "wgpu/wgsl"]
 
 [dependencies]
 spielcade-abi = { path = "../spielcade-abi" }
+spielcade-scene = { path = "../spielcade-scene" }
 bytemuck.workspace = true
 glam.workspace = true
 wgpu.workspace = true

@@ -1,0 +1,9 @@
+[package]
+name = "spielcade-scene"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Spielcade Engine v2.0 — Zero-bloat full glTF 2.0 (.glb) multi-node importer, hierarchical SceneGraph, _COL collider extraction, and AABB frustum culler"
+
+[dependencies]
+glam.workspace = true

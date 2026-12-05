@@ -49,7 +49,7 @@
   },
   "runtime": {
     "engine": "rust-wgpu",
-    "wasmVersion": "0.5.0",
+    "wasmVersion": "0.6.0",
     "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
     "wasmEntrypoint": "game.wasm",
     "jsGlueEntrypoint": "game.js",
@@ -81,6 +81,16 @@
       "Hit R anytime after a mistake for a zero-latency reset against your translucent holographic Ghost Rival."
     ],
     "changelog": [
+      {
+        "version": "0.6.0",
+        "date": "2026-12-05",
+        "notes": [
+          "Spielcade Engine v2.0 Milestone 4: Launched reusable `spielcade-scene` crate with zero-bloat binary glTF 2.0 (`.glb`) multi-node importer, automatic `_COL` physics collider extraction, hierarchical `SceneGraph`, and 6-plane Gribb-Hartmann camera & shadow frustum culling.",
+          "Added GPU Hardware Instancing (`vs_instanced` + `vs_shadow_instanced`) rendering 24 live Rapier3D dynamic safety bollards, 72 hairpin reflective chevron warning signs, 34 continuous ribbed concrete canyon tunnel arches, and 4 towering 44m cable-stayed suspension bridge pylons in 4 single draw calls with full CSM shadows.",
+          "Split the 1.68 km canyon world into 16 spatially frustum-culled chunks featuring an illuminated 155m concrete canyon tunnel with overhead LED lighting and a 195m open-gorge cable-stayed suspension bridge.",
+          "Upgraded the VX-09 Obsidian Viper hypercar to a live hierarchical `SceneGraph` with speed/brake/nitro-articulated Active GT Rear Wing (Airbrake + DRS), incandescent glowing carbon-ceramic brake discs, and zero-stall Dedicated Web Worker `.glb` streaming."
+        ]
+      },
       {
         "version": "0.5.0",
         "date": "2026-12-05",

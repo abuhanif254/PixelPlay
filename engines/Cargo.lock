@@ -1052,6 +1052,7 @@ dependencies = [
  "glam",
  "js-sys",
  "spielcade-abi",
+ "spielcade-scene",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -1065,6 +1066,13 @@ dependencies = [
  "glam",
  "rapier3d",
  "spielcade-abi",
+]
+
+[[package]]
+name = "spielcade-scene"
+version = "0.1.0"
+dependencies = [
+ "glam",
 ]
 
 [[package]]

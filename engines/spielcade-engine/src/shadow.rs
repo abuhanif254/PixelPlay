@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
-use crate::mesh::PbrVertex;
+use crate::mesh::{InstanceRaw, PbrVertex};
 
 pub const SHADOW_CASCADE_SIZE: u32 = 1024;
 pub const SHADOW_ATLAS_WIDTH: u32 = SHADOW_CASCADE_SIZE * 2;
@@ -28,6 +28,7 @@ pub struct ShadowPassUniforms {
 
 pub struct CascadeShadowSystem {
     pub pipeline: wgpu::RenderPipeline,
+    pub instanced_pipeline: wgpu::RenderPipeline,
     pub atlas_view: wgpu::TextureView,
     pub compare_sampler: wgpu::Sampler,
     pub _atlas_texture: wgpu::Texture,
@@ -110,7 +111,46 @@ impl CascadeShadowSystem {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_shadow"),
-                buffers: &[shadow_vertex_layout],
+                buffers: &[shadow_vertex_layout.clone()],
+                compilation_options: Default::default(),
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let instanced_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Shadow Instanced Pipeline Layout"),
+                bind_group_layouts: &[&shadow_bgl],
+                push_constant_ranges: &[],
+            });
+
+        let instanced_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Spielcade CSM Instanced Depth Pipeline"),
+            layout: Some(&instanced_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_shadow_instanced"),
+                buffers: &[shadow_vertex_layout, InstanceRaw::shadow_layout()],
                 compilation_options: Default::default(),
             },
             fragment: None,
@@ -165,6 +205,7 @@ impl CascadeShadowSystem {
 
         Self {
             pipeline,
+            instanced_pipeline,
             atlas_view,
             compare_sampler,
             _atlas_texture: atlas_texture,

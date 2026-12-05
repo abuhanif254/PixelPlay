@@ -1,0 +1,152 @@
+pub mod aabb;
+pub mod gltf;
+pub mod graph;
+
+pub use aabb::{Aabb, Frustum};
+pub use gltf::{load_glb_scene, GlbCollider, GlbMaterial, GlbMesh, GlbNode, GlbPrimitive, GlbScene, GlbVertex};
+pub use graph::{SceneGraph, SceneNode};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{Mat4, Quat, Vec3};
+
+    #[test]
+    fn frustum_culling_accepts_visible_and_rejects_behind_camera() {
+        let view = Mat4::look_at_rh(Vec3::new(0.0, 2.0, -5.0), Vec3::new(0.0, 1.0, 10.0), Vec3::Y);
+        let proj = Mat4::perspective_rh(60.0_f32.to_radians(), 16.0 / 9.0, 0.2, 120.0);
+        let frustum = Frustum::from_view_proj(proj * view);
+
+        let visible_box = Aabb {
+            min: Vec3::new(-1.0, 0.0, 12.0),
+            max: Vec3::new(1.0, 2.0, 14.0),
+        };
+        let behind_box = Aabb {
+            min: Vec3::new(-1.0, 0.0, -40.0),
+            max: Vec3::new(1.0, 2.0, -35.0),
+        };
+        let far_left_box = Aabb {
+            min: Vec3::new(120.0, 0.0, 5.0),
+            max: Vec3::new(125.0, 2.0, 10.0),
+        };
+
+        assert!(frustum.intersects_aabb(&visible_box));
+        assert!(!frustum.intersects_aabb(&behind_box));
+        assert!(!frustum.intersects_aabb(&far_left_box));
+    }
+
+    #[test]
+    fn scene_graph_propagates_parent_child_transforms_and_aabbs() {
+        let mut graph = SceneGraph::new();
+        let chassis = graph.add_node("Chassis", None, Vec3::new(10.0, 1.0, 20.0), Quat::IDENTITY, Vec3::ONE);
+        let wing = graph.add_node(
+            "Active_Wing",
+            Some(chassis),
+            Vec3::new(0.0, 1.2, -2.0),
+            Quat::from_rotation_x(-0.2),
+            Vec3::ONE,
+        );
+        graph.bind_render_object(
+            wing,
+            42,
+            Aabb {
+                min: Vec3::new(-1.0, -0.1, -0.2),
+                max: Vec3::new(1.0, 0.1, 0.2),
+            },
+        );
+        graph.propagate_transforms();
+
+        assert_eq!(graph.find_by_name("Active_Wing"), Some(wing));
+        let w_pos = graph.node(wing).unwrap().world_matrix.w_axis.truncate();
+        assert!((w_pos - Vec3::new(10.0, 2.2, 18.0)).length() < 1e-4);
+        assert!(graph.node(wing).unwrap().world_aabb.unwrap().is_valid());
+    }
+
+    #[test]
+    fn glb_loader_decodes_multi_node_hierarchy_materials_and_col_colliders() {
+        // Build a minimal valid glTF 2.0 binary `.glb` in memory with Chassis -> Active_Wing + Chassis_COL
+        let positions: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let indices: [u16; 3] = [0, 1, 2];
+
+        let mut bin = Vec::new();
+        for p in &positions {
+            for f in p {
+                bin.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        let idx_offset = bin.len();
+        for i in &indices {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
+        while bin.len() % 4 != 0 {
+            bin.push(0);
+        }
+
+        let json = format!(
+            r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{}}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},{{"buffer":0,"byteOffset":{},"byteLength":6}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}},{{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}}],"materials":[{{"name":"Carbon","pbrMetallicRoughness":{{"baseColorFactor":[0.1,0.12,0.16,1.0],"metallicFactor":0.4,"roughnessFactor":0.25}}}}],"meshes":[{{"name":"AeroMesh","primitives":[{{"attributes":{{"POSITION":0}},"indices":1,"material":0}}]}}],"nodes":[{{"name":"Chassis","translation":[0,1,0],"children":[1,2]}},{{"name":"Active_Wing","mesh":0,"translation":[0,1.2,-2.1]}},{{"name":"Chassis_COL","mesh":0,"translation":[0,0.5,0]}}]}}"#,
+            bin.len(),
+            idx_offset
+        );
+        let mut json_bytes = json.into_bytes();
+        while json_bytes.len() % 4 != 0 {
+            json_bytes.push(b' ');
+        }
+
+        let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
+        let mut glb = Vec::with_capacity(total_len);
+        glb.extend_from_slice(&0x4654_6C67u32.to_le_bytes());
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&(total_len as u32).to_le_bytes());
+        glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+        glb.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
+        glb.extend_from_slice(&json_bytes);
+        glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        glb.extend_from_slice(&0x004E_4942u32.to_le_bytes());
+        glb.extend_from_slice(&bin);
+
+        let scene = load_glb_scene(&glb).expect("Valid GLB must decode");
+        assert_eq!(scene.meshes.len(), 1);
+        assert_eq!(scene.materials.len(), 1);
+        assert_eq!(scene.materials[0].name, "Carbon");
+        assert_eq!(scene.nodes.len(), 3);
+        assert_eq!(scene.colliders.len(), 1);
+        assert_eq!(scene.colliders[0].name, "Chassis_COL");
+
+        let wing = scene.find_node("Active_Wing").unwrap();
+        let w_pos = wing.world_matrix.w_axis.truncate();
+        assert!((w_pos - Vec3::new(0.0, 2.2, -2.1)).length() < 1e-4);
+    }
+
+    #[test]
+    fn real_baked_cyber_canyon_glb_packs_decode_cleanly() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets-raw/cyber-canyon-drift/models");
+        let car_path = root.join("vx09_hypercar.glb");
+        let props_path = root.join("canyon_props.glb");
+        if !car_path.exists() || !props_path.exists() {
+            // Fresh CI clones without generated `assets-raw/` still pass cleanly via synthetic GLB test above.
+            return;
+        }
+
+        let car_bytes = std::fs::read(&car_path).expect("read vx09_hypercar.glb");
+        let car_scene = load_glb_scene(&car_bytes).expect("vx09_hypercar.glb must decode cleanly");
+        assert!(car_scene.mesh_by_node_name("Active_Wing").is_some());
+        assert!(car_scene.mesh_by_node_name("Brake_Disc").is_some());
+        assert!(car_scene.mesh_by_node_name("Rim").is_some());
+        assert!(
+            car_scene.colliders.iter().any(|c| c.name == "Chassis_COL"),
+            "vx09_hypercar.glb must expose Chassis_COL collider"
+        );
+
+        let props_bytes = std::fs::read(&props_path).expect("read canyon_props.glb");
+        let props_scene = load_glb_scene(&props_bytes).expect("canyon_props.glb must decode cleanly");
+        assert!(props_scene.mesh_by_node_name("Chevron_Sign").is_some());
+        assert!(props_scene.mesh_by_node_name("Tunnel_Arch").is_some());
+        assert!(props_scene.mesh_by_node_name("Bridge_Pylon").is_some());
+        assert!(props_scene.mesh_by_node_name("Bollard_Dynamic").is_some());
+        assert!(
+            props_scene.colliders.iter().any(|c| c.name == "Tunnel_Arch_COL"),
+            "canyon_props.glb must expose Tunnel_Arch_COL collider"
+        );
+    }
+}

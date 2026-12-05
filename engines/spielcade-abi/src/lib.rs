@@ -197,5 +197,12 @@ mod tests {
         assert!(pbr.contains("textureSampleCompareLevel"), "pbr_shader.wgsl must sample 2-cascade PCF shadow map");
         assert!(pbr.contains("t_prefilter"), "pbr_shader.wgsl must sample Split-Sum prefiltered IBL cubemap");
         assert!(pbr.contains("t_brdf_lut"), "pbr_shader.wgsl must sample 2D BRDF LUT");
+        // Milestone 4 GPU Hardware Instancing guards
+        assert!(pbr.contains("fn vs_instanced("), "pbr_shader.wgsl must expose vs_instanced entry point");
+        let shadow = include_str!("../../spielcade-engine/src/shadow_shader.wgsl");
+        assert!(
+            shadow.contains("fn vs_shadow_instanced("),
+            "shadow_shader.wgsl must expose vs_shadow_instanced entry point"
+        );
     }
 }

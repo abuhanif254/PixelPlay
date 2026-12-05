@@ -1,7 +1,7 @@
 // ============================================================================
 // Spielcade Engine v2.0 — Ultra-Lean Depth-Only Cascaded Shadow Map Shader
-// Vertex-only pass (zero fragment work) rendering Near & Far orthographic
-// cascades into a 2048x1024 Depth32Float side-by-side shadow atlas.
+// Supports both single-object (`vs_shadow`) and GPU-instanced (`vs_shadow_instanced`)
+// rendering into a 2048x1024 Depth32Float side-by-side shadow atlas.
 // ============================================================================
 
 struct ShadowPassUniforms {
@@ -24,8 +24,22 @@ struct ShadowVertexIn {
     @location(0) position: vec3<f32>,
 };
 
+struct ShadowInstanceIn {
+    @location(5) m0: vec4<f32>,
+    @location(6) m1: vec4<f32>,
+    @location(7) m2: vec4<f32>,
+    @location(8) m3: vec4<f32>,
+};
+
 @vertex
 fn vs_shadow(in: ShadowVertexIn) -> @builtin(position) vec4<f32> {
     let world_pos = obj.model * vec4<f32>(in.position, 1.0);
+    return shadow_pass.light_view_proj * world_pos;
+}
+
+@vertex
+fn vs_shadow_instanced(in: ShadowVertexIn, inst: ShadowInstanceIn) -> @builtin(position) vec4<f32> {
+    let inst_model = mat4x4<f32>(inst.m0, inst.m1, inst.m2, inst.m3);
+    let world_pos = inst_model * vec4<f32>(in.position, 1.0);
     return shadow_pass.light_view_proj * world_pos;
 }

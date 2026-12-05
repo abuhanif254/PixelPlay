@@ -100,6 +100,14 @@ struct VertexInput {
     @location(4) uv1_ao: vec2<f32>,
 };
 
+struct InstanceInput {
+    @location(5) m0: vec4<f32>,
+    @location(6) m1: vec4<f32>,
+    @location(7) m2: vec4<f32>,
+    @location(8) m3: vec4<f32>,
+    @location(9) tint_emissive: vec4<f32>,
+};
+
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
@@ -107,6 +115,7 @@ struct VertexOutput {
     @location(2) world_tangent: vec4<f32>,
     @location(3) uv: vec2<f32>,
     @location(4) uv1_ao: vec2<f32>,
+    @location(5) inst_tint: vec4<f32>,
 };
 
 const PI: f32 = 3.14159265359;
@@ -122,6 +131,24 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.world_tangent = vec4<f32>(wt / wt_len, in.tangent.w);
     out.uv = in.uv;
     out.uv1_ao = in.uv1_ao;
+    out.inst_tint = obj.base_color;
+    out.clip_position = frame.view_proj * world_position;
+    return out;
+}
+
+@vertex
+fn vs_instanced(in: VertexInput, inst: InstanceInput) -> VertexOutput {
+    var out: VertexOutput;
+    let inst_model = mat4x4<f32>(inst.m0, inst.m1, inst.m2, inst.m3);
+    let world_position = inst_model * vec4<f32>(in.position, 1.0);
+    out.world_pos = world_position.xyz;
+    out.world_normal = normalize((inst_model * vec4<f32>(in.normal, 0.0)).xyz);
+    let wt = (inst_model * vec4<f32>(in.tangent.xyz, 0.0)).xyz;
+    let wt_len = max(length(wt), 0.0001);
+    out.world_tangent = vec4<f32>(wt / wt_len, in.tangent.w);
+    out.uv = in.uv;
+    out.uv1_ao = in.uv1_ao;
+    out.inst_tint = inst.tint_emissive;
     out.clip_position = frame.view_proj * world_position;
     return out;
 }
@@ -287,13 +314,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var n = normalize(t_vec * ts_n.x + b_vec * ts_n.y + n_geo * ts_n.z);
 
     // Base PBR material channels driven by GPU-mipmapped Albedo + opaque glTF 2.0 ORM maps
-    var albedo = obj.base_color.rgb * srgb_to_linear(albedo_sample.rgb);
+    var albedo = in.inst_tint.rgb * srgb_to_linear(albedo_sample.rgb);
     var contact_ao = in.uv1_ao.x * orm_sample.r;
     var roughness = clamp(obj.pbr_params.y * orm_sample.g * mat.factors.y, 0.035, 0.98);
     var metallic = clamp(obj.pbr_params.x * orm_sample.b * mat.factors.z, 0.0, 0.98);
     let wetness = clamp((1.0 - smoothstep(0.08, 0.36, orm_sample.g)) * mat.factors.w, 0.0, 1.0);
     var clearcoat = clamp(max(obj.pbr_params.w, wetness), 0.0, 1.0);
-    var emissive = srgb_to_linear(emissive_sample) * mat.emissive_flags.rgb + obj.base_color.rgb * obj.base_color.a;
+    var emissive = srgb_to_linear(emissive_sample) * mat.emissive_flags.rgb + in.inst_tint.rgb * in.inst_tint.a;
 
     // Mode 1.0: Foundry Benchmark Studio Floor grid overlay
     if (mode > 0.5 && mode < 1.5) {
@@ -355,7 +382,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (mode > 2.5 && mode < 3.5) {
         let scan = 0.65 + 0.35 * sin(in.uv.y * 22.0 - time * 10.0);
         let fresnel = pow(max(1.0 - max(dot(n_geo, v), 0.0), 0.0), 1.6);
-        emissive = obj.base_color.rgb * (1.8 + 1.4 * scan + 1.5 * fresnel) * max(obj.base_color.a, 1.4);
+        emissive = in.inst_tint.rgb * (1.8 + 1.4 * scan + 1.5 * fresnel) * max(in.inst_tint.a, 1.4);
     }
 
     // Mode 5.0: Textured Brushed Dark-Steel Guardrail with Thin Embedded Neon Guide Strip

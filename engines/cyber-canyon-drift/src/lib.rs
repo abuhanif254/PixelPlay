@@ -1,12 +1,14 @@
-//! Cyber-Canyon Drift v0.2.0 — Spielcade 2.0 Flagship AAA 3D Original (Rust + wgpu -> WASM)
+//! Cyber-Canyon Drift v0.6.0 — Spielcade Engine v2.0 Flagship AAA 3D Original (Rust + wgpu -> WASM)
 //!
-//! Phase 4B AAA Visual Overhaul:
-//!   - Procedural Volumetric Stormy Twilight Skybox + Misty Volcanic Basalt Canyon Cliffs
-//!   - Multi-Pass Offscreen HDR Render Target -> Separable Neon Bloom -> ACES Filmic Composite
-//!   - Smooth-Lofted Sculpted VX-09 Obsidian Viper Mk.II Hypercar with Clearcoat PBR,
-//!     Forged Carbon Aero Package, 5-Spoke Concave Alloy Wheels & Grounded Soft Contact Shadow
-//!   - Single-Draw-Call Additive 3D VFX Engine: Hot Drift Sparks, Wet Tire Spray,
-//!     Crimson Tail-Light Laser Trails & Diagonal Monsoon Rain Streaks
+//! Milestone 4 — Full glTF 2.0 Scene Graph, GPU Instancing & Authored 3D World:
+//!   - Reusable `spielcade-scene` zero-bloat `.glb` multi-node loader, hierarchical `SceneGraph`,
+//!     and 6-plane Gribb-Hartmann camera + shadow frustum culling
+//!   - 16-Chunk spatially frustum-culled 1.68 km wet-asphalt canyon world featuring an illuminated
+//!     155m ribbed concrete canyon tunnel & a 195m open-gorge cable-stayed suspension bridge
+//!   - GPU Hardware Instancing (`vs_instanced` + `vs_shadow_instanced`) for 24 live Rapier3D dynamic
+//!     safety bollards, 72 hairpin chevron warning signs, 34 tunnel arches & 4 bridge pylons
+//!   - Articulated VX-09 Obsidian Viper Mk.II `SceneGraph` with dynamic Airbrake/DRS Active GT Wing,
+//!     glowing carbon-ceramic brake discs & zero-stall Dedicated Web Worker `.glb` streaming
 
 pub mod car_mesh;
 pub mod ghost;
@@ -19,8 +21,8 @@ use std::rc::Rc;
 
 use glam::{Mat4, Quat, Vec3};
 use spielcade_engine::{
-    compute_deterministic_run_digest, Camera, DynamicLight, FramePacer, InputState,
-    MaterialTextureSlot, MaterialUniforms, PbrRenderer,
+    compute_deterministic_run_digest, load_glb_scene, Camera, DynamicLight, FramePacer, InputState,
+    InstanceRaw, MaterialTextureSlot, MaterialUniforms, MeshData, PbrRenderer, SceneGraph,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -81,16 +83,43 @@ struct CyberCanyonGame {
     mat_car_paint: usize,
     mat_car_carbon: usize,
 
-    // Dynamic scene object indices
+    // Hot-swappable GPU mesh slots (upgraded seamlessly when `.glb` scenes stream in!)
+    mesh_chassis: usize,
+    mesh_canopy: usize,
+    mesh_carbon: usize,
+    mesh_active_wing: usize,
+    mesh_brake_disc: usize,
+    mesh_trim: usize,
+    mesh_tail: usize,
+    mesh_tire: usize,
+    mesh_rim: usize,
+    mesh_bollard: usize,
+    mesh_chevron: usize,
+    mesh_tunnel_arch: usize,
+    mesh_bridge_pylon: usize,
+
+    // Hierarchical `SceneGraph` for articulated player VX-09 hypercar
+    car_graph: SceneGraph,
+    car_root_node: usize,
+    car_wing_node: usize,
+    wheel_hub_nodes: [usize; 4],
+    wheel_spin_nodes: [usize; 4],
+    wing_pitch_rad: f32,
+    brake_heat: f32,
+
+    // Dynamic scene object & GPU-instanced batch indices
     car_chassis_obj: usize,
     car_canopy_obj: usize,
     car_carbon_obj: usize,
+    car_wing_obj: usize,
     car_trim_obj: usize,
     car_tail_obj: usize,
     car_nitro_obj: usize,
     tire_objs: [usize; 4],
     rim_objs: [usize; 4],
-    bollard_objs: Vec<usize>,
+    brake_disc_objs: [usize; 4],
+    bollard_batch: usize,
+    bollard_instances: Vec<InstanceRaw>,
     ghost_obj: usize,
     checkpoint_objs: [usize; CHECKPOINTS_PER_LAP],
     accent_rgb: [f32; 3],
@@ -207,28 +236,23 @@ impl CyberCanyonGame {
             [235, 76, 108, 255],
         );
 
-        // 1. Static environment (8 lean draw calls for the ENTIRE 1.68 km canyon + 36 streetlamps!)
-        let road_mesh = renderer.upload_mesh(&track.build_road_mesh());
-        let curbs_mesh = renderer.upload_mesh(&track.build_apex_curbs_mesh());
-        let cliffs_mesh = renderer.upload_mesh(&track.build_canyon_walls_mesh());
-        let left_rail_mesh = renderer.upload_mesh(&track.build_barrier_rail_mesh(-1.0));
-        let right_rail_mesh = renderer.upload_mesh(&track.build_barrier_rail_mesh(1.0));
-        let gantries_mesh = renderer.upload_mesh(&track.build_gantry_structures_mesh());
-        let lamp_poles_mesh = renderer.upload_mesh(&track.build_streetlamp_poles_mesh());
-        let lamp_heads_mesh = renderer.upload_mesh(&track.build_streetlamp_heads_mesh());
+        // 1. Spatially Frustum-Culled 16-Chunk Environment (1.68 km canyon + tunnel + suspension bridge!)
+        for road_chunk in track.build_road_chunks() {
+            let m = renderer.upload_mesh(&road_chunk);
+            let obj = renderer.add_object_with_material(
+                m,
+                mat_asphalt,
+                Mat4::IDENTITY,
+                [1.0, 1.0, 1.0, 0.0],
+                1.0,
+                1.0,
+                0.0,
+            );
+            renderer.set_object_casts_shadow(obj, false);
+        }
 
-        // Photorealistic 1024px textured monsoon wet-asphalt highway (receives shadows, doesn't self-cast)
-        let road_obj = renderer.add_object_with_material(
-            road_mesh,
-            mat_asphalt,
-            Mat4::IDENTITY,
-            [1.0, 1.0, 1.0, 0.0],
-            1.0,
-            1.0,
-            0.0,
-        );
-        renderer.set_object_casts_shadow(road_obj, false);
         // Raised 3D motorsport apex rumble curbs
+        let curbs_mesh = renderer.upload_mesh(&track.build_apex_curbs_mesh());
         let curbs_obj = renderer.add_object(
             curbs_mesh,
             Mat4::IDENTITY,
@@ -238,36 +262,54 @@ impl CyberCanyonGame {
             0.0,
         );
         renderer.set_object_casts_shadow(curbs_obj, false);
-        // Dark 1024px textured volcanic wet-basalt canyon cliffs
-        renderer.add_object_with_material(
-            cliffs_mesh,
-            mat_basalt,
-            Mat4::IDENTITY,
-            [1.0, 1.0, 1.0, 0.0],
-            1.0,
-            1.0,
-            0.0,
-        );
-        // Textured brushed dark-steel W-beam guardrails with embedded cyan/crimson LED guides
-        renderer.add_object_with_material(
-            left_rail_mesh,
-            mat_rail_left,
-            Mat4::IDENTITY,
-            [1.0, 1.0, 1.0, 0.0],
-            1.0,
-            1.0,
-            0.15,
-        );
-        renderer.add_object_with_material(
-            right_rail_mesh,
-            mat_rail_right,
-            Mat4::IDENTITY,
-            [1.0, 1.0, 1.0, 0.0],
-            1.0,
-            1.0,
-            0.15,
-        );
-        // Textured dark structural titanium/concrete gantries & skyline monoliths (cast dramatic shadows!)
+
+        // 16 frustum-culled volcanic wet-basalt canyon cliff chunks (plunges open over suspension bridge!)
+        for cliff_chunk in track.build_canyon_walls_chunks() {
+            let m = renderer.upload_mesh(&cliff_chunk);
+            renderer.add_object_with_material(
+                m,
+                mat_basalt,
+                Mat4::IDENTITY,
+                [1.0, 1.0, 1.0, 0.0],
+                1.0,
+                1.0,
+                0.0,
+            );
+        }
+
+        // 16 frustum-culled left (Cyan) & right (Crimson) brushed-steel W-beam guardrail chunks
+        for left_rail in track.build_barrier_rail_chunks(-1.0) {
+            let m = renderer.upload_mesh(&left_rail);
+            renderer.add_object_with_material(
+                m,
+                mat_rail_left,
+                Mat4::IDENTITY,
+                [1.0, 1.0, 1.0, 0.0],
+                1.0,
+                1.0,
+                0.15,
+            );
+        }
+        for right_rail in track.build_barrier_rail_chunks(1.0) {
+            let m = renderer.upload_mesh(&right_rail);
+            renderer.add_object_with_material(
+                m,
+                mat_rail_right,
+                Mat4::IDENTITY,
+                [1.0, 1.0, 1.0, 0.0],
+                1.0,
+                1.0,
+                0.15,
+            );
+        }
+
+        // Structural gantries, suspension bridge steel box-girder deck, streetlamps & tunnel ceiling LEDs
+        let gantries_mesh = renderer.upload_mesh(&track.build_gantry_structures_mesh());
+        let bridge_deck_mesh = renderer.upload_mesh(&track.build_bridge_deck_mesh());
+        let lamp_poles_mesh = renderer.upload_mesh(&track.build_streetlamp_poles_mesh());
+        let lamp_heads_mesh = renderer.upload_mesh(&track.build_streetlamp_heads_mesh());
+        let tunnel_lights_mesh = renderer.upload_mesh(&track.build_tunnel_lights_mesh());
+
         renderer.add_object_with_material(
             gantries_mesh,
             mat_gantry,
@@ -277,7 +319,15 @@ impl CyberCanyonGame {
             1.0,
             0.10,
         );
-        // 36 cantilevered highway streetlamp poles (cast real CSM shadows!) + HDR luminaire heads
+        renderer.add_object_with_material(
+            bridge_deck_mesh,
+            mat_gantry,
+            Mat4::IDENTITY,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.15,
+        );
         renderer.add_object_with_material(
             lamp_poles_mesh,
             mat_gantry,
@@ -296,6 +346,41 @@ impl CyberCanyonGame {
             0.0,
         );
         renderer.set_object_casts_shadow(lamp_heads_obj, false);
+        let tunnel_lights_obj = renderer.add_object(
+            tunnel_lights_mesh,
+            Mat4::IDENTITY,
+            [0.72, 0.96, 1.0, 4.2],
+            0.05,
+            0.12,
+            0.0,
+        );
+        renderer.set_object_casts_shadow(tunnel_lights_obj, false);
+
+        // 1b. GPU-Instanced Modular 3D World Architecture (3 single draw calls + full CSM shadows!)
+        //     Instant boot fallbacks hot-swap live to full `.glb` detail via `spielcade_load_glb`!
+        let mesh_tunnel_arch = renderer.upload_mesh(&CyberCanyonTrack::build_tunnel_arch_fallback_mesh());
+        let tunnel_insts: Vec<InstanceRaw> = track
+            .tunnel_arch_instances()
+            .into_iter()
+            .map(|(m, c)| InstanceRaw::from_matrix(m, c))
+            .collect();
+        renderer.add_instanced_batch(mesh_tunnel_arch, mat_gantry, 1.0, 1.0, 0.08, true, &tunnel_insts);
+
+        let mesh_bridge_pylon = renderer.upload_mesh(&CyberCanyonTrack::build_bridge_pylon_fallback_mesh());
+        let pylon_insts: Vec<InstanceRaw> = track
+            .bridge_pylon_instances()
+            .into_iter()
+            .map(|(m, c)| InstanceRaw::from_matrix(m, c))
+            .collect();
+        renderer.add_instanced_batch(mesh_bridge_pylon, mat_gantry, 1.0, 1.0, 0.15, true, &pylon_insts);
+
+        let mesh_chevron = renderer.upload_mesh(&CyberCanyonTrack::build_chevron_fallback_mesh());
+        let chevron_insts: Vec<InstanceRaw> = track
+            .chevron_sign_instances()
+            .into_iter()
+            .map(|(m, c)| InstanceRaw::from_matrix(m, c))
+            .collect();
+        renderer.add_instanced_batch(mesh_chevron, 0, 0.25, 0.30, 0.0, true, &chevron_insts);
 
         // 2. Slender HDR Holographic Checkpoint Arches (material_type = 4.0)
         let cp_mesh = renderer.upload_mesh(&CyberCanyonTrack::build_checkpoint_arch_mesh());
@@ -317,37 +402,84 @@ impl CyberCanyonGame {
             renderer.add_object(pad_mesh, mat, [0.78, 1.0, 0.0, 2.1], 0.1, 0.15, 4.0);
         }
 
-        // 3b. 24 Dynamic 6-DOF Knockable Trackside Safety Bollards (Rapier3D rigid bodies!)
-        let bollard_mesh = renderer.upload_mesh(&CyberCanyonTrack::build_bollard_mesh());
-        let mut bollard_objs = Vec::with_capacity(track.bollard_spawns().len());
-        for (i, &(pos, rot)) in track.bollard_spawns().iter().enumerate() {
-            let color = if i % 2 == 0 {
-                [1.0, 0.52, 0.08, 1.1] // High-vis motorsport amber reflector
-            } else {
-                [0.0, 0.90, 1.0, 1.1] // Electric cyan apex marker
-            };
-            let mat = Mat4::from_rotation_translation(rot, pos);
-            bollard_objs.push(renderer.add_object(bollard_mesh, mat, color, 0.15, 0.32, 0.0));
-        }
+        // 3b. 24 Dynamic 6-DOF Knockable Safety Bollards in 1 SINGLE GPU-Instanced Batch!
+        let mesh_bollard = renderer.upload_mesh(&CyberCanyonTrack::build_bollard_mesh());
+        let bollard_instances: Vec<InstanceRaw> = track
+            .bollard_spawns()
+            .iter()
+            .enumerate()
+            .map(|(i, &(pos, rot))| {
+                let color = if i % 2 == 0 {
+                    [1.0, 0.52, 0.08, 1.1] // High-vis motorsport amber reflector
+                } else {
+                    [0.0, 0.90, 1.0, 1.1] // Electric cyan apex marker
+                };
+                InstanceRaw::from_matrix(Mat4::from_rotation_translation(rot, pos), color)
+            })
+            .collect();
+        let bollard_batch = renderer.add_instanced_batch(
+            mesh_bollard,
+            0,
+            0.15,
+            0.32,
+            0.0,
+            true,
+            &bollard_instances,
+        );
 
-        // 4. Sculpted Smooth VX-09 Obsidian Viper Mk.II Hyper-Coupe
+        // 4. Sculpted Smooth VX-09 Obsidian Viper Mk.II Hyper-Coupe + Hierarchical SceneGraph
         let car_meshes = build_cyber_car_meshes();
-        let chassis_m = renderer.upload_mesh(&car_meshes.chassis);
-        let canopy_m = renderer.upload_mesh(&car_meshes.canopy);
-        let carbon_m = renderer.upload_mesh(&car_meshes.carbon_aero);
-        let trim_m = renderer.upload_mesh(&car_meshes.neon_trim);
-        let tail_m = renderer.upload_mesh(&car_meshes.tail_bar);
+        let mesh_chassis = renderer.upload_mesh(&car_meshes.chassis);
+        let mesh_canopy = renderer.upload_mesh(&car_meshes.canopy);
+        let mesh_carbon = renderer.upload_mesh(&car_meshes.carbon_aero);
+        let mesh_active_wing = renderer.upload_mesh(&car_meshes.active_wing);
+        let mesh_brake_disc = renderer.upload_mesh(&car_meshes.brake_disc);
+        let mesh_trim = renderer.upload_mesh(&car_meshes.neon_trim);
+        let mesh_tail = renderer.upload_mesh(&car_meshes.tail_bar);
         let nitro_m = renderer.upload_mesh(&car_meshes.nitro_flames);
-        let tire_m = renderer.upload_mesh(&car_meshes.tire);
-        let rim_m = renderer.upload_mesh(&car_meshes.rim);
+        let mesh_tire = renderer.upload_mesh(&car_meshes.tire);
+        let mesh_rim = renderer.upload_mesh(&car_meshes.rim);
         let ghost_m = renderer.upload_mesh(&car_meshes.ghost_hull);
 
         let car = VehicleState::spawn_at_start(&track);
         let car_xform = car.chassis_matrix();
 
+        // Build hierarchical `SceneGraph`: Chassis Root -> Active_Wing + 4 Wheel Hubs -> 4 Wheel Spins
+        let mut car_graph = SceneGraph::new();
+        let car_root_node = car_graph.add_node("VX09_Chassis", None, car.pos, car.rot, Vec3::ONE);
+        let car_wing_node = car_graph.add_node(
+            "Active_Wing",
+            Some(car_root_node),
+            Vec3::new(0.0, 1.18, -2.08),
+            Quat::IDENTITY,
+            Vec3::ONE,
+        );
+        let mut wheel_hub_nodes = [0usize; 4];
+        let mut wheel_spin_nodes = [0usize; 4];
+        let init_wheels = car.wheels();
+        for i in 0..4 {
+            let hub = car_graph.add_node(
+                format!("Wheel_Hub_{i}"),
+                Some(car_root_node),
+                init_wheels[i].local_offset,
+                Quat::IDENTITY,
+                Vec3::ONE,
+            );
+            let spin = car_graph.add_node(
+                format!("Wheel_Spin_{i}"),
+                Some(hub),
+                Vec3::ZERO,
+                Quat::IDENTITY,
+                Vec3::ONE,
+            );
+            wheel_hub_nodes[i] = hub;
+            wheel_spin_nodes[i] = spin;
+        }
+        car_graph.propagate_transforms();
+
         // Deep obsidian metallic-flake hypercar body with automotive wet clearcoat (1.0)!
         let car_chassis_obj = renderer.add_object_with_material(
-            chassis_m,
+            mesh_chassis,
             mat_car_paint,
             car_xform,
             [1.0, 1.0, 1.0, 0.0],
@@ -357,7 +489,7 @@ impl CyberCanyonGame {
         );
         // Mirror-tinted seamless fighter-jet canopy glass
         let car_canopy_obj = renderer.add_object_with_clearcoat(
-            canopy_m,
+            mesh_canopy,
             car_xform,
             [0.02, 0.03, 0.055, 0.0],
             0.94,
@@ -365,9 +497,9 @@ impl CyberCanyonGame {
             0.0,
             1.0,
         );
-        // 2x2 Twill Woven Forged Carbon-Fiber splitter, diffuser & curved GT wing
+        // 2x2 Twill Woven Forged Carbon-Fiber splitter, diffuser & swan-neck struts
         let car_carbon_obj = renderer.add_object_with_material(
-            carbon_m,
+            mesh_carbon,
             mat_car_carbon,
             car_xform,
             [1.0, 1.0, 1.0, 0.0],
@@ -375,9 +507,20 @@ impl CyberCanyonGame {
             1.0,
             0.55,
         );
+        // Articulated Active GT Rear Wing (Airbrake on braking, DRS on Nitro!)
+        let wing_world = car_graph.node(car_wing_node).unwrap().world_matrix;
+        let car_wing_obj = renderer.add_object_with_material(
+            mesh_active_wing,
+            mat_car_carbon,
+            wing_world,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.65,
+        );
         // Cyan laser DRL headlights
         let car_trim_obj = renderer.add_object(
-            trim_m,
+            mesh_trim,
             car_xform,
             [0.0, 0.94, 1.0, 3.2],
             0.1,
@@ -386,7 +529,7 @@ impl CyberCanyonGame {
         );
         // Blazing HDR crimson full-width tail lightbar (blooms vividly!)
         let car_tail_obj = renderer.add_object(
-            tail_m,
+            mesh_tail,
             car_xform,
             [1.0, 0.10, 0.24, 3.8],
             0.1,
@@ -406,13 +549,19 @@ impl CyberCanyonGame {
 
         let mut tire_objs = [0usize; 4];
         let mut rim_objs = [0usize; 4];
+        let mut brake_disc_objs = [0usize; 4];
         for i in 0..4 {
+            let ww = car_graph.node(wheel_spin_nodes[i]).unwrap().world_matrix;
             // Matte dark vulcanized rubber tire
             tire_objs[i] =
-                renderer.add_object(tire_m, car_xform, [0.024, 0.026, 0.032, 0.0], 0.08, 0.72, 0.0);
-            // Bright machined titanium 5-spoke forged alloy rim
+                renderer.add_object(mesh_tire, ww, [0.024, 0.026, 0.032, 0.0], 0.08, 0.72, 0.0);
+            // Bright machined titanium forged alloy rim (hot-swaps to 10-spoke twin-Y `.glb`!)
             rim_objs[i] =
-                renderer.add_object(rim_m, car_xform, [0.64, 0.69, 0.78, 0.0], 0.94, 0.16, 0.0);
+                renderer.add_object(mesh_rim, ww, [0.64, 0.69, 0.78, 0.0], 0.94, 0.16, 0.0);
+            // Ventilated carbon-ceramic brake disc (heats to glowing incandescent orange-red!)
+            brake_disc_objs[i] =
+                renderer.add_object(mesh_brake_disc, ww, [0.34, 0.31, 0.30, 0.0], 0.78, 0.36, 0.0);
+            renderer.set_object_casts_shadow(brake_disc_objs[i], false);
         }
 
         // 5. Holographic Ghost Rival Car (material_type = 5.0)
@@ -467,15 +616,38 @@ impl CyberCanyonGame {
             mat_gantry,
             mat_car_paint,
             mat_car_carbon,
+            mesh_chassis,
+            mesh_canopy,
+            mesh_carbon,
+            mesh_active_wing,
+            mesh_brake_disc,
+            mesh_trim,
+            mesh_tail,
+            mesh_tire,
+            mesh_rim,
+            mesh_bollard,
+            mesh_chevron,
+            mesh_tunnel_arch,
+            mesh_bridge_pylon,
+            car_graph,
+            car_root_node,
+            car_wing_node,
+            wheel_hub_nodes,
+            wheel_spin_nodes,
+            wing_pitch_rad: 0.0,
+            brake_heat: 0.0,
             car_chassis_obj,
             car_canopy_obj,
             car_carbon_obj,
+            car_wing_obj,
             car_trim_obj,
             car_tail_obj,
             car_nitro_obj,
             tire_objs,
             rim_objs,
-            bollard_objs,
+            brake_disc_objs,
+            bollard_batch,
+            bollard_instances,
             ghost_obj,
             checkpoint_objs,
             accent_rgb: [0.0, 0.90, 1.0],
@@ -516,12 +688,55 @@ impl CyberCanyonGame {
             self.update_checkpoint_highlights();
         }
 
-        // Sync player hypercar + grounded soft contact shadow on wet asphalt
-        let car_xform = self.car.chassis_matrix();
+        // Sync player hypercar via hierarchical `SceneGraph` (Chassis -> Active Wing & 4 Wheel Assemblies!)
+        let target_wing_pitch = if self.car.is_braking && self.car.speed_ms > 16.0 {
+            0.46_f32 // +26 deg high-downforce Airbrake deployment!
+        } else if self.car.is_boosting {
+            -0.16_f32 // -9 deg low-drag DRS flatten!
+        } else {
+            ((self.car.speed_ms / 90.0) * 0.10).clamp(0.0, 0.10)
+        };
+        self.wing_pitch_rad += (target_wing_pitch - self.wing_pitch_rad) * (dt * 11.0).min(1.0);
+
+        // Carbon-ceramic brake rotor thermal simulation (heats bright molten orange-red under braking!)
+        if self.car.is_braking && self.car.speed_ms > 12.0 {
+            self.brake_heat = (self.brake_heat + dt * 1.85).min(1.0);
+        } else {
+            self.brake_heat = (self.brake_heat - dt * (0.28 + self.car.speed_ms * 0.004)).max(0.0);
+        }
+
+        self.car_graph
+            .set_local_trs(self.car_root_node, self.car.pos, self.car.rot, Vec3::ONE);
+        self.car_graph.set_local_trs(
+            self.car_wing_node,
+            Vec3::new(0.0, 1.18, -2.08),
+            Quat::from_rotation_x(self.wing_pitch_rad),
+            Vec3::ONE,
+        );
+        let wheels = self.car.wheels();
+        for (i, w) in wheels.iter().enumerate() {
+            self.car_graph.set_local_trs(
+                self.wheel_hub_nodes[i],
+                w.local_offset,
+                Quat::from_rotation_y(w.steer_rad),
+                Vec3::ONE,
+            );
+            self.car_graph.set_local_trs(
+                self.wheel_spin_nodes[i],
+                Vec3::ZERO,
+                Quat::from_rotation_x(w.spin_rad),
+                Vec3::ONE,
+            );
+        }
+        self.car_graph.propagate_transforms();
+
+        let car_xform = self.car_graph.node(self.car_root_node).unwrap().world_matrix;
+        let wing_xform = self.car_graph.node(self.car_wing_node).unwrap().world_matrix;
         self.renderer.set_car_shadow(self.car.pos, self.car.yaw);
         self.renderer.update_object_transform(self.car_chassis_obj, car_xform);
         self.renderer.update_object_transform(self.car_canopy_obj, car_xform);
         self.renderer.update_object_transform(self.car_carbon_obj, car_xform);
+        self.renderer.update_object_transform(self.car_wing_obj, wing_xform);
         self.renderer.update_object_transform(self.car_trim_obj, car_xform);
         self.renderer.update_object_transform(self.car_tail_obj, car_xform);
 
@@ -554,22 +769,30 @@ impl CyberCanyonGame {
                 .update_object_appearance(self.car_nitro_obj, flame_col, 0.0, 0.1, 4.0);
         }
 
-        // 4 independent steering, spinning & LIVE Rapier3D suspension-traveling wheels!
-        let wheels = self.car.wheels();
-        for (i, w) in wheels.iter().enumerate() {
-            let steer_rot = Quat::from_rotation_y(w.steer_rad);
-            let spin_rot = Quat::from_rotation_x(w.spin_rad);
-            let local_m = Mat4::from_rotation_translation(steer_rot * spin_rot, w.local_offset);
-            let world_w = car_xform * local_m;
+        // Apply propagated wheel world transforms + glowing carbon-ceramic brake discs
+        let h = self.brake_heat;
+        let disc_color = [
+            0.34 + 0.66 * h,
+            0.31 - 0.03 * h,
+            0.30 - 0.26 * h,
+            h * h * 4.4,
+        ];
+        for i in 0..4 {
+            let world_w = self.car_graph.node(self.wheel_spin_nodes[i]).unwrap().world_matrix;
             self.renderer.update_object_transform(self.tire_objs[i], world_w);
             self.renderer.update_object_transform(self.rim_objs[i], world_w);
+            self.renderer.update_object_transform(self.brake_disc_objs[i], world_w);
+            self.renderer
+                .update_object_appearance(self.brake_disc_objs[i], disc_color, 0.78, 0.36, 0.0);
         }
 
-        // Sync 24 dynamic knockable safety bollards from Rapier3D physics world
-        for (i, &obj_idx) in self.bollard_objs.iter().enumerate() {
+        // Sync 24 dynamic knockable safety bollards into 1 single GPU-instanced buffer (zero alloc!)
+        for (i, inst) in self.bollard_instances.iter_mut().enumerate() {
             let bm = self.car.bollard_matrix(i, 1.0);
-            self.renderer.update_object_transform(obj_idx, bm);
+            inst.model = bm.to_cols_array_2d();
         }
+        self.renderer
+            .update_instanced_batch(self.bollard_batch, &self.bollard_instances);
 
         // Holographic Ghost Rival Car
         if self.car.run_started {
@@ -729,25 +952,30 @@ impl CyberCanyonGame {
             42.0,
         ));
 
-        // Stream nearest 24 overhead canyon highway streetlamps within 170m
-        let mut lamp_candidates: Vec<(f32, usize)> = self
+        // Stream nearest 24 overhead canyon streetlamps + concrete tunnel ceiling LEDs within 170m
+        let mut lamp_candidates: Vec<(f32, Vec3, [f32; 3], f32, f32)> = self
             .track
             .street_lamps
             .iter()
-            .enumerate()
-            .filter_map(|(idx, lamp)| {
-                let d2 = lamp.light_pos.distance_squared(self.car.pos);
+            .map(|l| (l.light_pos, l.color, 92.0_f32, 38.0_f32))
+            .chain(
+                self.track
+                    .tunnel_lights
+                    .iter()
+                    .map(|l| (l.light_pos, l.color, 135.0_f32, 34.0_f32)),
+            )
+            .filter_map(|(pos, color, intensity, range)| {
+                let d2 = pos.distance_squared(self.car.pos);
                 if d2 < 170.0 * 170.0 {
-                    Some((d2, idx))
+                    Some((d2, pos, color, intensity, range))
                 } else {
                     None
                 }
             })
             .collect();
         lamp_candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for &(_, idx) in lamp_candidates.iter().take(24) {
-            let lamp = self.track.street_lamps[idx];
-            dynamic_lights.push(DynamicLight::point(lamp.light_pos, lamp.color, 92.0, 38.0));
+        for &(_, pos, color, intensity, range) in lamp_candidates.iter().take(24) {
+            dynamic_lights.push(DynamicLight::point(pos, color, intensity, range));
         }
 
         self.renderer.set_dynamic_lights(&dynamic_lights);
@@ -809,6 +1037,11 @@ impl CyberCanyonGame {
                 &obj,
                 &"renderScale".into(),
                 &JsValue::from(((self.renderer.active_render_scale() as f64) * 100.0).round() / 100.0),
+            );
+            let _ = js_sys::Reflect::set(
+                &obj,
+                &"culledObjects".into(),
+                &JsValue::from(self.renderer.last_culled_objects()),
             );
             let _ = js_sys::Reflect::set(
                 &obj,
@@ -898,6 +1131,55 @@ impl CyberCanyonGame {
         }
     }
 
+    /// Decodes a streamed binary glTF 2.0 (`.glb`) scene pack and hot-swaps any matching
+    /// named vehicle or modular world prop GPU mesh slots with zero frame drops!
+    fn load_glb_pack(&mut self, _asset_name: &str, bytes: &[u8]) -> u32 {
+        let Ok(scene) = load_glb_scene(bytes) else {
+            return 0;
+        };
+        let mut swapped = 0u32;
+        for node in &scene.nodes {
+            if node.is_collider {
+                continue;
+            }
+            let Some(m_idx) = node.mesh_index else {
+                continue;
+            };
+            let Some(glb_mesh) = scene.meshes.get(m_idx) else {
+                continue;
+            };
+            let target_slot = match node.name.as_str() {
+                "Chassis" => Some(self.mesh_chassis),
+                "Canopy_Glass" => Some(self.mesh_canopy),
+                "Carbon_Aero" => Some(self.mesh_carbon),
+                "Active_Wing" => Some(self.mesh_active_wing),
+                "Brake_Disc" => Some(self.mesh_brake_disc),
+                "Headlights" => Some(self.mesh_trim),
+                "Taillights" => Some(self.mesh_tail),
+                "Tire" => Some(self.mesh_tire),
+                "Rim" => Some(self.mesh_rim),
+                "Bollard_Dynamic" => Some(self.mesh_bollard),
+                "Chevron_Sign" => Some(self.mesh_chevron),
+                "Tunnel_Arch" => Some(self.mesh_tunnel_arch),
+                "Bridge_Pylon" => Some(self.mesh_bridge_pylon),
+                _ => None,
+            };
+            let Some(slot) = target_slot else {
+                continue;
+            };
+            let mut merged = MeshData::default();
+            for prim in &glb_mesh.primitives {
+                let part = MeshData::from_glb_primitive(prim);
+                merged.push_transformed(&part, Mat4::IDENTITY);
+            }
+            if !merged.vertices.is_empty() && !merged.indices.is_empty() {
+                self.renderer.replace_mesh(slot, &merged);
+                swapped += 1;
+            }
+        }
+        swapped
+    }
+
     fn restart(&mut self, new_seed: u64) {
         self.run_seed = new_seed;
         self.car.reset_to_start(&self.track);
@@ -905,14 +1187,18 @@ impl CyberCanyonGame {
         self.ghost_recorder.reset();
         self.run_emitted = false;
         self.paused = false;
+        self.wing_pitch_rad = 0.0;
+        self.brake_heat = 0.0;
         self.last_ts_ms = now_ms();
         self.update_checkpoint_highlights();
 
-        // Sync reset dynamic bollards & car immediately
-        for (i, &obj_idx) in self.bollard_objs.iter().enumerate() {
+        // Sync reset dynamic bollards into GPU instance buffer immediately
+        for (i, inst) in self.bollard_instances.iter_mut().enumerate() {
             let bm = self.car.bollard_matrix(i, 1.0);
-            self.renderer.update_object_transform(obj_idx, bm);
+            inst.model = bm.to_cols_array_2d();
         }
+        self.renderer
+            .update_instanced_batch(self.bollard_batch, &self.bollard_instances);
 
         let fwd_h = Vec3::new(self.car.yaw.sin(), 0.0, self.car.yaw.cos());
         self.smooth_cam_eye = self.car.pos - fwd_h * 6.8 + Vec3::Y * 2.25;
@@ -1025,6 +1311,16 @@ pub fn spielcade_upload_texture(
                 .upload_named_texture(material_name, slot_name, width, height, rgba);
         }
     });
+}
+
+#[wasm_bindgen]
+pub fn spielcade_load_glb(asset_name: &str, bytes: &[u8]) -> u32 {
+    ACTIVE_GAME.with(|slot| {
+        if let Some(game) = slot.borrow().as_ref() {
+            return game.borrow_mut().load_glb_pack(asset_name, bytes);
+        }
+        0
+    })
 }
 
 #[wasm_bindgen]

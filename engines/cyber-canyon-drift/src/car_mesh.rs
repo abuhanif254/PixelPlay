@@ -5,6 +5,8 @@ pub struct CyberCarMeshes {
     pub chassis: MeshData,
     pub canopy: MeshData,
     pub carbon_aero: MeshData,
+    pub active_wing: MeshData,
+    pub brake_disc: MeshData,
     pub neon_trim: MeshData,
     pub tail_bar: MeshData,
     pub nitro_flames: MeshData,
@@ -283,39 +285,47 @@ pub fn build_cyber_car_meshes() -> CyberCarMeshes {
     for &fx in &[-0.64_f32, -0.32, 0.0, 0.32, 0.64] {
         carbon_aero.push_transformed(&fin, Mat4::from_translation(Vec3::new(fx, 0.25, -2.28)));
     }
-    // Curved sculpted GT swan-neck rear spoiler + swept struts + aero endplates
-    let strut = build_tapered_prism(0.04, 0.03, 0.32, 0.20, 0.14, -0.08);
+    // Swan-neck rear wing struts stay fixed to rear deck; wing blade articulates via SceneGraph!
+    let strut = build_tapered_prism(0.04, 0.03, 0.30, 0.20, 0.14, -0.06);
     carbon_aero.push_transformed(&strut, Mat4::from_translation(Vec3::new(-0.46, 0.88, -2.02)));
     carbon_aero.push_transformed(&strut, Mat4::from_translation(Vec3::new(0.46, 0.88, -2.02)));
-    // Slight cambered multi-segment curved wing blade
-    let wing_center = build_monolith_box(0.68, 0.04, 0.24);
-    let wing_tip = build_monolith_box(0.28, 0.038, 0.22);
-    carbon_aero.push_transformed(
-        &wing_center,
-        Mat4::from_rotation_translation(Quat::from_rotation_x(-0.08), Vec3::new(0.0, 1.21, -2.14)),
-    );
-    carbon_aero.push_transformed(
-        &wing_tip,
-        Mat4::from_rotation_translation(
-            Quat::from_euler(glam::EulerRot::YXZ, 0.08, -0.08, -0.10),
-            Vec3::new(-0.88, 1.18, -2.12),
-        ),
-    );
-    carbon_aero.push_transformed(
-        &wing_tip,
-        Mat4::from_rotation_translation(
-            Quat::from_euler(glam::EulerRot::YXZ, -0.08, -0.08, 0.10),
-            Vec3::new(0.88, 1.18, -2.12),
-        ),
-    );
-    let endplate = build_tapered_prism(0.025, 0.02, 0.22, 0.32, 0.26, -0.04);
-    carbon_aero.push_transformed(&endplate, Mat4::from_translation(Vec3::new(-1.14, 1.08, -2.12)));
-    carbon_aero.push_transformed(&endplate, Mat4::from_translation(Vec3::new(1.14, 1.08, -2.12)));
     // Roof dorsal aero shark-fin intake
     carbon_aero.push_transformed(
         &build_tapered_prism(0.045, 0.015, 0.14, 0.42, 0.22, -0.12),
         Mat4::from_translation(Vec3::new(0.0, 1.05, -0.96)),
     );
+
+    // Articulated Active GT Rear Wing Blade + Endplates (local pivot at (0,0,0), mounted at (0, 1.18, -2.08))
+    // Hot-swapped live when `vx09_hypercar.glb` streams from CDN!
+    let mut active_wing = MeshData::default();
+    let wing_center = build_monolith_box(0.68, 0.036, 0.22);
+    let wing_tip = build_monolith_box(0.26, 0.032, 0.20);
+    active_wing.push_transformed(
+        &wing_center,
+        Mat4::from_rotation_translation(Quat::from_rotation_x(-0.08), Vec3::new(0.0, 0.02, -0.04)),
+    );
+    active_wing.push_transformed(
+        &wing_tip,
+        Mat4::from_rotation_translation(
+            Quat::from_euler(glam::EulerRot::YXZ, 0.08, -0.08, -0.10),
+            Vec3::new(-0.88, -0.01, -0.02),
+        ),
+    );
+    active_wing.push_transformed(
+        &wing_tip,
+        Mat4::from_rotation_translation(
+            Quat::from_euler(glam::EulerRot::YXZ, -0.08, -0.08, 0.10),
+            Vec3::new(0.88, -0.01, -0.02),
+        ),
+    );
+    let endplate = build_tapered_prism(0.025, 0.02, 0.20, 0.30, 0.24, -0.04);
+    active_wing.push_transformed(&endplate, Mat4::from_translation(Vec3::new(-1.14, -0.08, -0.04)));
+    active_wing.push_transformed(&endplate, Mat4::from_translation(Vec3::new(1.14, -0.08, -0.04)));
+
+    // Ventilated Carbon-Ceramic Brake Disc Rotor (heats to glowing orange-red under heavy braking!)
+    let mut brake_disc = MeshData::default();
+    brake_disc.push_transformed(&build_cylinder(0.215, 0.068, 20, true), Mat4::IDENTITY);
+    brake_disc.push_transformed(&build_cylinder(0.105, 0.095, 14, true), Mat4::IDENTITY);
 
     // Sleek Cyan Laser DRL Headlight Blades + Subtle Underbody Intake Slits
     let mut neon_trim = MeshData::default();
@@ -363,6 +373,8 @@ pub fn build_cyber_car_meshes() -> CyberCarMeshes {
         chassis,
         canopy,
         carbon_aero,
+        active_wing,
+        brake_disc,
         neon_trim,
         tail_bar,
         nitro_flames,

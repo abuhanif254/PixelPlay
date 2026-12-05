@@ -53,7 +53,7 @@ describe('Spielcade Engine v2.0 Milestone 2 — Deterministic Rapier3D & 4-Wheel
       path.join(REPO_ROOT, 'engines/cyber-canyon-drift/src/lib.rs'),
       'utf8'
     );
-    expect(gameSrc).toContain('bollard_objs');
+    expect(gameSrc).toMatch(/bollard_(objs|batch)/);
     expect(gameSrc).toContain('self.car.wheels()');
     expect(gameSrc).toContain('&"rpm".into()');
     expect(gameSrc).toContain('&"gear".into()');

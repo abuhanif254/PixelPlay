@@ -3,11 +3,16 @@ use spielcade_engine::mesh::{build_cylinder, build_monolith_box, MeshData, PbrVe
 use spielcade_physics::{PhysicsWorld, SurfaceMaterial};
 
 pub const TRACK_SEGMENTS: usize = 360;
+pub const TRACK_CHUNKS: usize = 16;
 pub const ROAD_HALF_WIDTH: f32 = 11.5;
 pub const CHECKPOINTS_PER_LAP: usize = 12;
 pub const BOOST_PAD_COUNT: usize = 6;
 pub const BOLLARD_COUNT: usize = 24;
 pub const STREET_LAMP_COUNT: usize = 36;
+pub const TUNNEL_SEG_START: usize = 115;
+pub const TUNNEL_SEG_END: usize = 148;
+pub const BRIDGE_SEG_START: usize = 230;
+pub const BRIDGE_SEG_END: usize = 272;
 
 #[derive(Clone, Copy, Debug)]
 pub struct StreetLampInfo {
@@ -57,6 +62,7 @@ pub struct CyberCanyonTrack {
     pub checkpoint_segments: [usize; CHECKPOINTS_PER_LAP],
     pub boost_pads: Vec<BoostPadInfo>,
     pub street_lamps: Vec<StreetLampInfo>,
+    pub tunnel_lights: Vec<StreetLampInfo>,
 }
 
 /// Evaluates the closed 3D Cyber-Canyon circuit curve at normalized parameter `t` in `[0, 1)`.
@@ -149,14 +155,17 @@ impl CyberCanyonTrack {
             });
         }
 
-        // 36 alternating cantilevered highway streetlamps (~46m spacing) casting dynamic pools on wet asphalt
+        // Alternating cantilevered highway streetlamps (~46m spacing), skipped inside the concrete tunnel
         let mut street_lamps = Vec::with_capacity(STREET_LAMP_COUNT);
         for k in 0..STREET_LAMP_COUNT {
             let seg = ((k * TRACK_SEGMENTS) / STREET_LAMP_COUNT + 5) % TRACK_SEGMENTS;
+            if (TUNNEL_SEG_START..=TUNNEL_SEG_END).contains(&seg) {
+                continue;
+            }
             let s = samples[seg];
             let side = if k % 2 == 0 { -1.0 } else { 1.0 };
             let light_pos = s.pos + s.right * (side * (ROAD_HALF_WIDTH - 2.6)) + s.up * 8.4;
-            // Alternating warm sodium-amber motorway lamps & crisp cyber-cyan tunnel/canyon LEDs
+            // Alternating warm sodium-amber motorway lamps & crisp cyber-cyan canyon LEDs
             let color = if k % 3 == 0 {
                 [0.12, 0.88, 1.0]
             } else {
@@ -170,12 +179,31 @@ impl CyberCanyonTrack {
             });
         }
 
+        // Overhead illuminated concrete canyon tunnel ceiling LEDs (segments 115..148)
+        let mut tunnel_lights = Vec::new();
+        for (idx, seg) in (TUNNEL_SEG_START + 1..=TUNNEL_SEG_END - 1).step_by(3).enumerate() {
+            let s = samples[seg];
+            let light_pos = s.pos + s.up * 9.5;
+            let color = if idx % 2 == 0 {
+                [0.82, 0.95, 1.0] // Crisp tunnel cool-white sodium/LED wash
+            } else {
+                [0.14, 0.90, 1.0] // Cyber-cyan accent luminaire
+            };
+            tunnel_lights.push(StreetLampInfo {
+                seg_idx: seg,
+                side: 0.0,
+                light_pos,
+                color,
+            });
+        }
+
         Self {
             samples,
             total_length_m,
             checkpoint_segments,
             boost_pads,
             street_lamps,
+            tunnel_lights,
         }
     }
 
@@ -263,16 +291,27 @@ impl CyberCanyonTrack {
         }
     }
 
-    /// Single-draw-call wet-asphalt highway ribbon mesh (material_type = 2.0).
-    pub fn build_road_mesh(&self) -> MeshData {
+    /// Right-handed local track frame (`+X = left`, `+Y = up`, `+Z = forward`, `det = +1`).
+    pub fn sample_basis(s: &TrackSample) -> Mat4 {
+        let basis_x = s.up.cross(s.forward).normalize_or_zero();
+        Mat4::from_cols(
+            basis_x.extend(0.0),
+            s.up.extend(0.0),
+            s.forward.extend(0.0),
+            Vec3::ZERO.extend(1.0),
+        )
+    }
+
+    fn build_road_range(&self, seg_start: usize, seg_end: usize) -> MeshData {
         let ring_cols = 5usize; // 4 quads across width for crisp crown & edge AO
-        let mut vertices = Vec::with_capacity((TRACK_SEGMENTS + 1) * ring_cols);
-        let mut indices = Vec::with_capacity(TRACK_SEGMENTS * (ring_cols - 1) * 6);
+        let count = seg_end - seg_start;
+        let mut vertices = Vec::with_capacity((count + 1) * ring_cols);
+        let mut indices = Vec::with_capacity(count * (ring_cols - 1) * 6);
 
         let u_stops = [0.0_f32, 0.14, 0.5, 0.86, 1.0];
         let ao_stops = [0.64_f32, 0.92, 1.0, 0.92, 0.64];
 
-        for i in 0..=TRACK_SEGMENTS {
+        for i in seg_start..=seg_end {
             let s = self.samples[i % TRACK_SEGMENTS];
             let s_uv = if i == TRACK_SEGMENTS {
                 self.total_length_m
@@ -294,9 +333,9 @@ impl CyberCanyonTrack {
             }
         }
 
-        for i in 0..TRACK_SEGMENTS {
-            let r0 = (i * ring_cols) as u32;
-            let r1 = ((i + 1) * ring_cols) as u32;
+        for local_i in 0..count {
+            let r0 = (local_i * ring_cols) as u32;
+            let r1 = ((local_i + 1) * ring_cols) as u32;
             for c in 0..(ring_cols - 1) as u32 {
                 let a = r0 + c;
                 let b = r0 + c + 1;
@@ -311,32 +350,69 @@ impl CyberCanyonTrack {
         mesh
     }
 
-    /// Single-draw-call towering volcanic basalt canyon cliffs with 7 organic craggy tiers (material_type = 3.0).
-    pub fn build_canyon_walls_mesh(&self) -> MeshData {
+    /// Single-draw-call wet-asphalt highway ribbon mesh (material_type = 2.0).
+    pub fn build_road_mesh(&self) -> MeshData {
+        self.build_road_range(0, TRACK_SEGMENTS)
+    }
+
+    /// 16 frustum-culled spatial wet-asphalt road chunks (~105m each) for Milestone 4 culling.
+    pub fn build_road_chunks(&self) -> Vec<MeshData> {
+        (0..TRACK_CHUNKS)
+            .map(|c| {
+                let seg_start = (c * TRACK_SEGMENTS) / TRACK_CHUNKS;
+                let seg_end = ((c + 1) * TRACK_SEGMENTS) / TRACK_CHUNKS;
+                self.build_road_range(seg_start, seg_end)
+            })
+            .collect()
+    }
+
+    /// Smooth `0..1` canyon gorge opening factor across the cable-stayed suspension bridge span.
+    fn bridge_gorge_open(seg: usize) -> f32 {
+        let i = seg % TRACK_SEGMENTS;
+        let ramp = 8usize;
+        if i >= BRIDGE_SEG_START && i <= BRIDGE_SEG_END {
+            1.0
+        } else if i + ramp >= BRIDGE_SEG_START && i < BRIDGE_SEG_START {
+            let t = (i + ramp - BRIDGE_SEG_START) as f32 / (ramp as f32);
+            t * t * (3.0 - 2.0 * t)
+        } else if i > BRIDGE_SEG_END && i <= BRIDGE_SEG_END + ramp {
+            let t = 1.0 - (i - BRIDGE_SEG_END) as f32 / (ramp as f32);
+            t * t * (3.0 - 2.0 * t)
+        } else {
+            0.0
+        }
+    }
+
+    fn build_canyon_walls_range(&self, seg_start: usize, seg_end: usize) -> MeshData {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
+        let count = seg_end - seg_start;
 
         for &side in &[-1.0_f32, 1.0_f32] {
             let base_v = vertices.len() as u32;
             let tiers = 7usize;
 
-            for i in 0..=TRACK_SEGMENTS {
+            for i in seg_start..=seg_end {
                 let s = self.samples[i % TRACK_SEGMENTS];
                 // Exact integer-harmonic periodic angle guarantees seamless join at i=0 / i=TRACK_SEGMENTS
                 let a = ((i % TRACK_SEGMENTS) as f32 / TRACK_SEGMENTS as f32) * std::f32::consts::TAU;
                 let phase = if side > 0.0 { 1.7 } else { 0.0 };
                 let macro_ridge = (a * 5.0 + phase).sin() * 12.0 + (a * 11.0 - phase).cos() * 7.0;
                 let crag = (a * 19.0 + phase).sin() * 2.4 + (a * 31.0 - phase).cos() * 1.4;
-                let height_peak = (48.0 + macro_ridge + crag * 0.6).clamp(26.0, 76.0);
-                let out_offset = ROAD_HALF_WIDTH + 1.4;
+                let gorge = Self::bridge_gorge_open(i);
+                let base_peak = (48.0 + macro_ridge + crag * 0.6).clamp(26.0, 76.0);
+                // Plunge cliffs dramatically below bridge deck across the open suspension bridge gorge!
+                let height_peak = base_peak * (1.0 - gorge) - 16.0 * gorge;
+                let out_offset = ROAD_HALF_WIDTH + 1.4 + gorge * 14.0;
                 let inward_n = (-s.right * side + Vec3::Y * 0.28).normalize();
 
-                // Max outer offset stays <= 31.4m (< 34.0m min turn radius) -> zero inner-corner cliff folding!
+                // Max outer offset stays <= 31.4m in tight canyon sections -> zero inner-corner cliff folding!
+                let drop = gorge * 26.0;
                 let profile: [(f32, f32, f32); 7] = [
-                    (out_offset, -3.5, 0.25),
-                    (out_offset + 1.4 + crag.abs() * 0.14, 5.5 + crag * 0.25, 0.52),
-                    (out_offset + 3.4 + crag * 0.20, 14.5 + macro_ridge * 0.18, 0.68),
-                    (out_offset + 6.2 - crag * 0.18, 24.5 + macro_ridge * 0.30, 0.78),
+                    (out_offset, -3.5 - drop, 0.25),
+                    (out_offset + 1.4 + crag.abs() * 0.14, 5.5 + crag * 0.25 - drop, 0.52),
+                    (out_offset + 3.4 + crag * 0.20, 14.5 + macro_ridge * 0.18 - drop * 1.1, 0.68),
+                    (out_offset + 6.2 - crag * 0.18, 24.5 + macro_ridge * 0.30 - drop * 1.3, 0.78),
                     (out_offset + 10.2 + crag * 0.22, height_peak * 0.68, 0.88),
                     (out_offset + 14.5 - crag * 0.18, height_peak * 0.90, 0.95),
                     (out_offset + 18.2, height_peak, 1.0),
@@ -353,9 +429,9 @@ impl CyberCanyonTrack {
                 }
             }
 
-            for i in 0..TRACK_SEGMENTS {
-                let r0 = base_v + (i * tiers) as u32;
-                let r1 = base_v + ((i + 1) * tiers) as u32;
+            for local_i in 0..count {
+                let r0 = base_v + (local_i * tiers) as u32;
+                let r1 = base_v + ((local_i + 1) * tiers) as u32;
                 for t in 0..(tiers - 1) as u32 {
                     let a = r0 + t;
                     let b = r0 + t + 1;
@@ -377,15 +453,31 @@ impl CyberCanyonTrack {
         mesh
     }
 
-    /// Glowing neon side guardrails (side = -1.0 Left Cyan, +1.0 Right Crimson-Rose).
-    pub fn build_barrier_rail_mesh(&self, side: f32) -> MeshData {
-        let mut vertices = Vec::with_capacity((TRACK_SEGMENTS + 1) * 4);
-        let mut indices = Vec::with_capacity(TRACK_SEGMENTS * 12);
+    /// Single-draw-call towering volcanic basalt canyon cliffs with 7 organic craggy tiers.
+    pub fn build_canyon_walls_mesh(&self) -> MeshData {
+        self.build_canyon_walls_range(0, TRACK_SEGMENTS)
+    }
+
+    /// 16 frustum-culled volcanic basalt canyon cliff chunks (opens dramatically over the bridge gorge!).
+    pub fn build_canyon_walls_chunks(&self) -> Vec<MeshData> {
+        (0..TRACK_CHUNKS)
+            .map(|c| {
+                let seg_start = (c * TRACK_SEGMENTS) / TRACK_CHUNKS;
+                let seg_end = ((c + 1) * TRACK_SEGMENTS) / TRACK_CHUNKS;
+                self.build_canyon_walls_range(seg_start, seg_end)
+            })
+            .collect()
+    }
+
+    fn build_barrier_rail_range(&self, side: f32, seg_start: usize, seg_end: usize) -> MeshData {
+        let count = seg_end - seg_start;
+        let mut vertices = Vec::with_capacity((count + 1) * 3);
+        let mut indices = Vec::with_capacity(count * 12);
 
         let lat_inner = side * (ROAD_HALF_WIDTH + 0.15);
         let lat_outer = side * (ROAD_HALF_WIDTH + 0.65);
 
-        for i in 0..=TRACK_SEGMENTS {
+        for i in seg_start..=seg_end {
             let s = self.samples[i % TRACK_SEGMENTS];
             let inward = -s.right * side;
             let p_bot = s.pos + s.right * lat_inner + s.up * 0.15;
@@ -413,15 +505,13 @@ impl CyberCanyonTrack {
         }
 
         let stride = 3u32;
-        for i in 0..TRACK_SEGMENTS as u32 {
-            let r0 = i * stride;
-            let r1 = (i + 1) * stride;
+        for local_i in 0..count as u32 {
+            let r0 = local_i * stride;
+            let r1 = (local_i + 1) * stride;
             if side > 0.0 {
-                // Right rail: inner face normal = -right (up x forward), top cap = +up (right x forward)
                 indices.extend_from_slice(&[r0, r0 + 1, r1, r0 + 1, r1 + 1, r1]);
                 indices.extend_from_slice(&[r0 + 1, r0 + 2, r1 + 1, r0 + 2, r1 + 2, r1 + 1]);
             } else {
-                // Left rail: inner face normal = +right (forward x up), top cap = +up (forward x -right)
                 indices.extend_from_slice(&[r0, r1, r0 + 1, r0 + 1, r1, r1 + 1]);
                 indices.extend_from_slice(&[r0 + 1, r1 + 1, r0 + 2, r0 + 2, r1 + 1, r1 + 2]);
             }
@@ -432,6 +522,22 @@ impl CyberCanyonTrack {
         mesh
     }
 
+    /// Glowing neon side guardrails (side = -1.0 Left Cyan, +1.0 Right Crimson-Rose).
+    pub fn build_barrier_rail_mesh(&self, side: f32) -> MeshData {
+        self.build_barrier_rail_range(side, 0, TRACK_SEGMENTS)
+    }
+
+    /// 16 frustum-culled left/right guardrail chunks.
+    pub fn build_barrier_rail_chunks(&self, side: f32) -> Vec<MeshData> {
+        (0..TRACK_CHUNKS)
+            .map(|c| {
+                let seg_start = (c * TRACK_SEGMENTS) / TRACK_CHUNKS;
+                let seg_end = ((c + 1) * TRACK_SEGMENTS) / TRACK_CHUNKS;
+                self.build_barrier_rail_range(side, seg_start, seg_end)
+            })
+            .collect()
+    }
+
     /// Merged structural dark-titanium overhead gantries and megastructure spires framing the canyon.
     pub fn build_gantry_structures_mesh(&self) -> MeshData {
         let mut combined = MeshData::default();
@@ -439,16 +545,15 @@ impl CyberCanyonTrack {
         let crossbar = build_monolith_box(ROAD_HALF_WIDTH + 1.4, 0.55, 0.9);
         let spire = build_monolith_box(4.8, 36.0, 4.8);
 
-        // Overhead cyber gantries at every checkpoint sector (right-handed basis det = +1)
+        // Overhead cyber gantries at open-air checkpoint sectors (skipped inside tunnel & bridge!)
         for &seg in &self.checkpoint_segments {
+            if (TUNNEL_SEG_START..=TUNNEL_SEG_END).contains(&seg)
+                || (BRIDGE_SEG_START..=BRIDGE_SEG_END).contains(&seg)
+            {
+                continue;
+            }
             let s = self.samples[seg];
-            let basis_x = s.up.cross(s.forward).normalize_or_zero();
-            let rot = Mat4::from_cols(
-                basis_x.extend(0.0),
-                s.up.extend(0.0),
-                s.forward.extend(0.0),
-                Vec3::ZERO.extend(1.0),
-            );
+            let rot = Self::sample_basis(&s);
             let left_m = Mat4::from_translation(s.pos - s.right * (ROAD_HALF_WIDTH + 1.0) + s.up * 6.2) * rot;
             let right_m = Mat4::from_translation(s.pos + s.right * (ROAD_HALF_WIDTH + 1.0) + s.up * 6.2) * rot;
             let top_m = Mat4::from_translation(s.pos + s.up * 12.2) * rot;
@@ -458,8 +563,11 @@ impl CyberCanyonTrack {
             combined.push_transformed(&crossbar, top_m);
         }
 
-        // Distant dramatic brutalist cyber-monolith skyline towers perched along canyon rims
+        // Distant dramatic brutalist cyber-monolith skyline towers perched along canyon rims (clear of bridge gorge!)
         for i in (0..TRACK_SEGMENTS).step_by(18) {
+            if (BRIDGE_SEG_START.saturating_sub(12)..=BRIDGE_SEG_END + 12).contains(&i) {
+                continue;
+            }
             let s = self.samples[i];
             let side = if (i / 18) % 2 == 0 { 1.0 } else { -1.0 };
             let tower_pos = s.pos + s.right * (side * (ROAD_HALF_WIDTH + 24.0)) + Vec3::Y * 32.0;
@@ -468,6 +576,125 @@ impl CyberCanyonTrack {
             combined.push_transformed(&spire, Mat4::from_scale_rotation_translation(scale, rot, tower_pos));
         }
 
+        combined
+    }
+
+    /// Cantilevered steel box-girder suspension bridge deck skirting beneath the open gorge span.
+    pub fn build_bridge_deck_mesh(&self) -> MeshData {
+        let mut combined = MeshData::default();
+        let deck_slab = build_monolith_box(ROAD_HALF_WIDTH + 0.9, 0.95, 2.55);
+        let side_fascia = build_monolith_box(0.45, 1.35, 2.55);
+        for seg in (BRIDGE_SEG_START.saturating_sub(2))..=(BRIDGE_SEG_END + 2).min(TRACK_SEGMENTS - 1) {
+            let s = self.samples[seg];
+            let rot = Self::sample_basis(&s);
+            let deck_pos = s.pos - s.up * 1.15;
+            combined.push_transformed(&deck_slab, Mat4::from_translation(deck_pos) * rot);
+            combined.push_transformed(
+                &side_fascia,
+                Mat4::from_translation(s.pos - s.right * (ROAD_HALF_WIDTH + 0.75) - s.up * 0.75) * rot,
+            );
+            combined.push_transformed(
+                &side_fascia,
+                Mat4::from_translation(s.pos + s.right * (ROAD_HALF_WIDTH + 0.75) - s.up * 0.75) * rot,
+            );
+        }
+        combined
+    }
+
+    /// Glowing overhead linear LED strip bars mounted along the concrete canyon tunnel ceiling.
+    pub fn build_tunnel_lights_mesh(&self) -> MeshData {
+        let mut combined = MeshData::default();
+        let strip = build_monolith_box(2.6, 0.10, 1.35);
+        for lamp in &self.tunnel_lights {
+            let s = self.samples[lamp.seg_idx];
+            let rot = Self::sample_basis(&s);
+            let pos = s.pos + s.up * 10.12;
+            combined.push_transformed(&strip, Mat4::from_translation(pos) * rot);
+        }
+        combined
+    }
+
+    /// GPU-instanced transforms for the 34 continuous ribbed concrete canyon tunnel vault arches.
+    pub fn tunnel_arch_instances(&self) -> Vec<(Mat4, [f32; 4])> {
+        let mut out = Vec::with_capacity(TUNNEL_SEG_END - TUNNEL_SEG_START + 1);
+        for seg in TUNNEL_SEG_START..=TUNNEL_SEG_END {
+            let s = self.samples[seg % TRACK_SEGMENTS];
+            let rot = Self::sample_basis(&s);
+            out.push((Mat4::from_translation(s.pos) * rot, [1.0, 1.0, 1.0, 0.0]));
+        }
+        out
+    }
+
+    /// GPU-instanced transforms for the 4 towering 44m cable-stayed suspension bridge A-frame pylons.
+    pub fn bridge_pylon_instances(&self) -> Vec<(Mat4, [f32; 4])> {
+        let pylon_segs = [235usize, 246, 257, 268];
+        pylon_segs
+            .iter()
+            .map(|&seg| {
+                let s = self.samples[seg % TRACK_SEGMENTS];
+                let rot = Self::sample_basis(&s);
+                (Mat4::from_translation(s.pos) * rot, [1.0, 1.0, 1.0, 0.0])
+            })
+            .collect()
+    }
+
+    /// Up to 72 GPU-instanced reflective hairpin chevron warning signs lining outer bends.
+    pub fn chevron_sign_instances(&self) -> Vec<(Mat4, [f32; 4])> {
+        let mut out = Vec::with_capacity(72);
+        for seg in 0..TRACK_SEGMENTS {
+            if (TUNNEL_SEG_START.saturating_sub(2)..=TUNNEL_SEG_END + 2).contains(&seg) {
+                continue;
+            }
+            let s = self.samples[seg];
+            if s.curvature.abs() < 0.0068 || seg % 2 != 0 {
+                continue;
+            }
+            if out.len() >= 72 {
+                break;
+            }
+            // Place on the OUTSIDE of the bend facing oncoming headlights!
+            let outside_side = if s.curvature > 0.0 { 1.0 } else { -1.0 };
+            let lat = outside_side * (ROAD_HALF_WIDTH + 1.18);
+            let pos = s.pos + s.right * lat + s.up * 0.12;
+            let yaw_inward = -outside_side * 0.24;
+            let rot = Self::sample_basis(&s) * Mat4::from_rotation_y(yaw_inward);
+            let tint = if out.len() % 3 == 0 {
+                [0.08, 0.94, 1.0, 1.45] // High-vis electric cyan chevron
+            } else {
+                [1.0, 0.72, 0.08, 1.55] // High-vis motorsport amber chevron
+            };
+            out.push((Mat4::from_translation(pos) * rot, tint));
+        }
+        out
+    }
+
+    /// Instant boot fallback for `Chevron_Sign` (hot-swapped live by `canyon_props.glb`).
+    pub fn build_chevron_fallback_mesh() -> MeshData {
+        let mut combined = MeshData::default();
+        combined.push_transformed(&build_monolith_box(0.05, 0.78, 0.05), Mat4::from_translation(Vec3::new(-0.42, 0.78, 0.05)));
+        combined.push_transformed(&build_monolith_box(0.05, 0.78, 0.05), Mat4::from_translation(Vec3::new(0.42, 0.78, 0.05)));
+        combined.push_transformed(&build_monolith_box(0.70, 0.54, 0.05), Mat4::from_translation(Vec3::new(0.0, 1.48, 0.0)));
+        combined
+    }
+
+    /// Instant boot fallback for `Tunnel_Arch` (hot-swapped live by `canyon_props.glb`).
+    pub fn build_tunnel_arch_fallback_mesh() -> MeshData {
+        let mut combined = MeshData::default();
+        let half_span = ROAD_HALF_WIDTH + 1.1;
+        combined.push_transformed(&build_monolith_box(1.1, 4.8, 2.55), Mat4::from_translation(Vec3::new(-half_span, 4.4, 0.0)));
+        combined.push_transformed(&build_monolith_box(1.1, 4.8, 2.55), Mat4::from_translation(Vec3::new(half_span, 4.4, 0.0)));
+        combined.push_transformed(&build_monolith_box(half_span + 0.4, 0.95, 2.55), Mat4::from_translation(Vec3::new(0.0, 10.6, 0.0)));
+        combined
+    }
+
+    /// Instant boot fallback for `Bridge_Pylon` (hot-swapped live by `canyon_props.glb`).
+    pub fn build_bridge_pylon_fallback_mesh() -> MeshData {
+        let mut combined = MeshData::default();
+        let pier_x = ROAD_HALF_WIDTH + 1.9;
+        combined.push_transformed(&build_monolith_box(1.2, 20.0, 1.4), Mat4::from_translation(Vec3::new(-pier_x, 18.0, 0.0)));
+        combined.push_transformed(&build_monolith_box(1.2, 20.0, 1.4), Mat4::from_translation(Vec3::new(pier_x, 18.0, 0.0)));
+        combined.push_transformed(&build_monolith_box(pier_x, 1.0, 1.1), Mat4::from_translation(Vec3::new(0.0, 17.5, 0.0)));
+        combined.push_transformed(&build_monolith_box(pier_x, 1.2, 1.2), Mat4::from_translation(Vec3::new(0.0, 36.0, 0.0)));
         combined
     }
 

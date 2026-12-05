@@ -1,11 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
+use spielcade_scene::{Aabb, Frustum};
 use wgpu::util::DeviceExt;
 
 use crate::camera::Camera;
 use crate::ibl::SplitSumIbl;
 use crate::lighting::{DynamicLight, LightingUniforms, MAX_DYNAMIC_LIGHTS};
-use crate::mesh::{MeshData, PbrVertex};
+use crate::mesh::{InstanceRaw, MeshData, PbrVertex};
 use crate::shadow::{CascadeShadowSystem, SHADOW_CASCADE_SIZE};
 use crate::texture::{MaterialTextureSlot, MaterialUniforms, MipKind, PbrMaterial, TextureSystem};
 
@@ -66,6 +67,7 @@ pub struct GpuMesh {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub index_count: u32,
+    pub local_aabb: Aabb,
 }
 
 pub struct DrawableObject {
@@ -74,6 +76,20 @@ pub struct DrawableObject {
     pub uniform_buffer: wgpu::Buffer,
     pub bind_group: wgpu::BindGroup,
     pub uniform: ObjectUniforms,
+    pub world_aabb: Aabb,
+    pub visible: bool,
+    pub casts_shadow: bool,
+}
+
+/// GPU-instanced prop batch (renders dozens or hundreds of props in 1 draw call!).
+pub struct InstancedBatch {
+    pub mesh_idx: usize,
+    pub material_idx: usize,
+    pub uniform_buffer: wgpu::Buffer,
+    pub bind_group: wgpu::BindGroup,
+    pub instance_buffer: wgpu::Buffer,
+    pub instance_count: u32,
+    pub capacity: usize,
     pub visible: bool,
     pub casts_shadow: bool,
 }
@@ -119,6 +135,7 @@ pub struct PbrRenderer {
 
     sky_pipeline: wgpu::RenderPipeline,
     pbr_pipeline: wgpu::RenderPipeline,
+    pbr_instanced_pipeline: wgpu::RenderPipeline,
     particle_pipeline: wgpu::RenderPipeline,
     bright_down_pipeline: wgpu::RenderPipeline,
     kawase_down_pipeline: wgpu::RenderPipeline,
@@ -146,6 +163,8 @@ pub struct PbrRenderer {
 
     meshes: Vec<GpuMesh>,
     objects: Vec<DrawableObject>,
+    instanced_batches: Vec<InstancedBatch>,
+    pub last_culled_objects: u32,
 }
 
 impl PbrRenderer {
@@ -627,6 +646,44 @@ impl PbrRenderer {
             cache: None,
         });
 
+        let pbr_instanced_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Spielcade v2 GPU-Instanced PBR Pipeline"),
+                layout: Some(&pbr_layout),
+                vertex: wgpu::VertexState {
+                    module: &pbr_shader,
+                    entry_point: Some("vs_instanced"),
+                    buffers: &[PbrVertex::layout(), InstanceRaw::pbr_layout()],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &pbr_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: hdr_format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::Less,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
         // 3. Additive HDR 3D Particle / VFX Pipeline
         let particle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Spielcade Additive Particle Pipeline"),
@@ -822,6 +879,7 @@ impl PbrRenderer {
             lighting_bind_group,
             sky_pipeline,
             pbr_pipeline,
+            pbr_instanced_pipeline,
             particle_pipeline,
             bright_down_pipeline,
             kawase_down_pipeline,
@@ -845,6 +903,8 @@ impl PbrRenderer {
             post_targets,
             meshes: Vec::new(),
             objects: Vec::new(),
+            instanced_batches: Vec::new(),
+            last_culled_objects: 0,
         })
     }
 
@@ -1046,6 +1106,10 @@ impl PbrRenderer {
         self.render_scale
     }
 
+    pub fn last_culled_objects(&self) -> u32 {
+        self.last_culled_objects
+    }
+
     /// Dynamically scales internal HDR scene resolution (0.70..1.0) without touching
     /// the native swapchain — preserves crisp FXAA output while locking 60 FPS on iGPUs.
     pub fn set_render_scale(&mut self, scale: f32) {
@@ -1158,6 +1222,7 @@ impl PbrRenderer {
     }
 
     pub fn upload_mesh(&mut self, data: &MeshData) -> usize {
+        let local_aabb = data.compute_aabb();
         let vertex_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1177,8 +1242,126 @@ impl PbrRenderer {
             vertex_buffer,
             index_buffer,
             index_count: data.indices.len() as u32,
+            local_aabb,
         });
         idx
+    }
+
+    /// Hot-swaps an existing GPU mesh slot with newly streamed `.glb` geometry without breaking object handles!
+    pub fn replace_mesh(&mut self, mesh_idx: usize, data: &MeshData) {
+        if mesh_idx >= self.meshes.len() || data.vertices.is_empty() || data.indices.is_empty() {
+            return;
+        }
+        let local_aabb = data.compute_aabb();
+        let vertex_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Streamed GLB Mesh VB"),
+                contents: bytemuck::cast_slice(&data.vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let index_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Streamed GLB Mesh IB"),
+                contents: bytemuck::cast_slice(&data.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        self.meshes[mesh_idx] = GpuMesh {
+            vertex_buffer,
+            index_buffer,
+            index_count: data.indices.len() as u32,
+            local_aabb,
+        };
+        for obj in &mut self.objects {
+            if obj.mesh_idx == mesh_idx {
+                let m = Mat4::from_cols_array_2d(&obj.uniform.model);
+                obj.world_aabb = local_aabb.transformed(m);
+            }
+        }
+    }
+
+    /// Registers a GPU-instanced prop batch drawn in 1 single draw call (both PBR + CSM Shadow passes!).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_instanced_batch(
+        &mut self,
+        mesh_idx: usize,
+        material_idx: usize,
+        metallic: f32,
+        roughness: f32,
+        clearcoat: f32,
+        casts_shadow: bool,
+        instances: &[InstanceRaw],
+    ) -> usize {
+        let safe_mat = if material_idx < self.materials.len() {
+            material_idx
+        } else {
+            0
+        };
+        let uniform = ObjectUniforms {
+            model: Mat4::IDENTITY.to_cols_array_2d(),
+            base_color: [1.0, 1.0, 1.0, 0.0],
+            pbr_params: [metallic, roughness, 0.0, clearcoat],
+        };
+        let uniform_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Instanced Batch Uniform"),
+                contents: bytemuck::bytes_of(&uniform),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Instanced Batch BG"),
+            layout: &self.object_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+
+        let capacity = instances.len().max(1);
+        let init_bytes: Vec<InstanceRaw> = if instances.is_empty() {
+            vec![InstanceRaw::from_matrix(Mat4::IDENTITY, [1.0, 1.0, 1.0, 0.0])]
+        } else {
+            instances.to_vec()
+        };
+        let instance_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("GPU Instance Buffer"),
+                contents: bytemuck::cast_slice(&init_bytes),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            });
+
+        let idx = self.instanced_batches.len();
+        self.instanced_batches.push(InstancedBatch {
+            mesh_idx,
+            material_idx: safe_mat,
+            uniform_buffer,
+            bind_group,
+            instance_buffer,
+            instance_count: instances.len() as u32,
+            capacity,
+            visible: true,
+            casts_shadow,
+        });
+        idx
+    }
+
+    /// Updates dynamic instance transforms in-place (zero GPU allocation — ideal for 24 dynamic bollards!).
+    pub fn update_instanced_batch(&mut self, batch_idx: usize, instances: &[InstanceRaw]) {
+        let Some(batch) = self.instanced_batches.get_mut(batch_idx) else {
+            return;
+        };
+        let count = instances.len().min(batch.capacity);
+        batch.instance_count = count as u32;
+        if count > 0 {
+            self.queue.write_buffer(
+                &batch.instance_buffer,
+                0,
+                bytemuck::cast_slice(&instances[..count]),
+            );
+        }
     }
 
     pub fn add_object(
@@ -1269,6 +1452,11 @@ impl PbrRenderer {
                 resource: uniform_buffer.as_entire_binding(),
             }],
         });
+        let world_aabb = self
+            .meshes
+            .get(mesh_idx)
+            .map(|m| m.local_aabb.transformed(model))
+            .unwrap_or_default();
         let idx = self.objects.len();
         self.objects.push(DrawableObject {
             mesh_idx,
@@ -1276,6 +1464,7 @@ impl PbrRenderer {
             uniform_buffer,
             bind_group,
             uniform,
+            world_aabb,
             visible: true,
             casts_shadow: safe_mat != 1 && safe_mat != 2 && safe_mat != 3,
         });
@@ -1285,6 +1474,9 @@ impl PbrRenderer {
     pub fn update_object_transform(&mut self, obj_idx: usize, model: Mat4) {
         if let Some(obj) = self.objects.get_mut(obj_idx) {
             obj.uniform.model = model.to_cols_array_2d();
+            if let Some(mesh) = self.meshes.get(obj.mesh_idx) {
+                obj.world_aabb = mesh.local_aabb.transformed(model);
+            }
             self.queue
                 .write_buffer(&obj.uniform_buffer, 0, bytemuck::bytes_of(&obj.uniform));
         }
@@ -1474,10 +1666,12 @@ impl PbrRenderer {
             pass.set_pipeline(&self.shadow_system.pipeline);
             let cs = SHADOW_CASCADE_SIZE as f32;
             for cascade in 0..2usize {
+                let cascade_frustum = Frustum::from_view_proj(self.shadow_system.light_vp[cascade]);
                 pass.set_viewport((cascade as f32) * cs, 0.0, cs, cs, 0.0, 1.0);
                 pass.set_bind_group(0, &self.shadow_system.cascade_bgs[cascade], &[]);
+                pass.set_pipeline(&self.shadow_system.pipeline);
                 for obj in &self.objects {
-                    if !obj.visible || !obj.casts_shadow {
+                    if !obj.visible || !obj.casts_shadow || !cascade_frustum.intersects_aabb(&obj.world_aabb) {
                         continue;
                     }
                     let mesh = &self.meshes[obj.mesh_idx];
@@ -1486,10 +1680,25 @@ impl PbrRenderer {
                     pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..mesh.index_count, 0, 0..1);
                 }
+                // Draw all shadow-casting GPU-instanced prop batches in 1 draw call per batch!
+                pass.set_pipeline(&self.shadow_system.instanced_pipeline);
+                for batch in &self.instanced_batches {
+                    if !batch.visible || !batch.casts_shadow || batch.instance_count == 0 {
+                        continue;
+                    }
+                    let mesh = &self.meshes[batch.mesh_idx];
+                    pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                    pass.set_vertex_buffer(1, batch.instance_buffer.slice(..));
+                    pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.index_count, 0, 0..batch.instance_count);
+                }
             }
         }
 
-        // PASS 1: Opaque Textured PBR -> Early-Z Skybox -> Additive HDR VFX -> Offscreen HDR Target
+        let frustum = Frustum::from_view_proj(vp);
+        let mut culled_count = 0u32;
+
+        // PASS 1: Opaque Textured PBR (Frustum-Culled + GPU-Instanced) -> Early-Z Skybox -> VFX
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Spielcade HDR Scene Pass"),
@@ -1518,12 +1727,16 @@ impl PbrRenderer {
                 occlusion_query_set: None,
             });
 
-            // 1a. Draw all opaque textured PBR meshes first to populate depth buffer for Early-Z!
+            // 1a. Frustum-culled opaque textured PBR meshes
             pass.set_pipeline(&self.pbr_pipeline);
             pass.set_bind_group(0, &self.frame_bind_group, &[]);
             pass.set_bind_group(3, &self.lighting_bind_group, &[]);
             for obj in &self.objects {
                 if !obj.visible {
+                    continue;
+                }
+                if !frustum.intersects_aabb(&obj.world_aabb) {
+                    culled_count += 1;
                     continue;
                 }
                 let mesh = &self.meshes[obj.mesh_idx];
@@ -1533,6 +1746,26 @@ impl PbrRenderer {
                 pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                 pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+            }
+
+            // 1a-instanced. GPU-Instanced prop batches (1 draw call per prop class!)
+            if !self.instanced_batches.is_empty() {
+                pass.set_pipeline(&self.pbr_instanced_pipeline);
+                pass.set_bind_group(0, &self.frame_bind_group, &[]);
+                pass.set_bind_group(3, &self.lighting_bind_group, &[]);
+                for batch in &self.instanced_batches {
+                    if !batch.visible || batch.instance_count == 0 {
+                        continue;
+                    }
+                    let mesh = &self.meshes[batch.mesh_idx];
+                    let mat = &self.materials[batch.material_idx];
+                    pass.set_bind_group(1, &batch.bind_group, &[]);
+                    pass.set_bind_group(2, &mat.bind_group, &[]);
+                    pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                    pass.set_vertex_buffer(1, batch.instance_buffer.slice(..));
+                    pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.index_count, 0, 0..batch.instance_count);
+                }
             }
 
             // 1b. Early-Z Skybox (only shades visible sky pixels — ~80% pixels rejected by GPU depth!)
@@ -1657,6 +1890,7 @@ impl PbrRenderer {
             pass.draw(0..3, 0..1);
         }
 
+        self.last_culled_objects = culled_count;
         self.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
     }

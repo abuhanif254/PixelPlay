@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "spielcade-abi",
   "spielcade-physics",
+  "spielcade-scene",
   "spielcade-engine",
   "foundry-benchmark",
   "cyber-canyon-drift",
