@@ -20,6 +20,62 @@ export interface BlogPost {
  * OffscreenCanvas architecture, HMAC anti-cheat verification, and flagship 3D games.
  */
 export const blogRegistry: Record<string, BlogPost> = {
+  'spielcade-engine-v2-rapier3d-csm-gltf-v1-launch': {
+    slug: 'spielcade-engine-v2-rapier3d-csm-gltf-v1-launch',
+    title: 'Spielcade Engine v2.0 & Cyber-Canyon Drift v1.0: Real Rapier3D Physics, Cascaded Shadows & glTF 2.0 in 339 KB',
+    description:
+      'Inside the production launch of Cyber-Canyon Drift v1.0 and our frozen Rust + WebGPU Engine v2.0 core: 120 Hz Rapier3D Pacejka physics, 2-cascade PCF shadows, Split-Sum PBR IBL, zero-bloat glTF 2.0, GPU instancing, and locked 60 FPS.',
+    category: 'Engine Engineering',
+    readTime: 9,
+    keywords: [
+      'Spielcade Engine v2.0',
+      'Cyber-Canyon Drift v1.0',
+      'Rapier3D WebAssembly',
+      'WebGPU Cascaded Shadow Maps',
+      'Split-Sum PBR IBL',
+      'glTF 2.0 Rust wgpu',
+    ],
+    author: {
+      name: 'MD Abu Hanif Mia',
+      avatar: '/logo.png',
+    },
+    date: '2026-12-05T11:30:00Z',
+    coverImage: '/games/cyber-canyon-drift/cover.webp',
+    content: `
+      <h2>From Early Prototype to Frozen Production Engine v2.0</h2>
+      <p>When we shipped our first WebGPU vertical slice of <a href="/games/cyber-canyon-drift">Cyber-Canyon Drift</a>, procedural fragment shaders pushed integrated laptop GPUs down to 31 FPS while car handling still relied on a simplified 2D kinematic model. Today we are releasing <strong>Cyber-Canyon Drift v1.0.0</strong> alongside our frozen, reusable <strong>Spielcade Engine v2.0</strong> workspace — delivering true 6-DOF rigid-body physics, real-time cascaded shadows, Split-Sum image-based lighting, GPU-instanced glTF 2.0 architecture, and persistent 3D tire skidmarks at a locked <strong>60 FPS</strong> inside a <strong>339 KB</strong> Brotli-11 WebGPU binary.</p>
+
+      <h2>1. Recovering Locked 60 FPS With Hardware-Mipmapped PBR Textures</h2>
+      <p>Profiling revealed that evaluating multi-octave procedural noise inside the fragment shader for every wet-asphalt and basalt pixel was our #1 GPU bottleneck. In Milestone 1, we upgraded <code>PbrVertex</code> to a 56-byte MikkTSpace-compatible tangent layout, eliminated every per-pixel procedural noise loop from <code>pbr_shader.wgsl</code>, and built a zero-bloat texture streaming pipeline. Eighteen seamless 1024px and 512px WebP PBR maps (Albedo, Linear Tangent Normal, and opaque packed glTF 2.0 ORM totaling just 1.76 MB) decode off-main-thread inside our Dedicated Web Worker via native <code>createImageBitmap</code> and generate full hardware GPU mipmap chains on upload — adding zero image-decoder bytes to <code>game.wasm</code>.</p>
+
+      <p>Combined with Early-Z skybox rejection (rendering the sky after opaque geometry at <code>z = 0.99999</code>), Quarter-Res Dual-Kawase HDR Bloom, FXAA 3.11 edge smoothing, and automatic <code>FramePacer</code> dynamic resolution scaling, integrated GPU frame times dropped from 32.2 ms straight down to locked 16.7 ms (60 FPS).</p>
+
+      <h2>2. Deterministic 120 Hz Rapier3D &amp; 4-Wheel Pacejka Simcade Physics</h2>
+      <p>Next, we built our reusable <code>spielcade-physics</code> crate on top of <code>rapier3d 0.22</code> compiled with <code>enhanced-determinism</code> at a fixed 120 Hz substep rate (two physics substeps per 60 Hz frame). The entire 1.68 km circuit compiles into a surface-tagged BVH trimesh distinguishing <code>WetAsphalt</code>, <code>StandingPuddle</code>, raised <code>ApexCurb</code> rumble strips, and low-friction <code>SteelGuardrail</code> walls, populated with 24 knockable 6-DOF dynamic safety bollards.</p>
+
+      <p>Our <code>VehicleRig</code> simulates four independent raycast spring-damper wheel assemblies with asymmetric bump and rebound damping, front and rear anti-roll bars, forward brake-dive and throttle-squat weight transfer, Pacejka Magic Formula combined-slip tire curves, a 6-speed gearbox with live RPM torque curves, and a subtle Simcade Drift counter-steer stability assist layer. The result feels deeply physical and weighty while remaining immediately exhilarating on keyboard, gamepad, and mobile touch controls.</p>
+
+      <h2>3. Real-Time 2-Cascade PCF Shadows, Split-Sum IBL &amp; 32-Light Forward+ Array</h2>
+      <p>To ground the VX-09 Obsidian Viper and towering canyon architecture in physical light without exceeding WebGL2 downlevel bind-group caps, we added three lighting pillars inside <code>@group(3)</code>:</p>
+      <ul>
+        <li><strong>2-Cascade Directional Shadow Atlas:</strong> A 2048×1024 <code>Depth32Float</code> atlas snapped in world-origin light space to eliminate shadow swimming across Near (0–42 m) and Far (42–165 m) cascades, filtered with a branchless 4-tap rotated Poisson PCF kernel.</li>
+        <li><strong>Startup GPU Split-Sum PBR IBL Baker:</strong> On boot, the GPU bakes a 32×32 diffuse irradiance cubemap, a 5-mip 128×128 GGX prefiltered specular cubemap, and a 128×128 2D BRDF integration LUT — delivering crisp clearcoat and rain-puddle reflections in real time.</li>
+        <li><strong>32-Light Dynamic Forward+ Uniform Buffer:</strong> Packs dual 6-DOF car headlight spotlights (pitching live with Rapier3D suspension), reactive brake/drift/nitro glow, active checkpoint bounce, cantilevered highway streetlamps, and overhead concrete tunnel LED strips into a single 2,208-byte uniform buffer compatible with both WebGPU and WebGL2.</li>
+      </ul>
+
+      <h2>4. Zero-Bloat glTF 2.0 Scene Graph, GPU Instancing &amp; 16-Chunk World</h2>
+      <p>Our new <code>spielcade-scene</code> crate parses full multi-node binary glTF 2.0 (<code>.glb</code>) scenes with zero external JSON parser bloat, propagates dirty-flagged parent-child <code>SceneGraph</code> transforms, extracts <code>_COL</code> physics collider nodes automatically, and performs 6-plane Gribb-Hartmann frustum culling across both the main camera and shadow cascades.</p>
+
+      <p>Using GPU hardware instancing (<code>vs_instanced</code> and <code>vs_shadow_instanced</code>), 24 live dynamic Rapier3D safety bollards, 72 reflective hairpin chevron signs, 34 continuous ribbed concrete canyon tunnel arches (spanning a 155 m lit tunnel), and 4 towering 44 m cable-stayed suspension bridge pylons spanning a 195 m open canyon gorge render in just four single draw calls with full cascaded shadows. Meanwhile, the VX-09 hypercar articulates live through <code>SceneGraph</code> with a dynamic Active GT Rear Wing (+26° Airbrake under braking, −9° low-drag DRS on Nitro) and carbon-ceramic brake discs that heat to incandescent orange-red under heavy braking.</p>
+
+      <h2>5. Tactile Finish: Persistent Skidmarks, Volumetric Smoke &amp; WebAudio v2</h2>
+      <p>To unite physics, visuals, and sound into one unmistakable tactile feedback loop, v1.0 adds dedicated alpha-blended GPU decal (<code>fs_skidmark</code> with hardware polygon depth bias) and volumetric smoke (<code>fs_smoke</code>) pipelines. Up to 2,200 terrain-conforming skidmark quads lay persistent vulcanized rubber across dry/wet asphalt and hydroplane displacement wakes across puddles, accompanied by billowing volumetric tire drift smoke, four switchable camera rigs (Chase, Wide Drift, Hood, Bumper) plus automatic 360° Orbit Finish showcase, a live 2-Axis G-Force cockpit meter, and a 3-oscillator procedural WebAudio v2 synth with pressurized turbo blow-off valve and curb suspension thump.</p>
+
+      <h2>Ready for Flagship Game #2</h2>
+      <p>With <code>spielcade-abi</code>, <code>spielcade-physics</code>, <code>spielcade-scene</code>, and <code>spielcade-engine</code> now frozen at <strong>v2.0.0</strong>, every future Spielcade original inherits this entire 60 FPS WebGPU + WebGL2 foundation out of the box. Launch <a href="/games/cyber-canyon-drift">Cyber-Canyon Drift v1.0</a> now and claim your verified spot on the Global Arena.</p>
+    `,
+  },
+
   'building-sub-150kb-rust-webgpu-racing-engine': {
     slug: 'building-sub-150kb-rust-webgpu-racing-engine',
     title: 'How We Built a 118 KB WebGPU 3D Racing Engine in Rust & WebAssembly',

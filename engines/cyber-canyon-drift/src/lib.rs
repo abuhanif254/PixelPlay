@@ -1,14 +1,11 @@
-//! Cyber-Canyon Drift v0.6.0 — Spielcade Engine v2.0 Flagship AAA 3D Original (Rust + wgpu -> WASM)
+//! Cyber-Canyon Drift v1.0.0 — Spielcade Engine v2.0 Production Flagship 3D Original (Rust + wgpu -> WASM)
 //!
-//! Milestone 4 — Full glTF 2.0 Scene Graph, GPU Instancing & Authored 3D World:
-//!   - Reusable `spielcade-scene` zero-bloat `.glb` multi-node loader, hierarchical `SceneGraph`,
-//!     and 6-plane Gribb-Hartmann camera + shadow frustum culling
-//!   - 16-Chunk spatially frustum-culled 1.68 km wet-asphalt canyon world featuring an illuminated
-//!     155m ribbed concrete canyon tunnel & a 195m open-gorge cable-stayed suspension bridge
-//!   - GPU Hardware Instancing (`vs_instanced` + `vs_shadow_instanced`) for 24 live Rapier3D dynamic
-//!     safety bollards, 72 hairpin chevron warning signs, 34 tunnel arches & 4 bridge pylons
-//!   - Articulated VX-09 Obsidian Viper Mk.II `SceneGraph` with dynamic Airbrake/DRS Active GT Wing,
-//!     glowing carbon-ceramic brake discs & zero-stall Dedicated Web Worker `.glb` streaming
+//! Powered by Frozen Spielcade Engine v2.0 (`spielcade-abi`, `spielcade-physics`, `spielcade-scene`, `spielcade-engine`):
+//!   - 18 Hardware-Mipmapped Seamless PBR Textures + Tangent-Space Normals + Quarter-Res Dual-Kawase Bloom + FXAA 3.11
+//!   - Deterministic 120 Hz Rapier3D 6-DOF 4-Wheel Raycast Suspension, Pacejka Simcade Drift & Knockable Props
+//!   - 2-Cascade Texel-Snapped PCF Directional Shadow Atlas + GPU Split-Sum PBR IBL + 32-Light Forward+ Array
+//!   - Zero-Bloat Binary glTF 2.0 (`.glb`) Importer, Hierarchical `SceneGraph`, GPU Hardware Instancing & Frustum Culling
+//!   - Persistent 3D Tire Skidmarks, Volumetric Drift Smoke, 4-Mode Motorsport Camera Rig + 360-deg Orbit Showcase
 
 pub mod car_mesh;
 pub mod ghost;

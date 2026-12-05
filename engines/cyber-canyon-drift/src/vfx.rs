@@ -52,7 +52,8 @@ struct SkidQuad {
     a_right: Vec3,
     b_left: Vec3,
     b_right: Vec3,
-    color: [f32; 3],
+    color_a: [f32; 3],
+    color_b: [f32; 3],
     alpha_a: f32,
     alpha_b: f32,
     v_a: f32,
@@ -222,7 +223,8 @@ impl CyberVfxSystem {
                             a_right: prev.right,
                             b_left: new_left,
                             b_right: new_right,
-                            color,
+                            color_a: prev.color,
+                            color_b: color,
                             alpha_a: prev.alpha,
                             alpha_b: alpha,
                             v_a: prev.v_dist,
@@ -413,8 +415,8 @@ impl CyberVfxSystem {
             } else {
                 1.0
             };
-            let ca = [q.color[0], q.color[1], q.color[2], q.alpha_a * age_fade];
-            let cb = [q.color[0], q.color[1], q.color[2], q.alpha_b * age_fade];
+            let ca = [q.color_a[0], q.color_a[1], q.color_a[2], q.alpha_a * age_fade];
+            let cb = [q.color_b[0], q.color_b[1], q.color_b[2], q.alpha_b * age_fade];
             let v0 = ParticleVertex { position: q.a_left.to_array(), uv: [0.0, q.v_a], color: ca };
             let v1 = ParticleVertex { position: q.a_right.to_array(), uv: [1.0, q.v_a], color: ca };
             let v2 = ParticleVertex { position: q.b_right.to_array(), uv: [1.0, q.v_b], color: cb };

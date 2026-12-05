@@ -5,7 +5,7 @@
   "category": "3D Racing",
   "status": "active",
   "developer": "Spielcade Studio",
-  "releaseDate": "2026-12-04",
+  "releaseDate": "2026-12-05",
   "aspectRatio": "16:9",
   "orientation": "landscape",
   "coverImage": "/games/cyber-canyon-drift/cover.webp",
@@ -49,7 +49,7 @@
   },
   "runtime": {
     "engine": "rust-wgpu",
-    "wasmVersion": "0.9.0",
+    "wasmVersion": "1.0.0",
     "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
     "wasmEntrypoint": "game.wasm",
     "jsGlueEntrypoint": "game.js",
@@ -70,9 +70,10 @@
     "maxAbsoluteScore": 250000
   },
   "editorial": {
-    "tagline": "Monsoon wet-asphalt 3D drift time-trial powered by Rust, WebAssembly & WebGPU. Chase holographic ghosts at 60 FPS.",
+    "tagline": "Monsoon wet-asphalt 3D drift time-trial powered by Spielcade Engine v2.0 (Rust, WebGPU & 120 Hz Rapier3D physics).",
     "lore": "Loaded from content/lore.md",
     "mechanics": "Loaded from content/mechanics.md",
+    "devlogSlug": "spielcade-engine-v2-rapier3d-csm-gltf-v1-launch",
     "tips": [
       "Initiate drifts early before apex entry with Space to build a 4.0x multiplier while recharging Nitro Overdrive.",
       "Straighten your nose cleanly after each corner to bank your unbanked drift chain before risking a high-speed barrier scrape.",
@@ -81,6 +82,15 @@
       "Hit R anytime after a mistake for a zero-latency reset against your translucent holographic Ghost Rival."
     ],
     "changelog": [
+      {
+        "version": "1.0.0",
+        "date": "2026-12-05",
+        "notes": [
+          "Cyber-Canyon Drift v1.0.0 Production Launch & Spielcade Engine v2.0 Core Freeze (`spielcade-abi`, `spielcade-physics`, `spielcade-scene`, `spielcade-engine` locked at v2.0.0).",
+          "Combines 18 hardware-mipmapped PBR textures, deterministic 120 Hz Rapier3D 4-wheel Pacejka suspension physics, 2-cascade PCF directional shadows, Split-Sum PBR IBL, 32-light Forward+ array, binary glTF 2.0 SceneGraph, GPU instancing, persistent 3D tire skidmarks, volumetric drift smoke, and WebAudio v2 inside a sub-340 KB Brotli WebGPU binary.",
+          "Smooth asphalt-to-puddle skidmark color blending, zero-warning release audit, updated v1.0.0 racing manual, and Studio Engineering Devlog #5 published."
+        ]
+      },
       {
         "version": "0.9.0",
         "date": "2026-12-05",

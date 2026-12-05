@@ -228,7 +228,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "cyber-canyon-drift"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "glam",
  "js-sys",
@@ -316,7 +316,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "foundry-benchmark"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "glam",
  "js-sys",
@@ -1042,11 +1042,11 @@ dependencies = [
 
 [[package]]
 name = "spielcade-abi"
-version = "0.1.0"
+version = "2.0.0"
 
 [[package]]
 name = "spielcade-engine"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "bytemuck",
  "glam",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "spielcade-physics"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "glam",
  "rapier3d",
@@ -1070,7 +1070,7 @@ dependencies = [
 
 [[package]]
 name = "spielcade-scene"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "glam",
 ]
