@@ -504,6 +504,86 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         emissive = vec3<f32>(0.0);
     }
 
+    // Mode 12.0: Dhaka Urban Avenue Asphalt (uv1_ao.y: 0=2-lane Street, 1=4-lane Arterial, 2=Intersection Hub)
+    if (mode > 11.5 && mode < 12.5) {
+        let u = in.uv.x;
+        let s_m = in.uv.y; // longitudinal distance along arm in meters
+        let road_kind = in.uv1_ao.y;
+        let p = in.world_pos.xz;
+        let paint_wear = 0.68 + 0.32 * orm_sample.r;
+
+        // Monsoon rain puddle micro-ripples on urban asphalt
+        let ripple = sin(p.x * 5.0 + time * 6.5) * cos(p.y * 5.0 - time * 5.8) * max(wetness, frame.wind_env.w) * 0.015;
+        n = normalize(n + vec3<f32>(ripple, 0.0, -ripple));
+
+        if (road_kind < 1.5) {
+            // Subtle worn tire lanes
+            let t1 = (u - 0.26) * 8.5;
+            let t2 = (u - 0.74) * 8.5;
+            let tire_wear = clamp(exp(-(t1 * t1)) + exp(-(t2 * t2)), 0.0, 1.0);
+            albedo = albedo * (1.0 - tire_wear * 0.16);
+            roughness = clamp(roughness * (1.0 - tire_wear * 0.12), 0.04, 0.96);
+
+            // Crisp weathered white outer shoulder lines
+            let edge_l = smoothstep(0.022, 0.030, u) * (1.0 - smoothstep(0.036, 0.045, u));
+            let edge_r = smoothstep(0.955, 0.964, u) * (1.0 - smoothstep(0.970, 0.978, u));
+            var white_mask = edge_l + edge_r;
+            var yellow_mask = 0.0;
+
+            if (road_kind > 0.5) {
+                // 4-Lane Arterial Boulevard: double solid Dhaka yellow centerline + dashed white lane lines
+                let c_l = 1.0 - smoothstep(0.005, 0.010, abs(u - 0.486));
+                let c_r = 1.0 - smoothstep(0.005, 0.010, abs(u - 0.514));
+                yellow_mask = clamp(c_l + c_r, 0.0, 1.0);
+
+                let dash = step(0.45, fract(s_m * 0.16));
+                let lane_l = (1.0 - smoothstep(0.005, 0.010, abs(u - 0.25))) * dash;
+                let lane_r = (1.0 - smoothstep(0.005, 0.010, abs(u - 0.75))) * dash;
+                white_mask = clamp(white_mask + lane_l + lane_r, 0.0, 1.0);
+            } else {
+                // 2-Lane Dhaka City Street: single dashed golden-yellow centerline
+                let dash = step(0.42, fract(s_m * 0.18));
+                yellow_mask = (1.0 - smoothstep(0.007, 0.014, abs(u - 0.50))) * dash;
+            }
+
+            albedo = mix(albedo, vec3<f32>(0.78, 0.80, 0.82), white_mask * paint_wear * 0.80);
+            albedo = mix(albedo, vec3<f32>(0.84, 0.62, 0.14), yellow_mask * paint_wear * 0.86);
+        }
+
+        // Ground contact AO beneath the player vehicle
+        let car_delta = in.world_pos.xz - frame.car_shadow.xz;
+        let cy = cos(frame.car_shadow.w);
+        let sy = sin(frame.car_shadow.w);
+        let local_x = car_delta.x * cy - car_delta.y * sy;
+        let local_z = car_delta.x * sy + car_delta.y * cy;
+        let ellip = (local_x * local_x) / (1.28 * 1.28) + (local_z * local_z) / (2.55 * 2.55);
+        let car_ao = mix(0.28, 1.0, smoothstep(0.55, 1.35, ellip));
+        contact_ao = contact_ao * car_ao;
+    }
+
+    // Mode 13.0: Dhaka Raised Footpath & Classic Alternating Black-and-White Painted Curb Stones
+    if (mode > 12.5 && mode < 13.5) {
+        let is_deck = step(0.5, in.uv1_ao.y);
+        let wear = 0.76 + 0.24 * orm_sample.r;
+        // Iconic Dhaka black & white striped concrete curb along road edge (1.5m alternating blocks)
+        let stripe = step(0.5, fract(in.uv.y * 0.66));
+        let curb_black = vec3<f32>(0.055, 0.060, 0.068) * wear;
+        let curb_white = vec3<f32>(0.78, 0.79, 0.80) * wear;
+        let curb_col = mix(curb_black, curb_white, stripe);
+
+        // Interlocking weathered Dhaka concrete sidewalk paving slabs (1.2m grid)
+        let gx = abs(fract(in.world_pos.x * 0.82) - 0.5);
+        let gz = abs(fract(in.world_pos.z * 0.82) - 0.5);
+        let seam = smoothstep(0.46, 0.50, max(gx, gz));
+        let slab_col = albedo * vec3<f32>(0.74, 0.72, 0.68) * (1.0 - seam * 0.24) * wear;
+
+        albedo = mix(curb_col, slab_col, is_deck);
+        metallic = 0.03;
+        roughness = clamp(mix(0.68, 0.82, is_deck) + 0.10 * orm_sample.g, 0.45, 0.94);
+        clearcoat = mix(0.05, 0.02, is_deck);
+        emissive = vec3<f32>(0.0);
+    }
+
     // Global dynamic monsoon rain surface wetness (0.0 on Cyber-Canyon Drift => 0 change!)
     let global_wet = clamp(frame.wind_env.w, 0.0, 1.0);
     if (global_wet > 0.001) {

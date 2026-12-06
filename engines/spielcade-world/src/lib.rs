@@ -7,6 +7,7 @@
 pub mod chunk;
 pub mod components;
 pub mod player;
+pub mod road_geometry;
 pub mod road_graph;
 pub mod weather;
 pub mod world;
@@ -21,6 +22,11 @@ pub use components::{
     TrafficSignalComp, Transform, VehicleComp, VehicleKind, Velocity, CHUNK_SIZE_M,
 };
 pub use player::{PlayerMode, PlayerProfile, RadioStation, WantedState};
+pub use road_geometry::{
+    build_chunk_road_physics, build_chunk_road_visuals, ChunkRoadPhysicsMesh, ChunkRoadVisuals,
+    RoadSurfaceKind, RoadVisualInstance, CURB_BEVEL_W, FOOTPATH_TOP_Y, MARKING_DECAL_Y,
+    ROAD_ASPHALT_Y,
+};
 pub use road_graph::{
     edge_road_class, find_chunk_path_astar, traffic_lateral_vec, CardinalDir, ChunkRoadLayout,
     CrosswalkZone, IntersectionKind, LaneSpline, RoadArm, RoadClass, RoadGraph, SignalAxis,

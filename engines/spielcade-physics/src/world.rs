@@ -510,4 +510,66 @@ mod tests {
         );
         assert!(miss.is_none(), "Detached chunk collider must no longer intercept rays");
     }
+
+    #[test]
+    fn multi_surface_road_curb_and_park_trimesh_resolves_exact_heights_and_materials() {
+        let mut world = PhysicsWorld::new();
+        // Build a compact multi-material slab: park grass (y=0.0), asphalt road (y=0.035),
+        // beveled curb ramp (0.035..0.16), and raised Dhaka footpath deck (y=0.16).
+        let verts = vec![
+            // 0..4: Park grass base y = 0.0 across [-20..20] x [-20..20]
+            Vec3::new(-20.0, 0.0, -20.0),
+            Vec3::new(-20.0, 0.0, 20.0),
+            Vec3::new(20.0, 0.0, 20.0),
+            Vec3::new(20.0, 0.0, -20.0),
+            // 4..8: Road asphalt y = 0.035 across [-6..6] x [-20..20]
+            Vec3::new(-6.0, 0.035, -20.0),
+            Vec3::new(-6.0, 0.035, 20.0),
+            Vec3::new(6.0, 0.035, 20.0),
+            Vec3::new(6.0, 0.035, -20.0),
+            // 8..12: Raised footpath deck y = 0.16 across [6.22..9.5] x [-20..20]
+            Vec3::new(6.22, 0.16, -20.0),
+            Vec3::new(6.22, 0.16, 20.0),
+            Vec3::new(9.5, 0.16, 20.0),
+            Vec3::new(9.5, 0.16, -20.0),
+        ];
+        let indices = vec![
+            [0, 1, 2],
+            [0, 2, 3],
+            [4, 5, 6],
+            [4, 6, 7],
+            [8, 9, 10],
+            [8, 10, 11],
+        ];
+        let surfaces = vec![
+            SurfaceMaterial::GravelShoulder,
+            SurfaceMaterial::GravelShoulder,
+            SurfaceMaterial::WetAsphalt,
+            SurfaceMaterial::WetAsphalt,
+            SurfaceMaterial::ApexCurb,
+            SurfaceMaterial::ApexCurb,
+        ];
+        world.add_chunk_static_trimesh((0, 0), &verts, &indices, surfaces, 0.75, 0.05);
+
+        // 1. Road center -> WetAsphalt at y = 0.035
+        let road_hit = world
+            .cast_static_ray(Vec3::new(0.0, 2.0, 0.0), -Vec3::Y, 5.0, RigidBodyHandle::invalid())
+            .expect("must hit asphalt");
+        assert_eq!(road_hit.surface, SurfaceMaterial::WetAsphalt);
+        assert!((road_hit.point.y - 0.035).abs() < 0.005);
+
+        // 2. Raised footpath -> ApexCurb at y = 0.16
+        let curb_hit = world
+            .cast_static_ray(Vec3::new(7.5, 2.0, 0.0), -Vec3::Y, 5.0, RigidBodyHandle::invalid())
+            .expect("must hit raised footpath");
+        assert_eq!(curb_hit.surface, SurfaceMaterial::ApexCurb);
+        assert!((curb_hit.point.y - 0.16).abs() < 0.005);
+
+        // 3. Roadside park field -> GravelShoulder at y = 0.0
+        let grass_hit = world
+            .cast_static_ray(Vec3::new(15.0, 2.0, 0.0), -Vec3::Y, 5.0, RigidBodyHandle::invalid())
+            .expect("must hit park grass");
+        assert_eq!(grass_hit.surface, SurfaceMaterial::GravelShoulder);
+        assert!(grass_hit.point.y.abs() < 0.005);
+    }
 }

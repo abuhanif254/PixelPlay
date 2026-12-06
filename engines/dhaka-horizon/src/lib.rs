@@ -1,9 +1,9 @@
-//! Dhaka Horizon — Spielcade Engine v3.0 Open-World Sandbox (Phase 0, Day 4: Renderer v3.0)
+//! Dhaka Horizon — Spielcade Engine v3.0 Open-World Sandbox (Phase 1, Day 6: Road Geometry & Colliders)
 //!
-//! Wires `spielcade-world` (`hecs` ECS + `128m × 128m` 3-Ring `ChunkStreamer` + Dhaka District Zoning
-//! + 24h Celestial Clock & Weather) + `spielcade-physics` (Dynamic Ring-0 Rapier3D Chunk Colliders +
-//! 120 Hz `VehicleRig`) + `spielcade-engine` (Growable GPU Hardware Instancing, Alpha-Blended
-//! Fresnel Cabin & Mall Glass, GPU Wind Sway, 24h Environment Uniforms, 2-Cascade CSM, IBL).
+//! Wires `spielcade-world` (`hecs` ECS + `128m × 128m` 3-Ring `ChunkStreamer` + 2/3/4-Way `RoadGraph`
+//! + `road_geometry` Visuals & Multi-Material Ring-0 Colliders + 24h Clock & Weather) +
+//! `spielcade-physics` (Dynamic Ring-0 Rapier3D Road/Curb/Building Colliders + 120 Hz `VehicleRig`) +
+//! `spielcade-engine` (Growable GPU Instancing, Dhaka Road/Curb PBR Shaders, Alpha Glass, CSM, IBL).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,9 +18,10 @@ use spielcade_engine::{
 };
 use spielcade_physics::{PhysicsWorld, SurfaceMaterial, VehicleConfig, VehicleRig, PHYSICS_FIXED_DT};
 use spielcade_world::{
-    chunk_building_colliders, BirdComp, ChunkCoord, ChunkStreamer, ChunkStreamingDelta,
-    DhakaDistrict, InstancedMeshRef, MeshClass, OpenWorldEcs, PlayerMode, RoadGraph, Transform,
-    VehicleComp, CHUNK_SIZE_M,
+    build_chunk_road_physics, build_chunk_road_visuals, chunk_building_colliders, BirdComp,
+    ChunkCoord, ChunkStreamer, ChunkStreamingDelta, DhakaDistrict, InstancedMeshRef, MeshClass,
+    OpenWorldEcs, PlayerMode, RoadGraph, RoadSurfaceKind, Transform, VehicleComp, CHUNK_SIZE_M,
+    FOOTPATH_TOP_Y, ROAD_ASPHALT_Y,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -37,8 +38,9 @@ struct DhakaHorizonApp {
     player_rig: VehicleRig,
     player_car_entity: hecs::Entity,
 
-    // GPU Material & Instanced Batch handles (<= 11 draw calls for an infinite 49-chunk Dhaka city!)
+    // GPU Material & Instanced Batch handles (<= 14 draw calls for an infinite 49-chunk Dhaka city!)
     mat_asphalt: usize,
+    mat_footpath: usize,
     mat_building: usize,
     mat_foliage: usize,
     mat_car_paint: usize,
@@ -46,8 +48,11 @@ struct DhakaHorizonApp {
     player_driver_obj: usize,
     player_car_glass_obj: usize,
     ground_tile_batch: usize,
-    road_arm_batch: usize,
+    road_arterial_batch: usize,
+    road_street_batch: usize,
     road_hub_batch: usize,
+    footpath_batch: usize,
+    marking_batch: usize,
     building_batch: usize,
     mall_glass_batch: usize,
     tree_batch: usize,
@@ -107,16 +112,19 @@ fn build_unit_chunk_ground_mesh() -> MeshData {
     mesh
 }
 
-/// Unit road arm extending along `+Z` from `z = 0` to `z = 1` with width `[-1, +1]` in X,
-/// scaled per instance from `RoadArm` width & length so 1 draw call renders all 2/3/4-way arms!
-fn build_unit_road_arm_mesh() -> MeshData {
-    let y = 0.035_f32;
-    let vertices = vec![
+/// Unit road arm extending along `+Z` from `z = 0` to `z = 1` with width `[-1, +1]` in X.
+/// `road_kind`: `1.0` = 4-lane Arterial Boulevard (double yellow + white lane dashes), `0.0` = 2-lane Street.
+fn build_unit_road_arm_mesh(road_kind: f32) -> MeshData {
+    let y = ROAD_ASPHALT_Y;
+    let mut vertices = vec![
         PbrVertex::new([-1.0, y, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0], 1.0),
         PbrVertex::new([1.0, y, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0], 1.0),
-        PbrVertex::new([1.0, y, 1.0], [0.0, 1.0, 0.0], [1.0, 6.0], 1.0),
-        PbrVertex::new([-1.0, y, 1.0], [0.0, 1.0, 0.0], [0.0, 6.0], 1.0),
+        PbrVertex::new([1.0, y, 1.0], [0.0, 1.0, 0.0], [1.0, 54.0], 1.0),
+        PbrVertex::new([-1.0, y, 1.0], [0.0, 1.0, 0.0], [0.0, 54.0], 1.0),
     ];
+    for v in &mut vertices {
+        v.uv1_ao[1] = road_kind;
+    }
     let mut m = MeshData {
         vertices,
         indices: vec![0, 3, 1, 1, 3, 2],
@@ -125,14 +133,84 @@ fn build_unit_road_arm_mesh() -> MeshData {
     m
 }
 
-/// Unit square intersection hub centered at `(0, 0)` spanning `[-1, +1]` in X & Z.
+/// Unit square intersection hub centered at `(0, 0)` spanning `[-1, +1]` in X & Z (`road_kind = 2.0`).
 fn build_unit_road_hub_mesh() -> MeshData {
-    let y = 0.040_f32;
-    let vertices = vec![
+    let y = ROAD_ASPHALT_Y + 0.002;
+    let mut vertices = vec![
         PbrVertex::new([-1.0, y, -1.0], [0.0, 1.0, 0.0], [0.0, 0.0], 1.0),
         PbrVertex::new([1.0, y, -1.0], [0.0, 1.0, 0.0], [2.0, 0.0], 1.0),
         PbrVertex::new([1.0, y, 1.0], [0.0, 1.0, 0.0], [2.0, 2.0], 1.0),
         PbrVertex::new([-1.0, y, 1.0], [0.0, 1.0, 0.0], [0.0, 2.0], 1.0),
+    ];
+    for v in &mut vertices {
+        v.uv1_ao[1] = 2.0;
+    }
+    let mut m = MeshData {
+        vertices,
+        indices: vec![0, 3, 1, 1, 3, 2],
+    };
+    m.compute_tangents();
+    m
+}
+
+/// Unit raised Dhaka footpath (`x in [0..1]`, `z in [0..1]`) featuring:
+///   - Beveled drive-up curb face (`x = 0.0..0.07`, `y = 0.035..0.16`, `uv1_ao.y = 0.0` -> black/white curb!)
+///   - Raised concrete walkway deck (`x = 0.07..1.0`, `y = 0.16`, `uv1_ao.y = 1.0` -> paving tiles!)
+///   - Grounding back skirt (`x = 1.0`, `y = 0.16..0.0`)
+fn build_unit_footpath_mesh() -> MeshData {
+    let bevel_x = 0.07_f32;
+    let curb_n = Vec3::new(-0.55, 0.835, 0.0).normalize().to_array();
+    let mut v = Vec::with_capacity(12);
+    let mut idx = Vec::with_capacity(18);
+
+    // 1. Beveled curb ramp (road edge x = 0 -> curb top x = bevel_x)
+    let mut c0 = PbrVertex::new([0.0, ROAD_ASPHALT_Y, 0.0], curb_n, [0.0, 0.0], 0.82);
+    let mut c1 = PbrVertex::new([bevel_x, FOOTPATH_TOP_Y, 0.0], curb_n, [1.0, 0.0], 0.96);
+    let mut c2 = PbrVertex::new([bevel_x, FOOTPATH_TOP_Y, 1.0], curb_n, [1.0, 48.0], 0.96);
+    let mut c3 = PbrVertex::new([0.0, ROAD_ASPHALT_Y, 1.0], curb_n, [0.0, 48.0], 0.82);
+    for p in [&mut c0, &mut c1, &mut c2, &mut c3] {
+        p.uv1_ao[1] = 0.0; // Mode 13.0: alternating Dhaka black-and-white painted curb stones!
+    }
+    v.extend_from_slice(&[c0, c1, c2, c3]);
+    idx.extend_from_slice(&[0, 3, 1, 1, 3, 2]);
+
+    // 2. Flat raised concrete footpath walkway deck
+    let mut d0 = PbrVertex::new([bevel_x, FOOTPATH_TOP_Y, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0], 1.0);
+    let mut d1 = PbrVertex::new([1.0, FOOTPATH_TOP_Y, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0], 1.0);
+    let mut d2 = PbrVertex::new([1.0, FOOTPATH_TOP_Y, 1.0], [0.0, 1.0, 0.0], [1.0, 16.0], 1.0);
+    let mut d3 = PbrVertex::new([bevel_x, FOOTPATH_TOP_Y, 1.0], [0.0, 1.0, 0.0], [0.0, 16.0], 1.0);
+    for p in [&mut d0, &mut d1, &mut d2, &mut d3] {
+        p.uv1_ao[1] = 1.0; // Mode 13.0: Dhaka interlocking sidewalk paving slabs!
+    }
+    v.extend_from_slice(&[d0, d1, d2, d3]);
+    idx.extend_from_slice(&[4, 7, 5, 5, 7, 6]);
+
+    // 3. Outer grounding edge skirt down to y = 0.0
+    let mut s0 = PbrVertex::new([1.0, FOOTPATH_TOP_Y, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0], 0.85);
+    let mut s1 = PbrVertex::new([1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0], 0.72);
+    let mut s2 = PbrVertex::new([1.0, 0.0, 1.0], [1.0, 0.0, 0.0], [1.0, 16.0], 0.72);
+    let mut s3 = PbrVertex::new([1.0, FOOTPATH_TOP_Y, 1.0], [1.0, 0.0, 0.0], [0.0, 16.0], 0.85);
+    for p in [&mut s0, &mut s1, &mut s2, &mut s3] {
+        p.uv1_ao[1] = 1.0;
+    }
+    v.extend_from_slice(&[s0, s1, s2, s3]);
+    idx.extend_from_slice(&[8, 11, 9, 9, 11, 10]);
+
+    let mut m = MeshData {
+        vertices: v,
+        indices: idx,
+    };
+    m.compute_tangents();
+    m
+}
+
+/// Unit flat painted marking quad spanning `[-1, +1] x [-1, +1]` (for zebra crosswalk bars & stop lines).
+fn build_unit_marking_quad() -> MeshData {
+    let vertices = vec![
+        PbrVertex::new([-1.0, 0.0, -1.0], [0.0, 1.0, 0.0], [0.0, 0.0], 1.0),
+        PbrVertex::new([1.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0], 1.0),
+        PbrVertex::new([1.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 1.0], 1.0),
+        PbrVertex::new([-1.0, 0.0, 1.0], [0.0, 1.0, 0.0], [0.0, 1.0], 1.0),
     ];
     let mut m = MeshData {
         vertices,
@@ -159,10 +237,19 @@ impl DhakaHorizonApp {
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
                 factors: [0.9, 1.0, 1.0, 0.35],
-                emissive_flags: [1.0, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 12.0], // Mode 12.0: Dhaka Urban Avenue markings & yellow dividers!
             },
             [52, 54, 58, 255],
             [225, 118, 12, 255],
+        );
+        let mat_footpath = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [0.85, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 13.0], // Mode 13.0: Dhaka black/white curb + concrete sidewalk slabs!
+            },
+            [176, 172, 166, 255],
+            [225, 185, 8, 255],
         );
         let mat_building = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -194,8 +281,11 @@ impl DhakaHorizonApp {
 
         // 2. Allocate growable GPU-Instanced Batches for the infinite 49-chunk Dhaka cityscape
         let ground_m = renderer.upload_mesh(&build_unit_chunk_ground_mesh());
-        let road_arm_m = renderer.upload_mesh(&build_unit_road_arm_mesh());
+        let road_art_m = renderer.upload_mesh(&build_unit_road_arm_mesh(1.0));
+        let road_str_m = renderer.upload_mesh(&build_unit_road_arm_mesh(0.0));
         let road_hub_m = renderer.upload_mesh(&build_unit_road_hub_mesh());
+        let footpath_m = renderer.upload_mesh(&build_unit_footpath_mesh());
+        let marking_m = renderer.upload_mesh(&build_unit_marking_quad());
         let bldg_m = renderer.upload_mesh(&build_monolith_box(7.0, 10.0, 8.5));
         let mut tree_mesh_data = MeshData::default();
         tree_mesh_data.push_transformed(&build_cylinder(0.32, 3.8, 6, false), Mat4::from_translation(Vec3::new(0.0, 1.9, 0.0)));
@@ -205,8 +295,11 @@ impl DhakaHorizonApp {
         let bird_m = renderer.upload_mesh(&build_monolith_box(0.55, 0.08, 0.24));
 
         let ground_tile_batch = renderer.add_instanced_batch(ground_m, 0, 0.05, 0.88, 0.0, false, &[]);
-        let road_arm_batch = renderer.add_instanced_batch(road_arm_m, mat_asphalt, 0.08, 0.62, 0.12, false, &[]);
+        let road_arterial_batch = renderer.add_instanced_batch(road_art_m, mat_asphalt, 0.08, 0.62, 0.12, false, &[]);
+        let road_street_batch = renderer.add_instanced_batch(road_str_m, mat_asphalt, 0.08, 0.65, 0.10, false, &[]);
         let road_hub_batch = renderer.add_instanced_batch(road_hub_m, mat_asphalt, 0.08, 0.60, 0.12, false, &[]);
+        let footpath_batch = renderer.add_instanced_batch(footpath_m, mat_footpath, 0.04, 0.82, 0.02, false, &[]);
+        let marking_batch = renderer.add_instanced_batch(marking_m, 0, 0.04, 0.68, 0.04, false, &[]);
         let building_batch = renderer.add_instanced_batch(bldg_m, mat_building, 1.0, 1.0, 0.2, true, &[]);
         let mall_glass_m = renderer.upload_mesh(&build_monolith_box(7.15, 4.2, 8.65));
         let mall_glass_batch = renderer.add_instanced_glass_batch(mall_glass_m, 0, 0.07, &[]);
@@ -298,6 +391,7 @@ impl DhakaHorizonApp {
             player_rig,
             player_car_entity,
             mat_asphalt,
+            mat_footpath,
             mat_building,
             mat_foliage,
             mat_car_paint,
@@ -305,8 +399,11 @@ impl DhakaHorizonApp {
             player_driver_obj,
             player_car_glass_obj,
             ground_tile_batch,
-            road_arm_batch,
+            road_arterial_batch,
+            road_street_batch,
             road_hub_batch,
+            footpath_batch,
+            marking_batch,
             building_batch,
             mall_glass_batch,
             tree_batch,
@@ -325,8 +422,8 @@ impl DhakaHorizonApp {
         app
     }
 
-    /// Attaches Rapier3D static road & building colliders for chunks entering Ring 0,
-    /// and detaches them cleanly when leaving Ring 0 (strictly 9 physics chunks active at any time!).
+    /// Attaches multi-material Ring-0 Rapier3D road, beveled `+0.16m` footpath curb, park grass,
+    /// and building colliders when entering Ring 0, detaching cleanly on exit (strictly 9 chunks active!).
     fn sync_ring0_physics_colliders(
         physics: &mut PhysicsWorld,
         world_seed: u64,
@@ -337,19 +434,22 @@ impl DhakaHorizonApp {
         }
         for &(coord, district) in &delta.entered_ring0 {
             let key = (coord.cx, coord.cz);
-            let orig = coord.world_origin();
-            let s = CHUNK_SIZE_M;
+            let road_phys = build_chunk_road_physics(coord, world_seed, district);
+            let surfaces: Vec<SurfaceMaterial> = road_phys
+                .surfaces
+                .iter()
+                .map(|s| match s {
+                    RoadSurfaceKind::Asphalt => SurfaceMaterial::WetAsphalt,
+                    RoadSurfaceKind::FootpathCurb => SurfaceMaterial::ApexCurb,
+                    RoadSurfaceKind::ParkGrass => SurfaceMaterial::GravelShoulder,
+                })
+                .collect();
             physics.add_chunk_static_trimesh(
                 key,
-                &[
-                    Vec3::new(orig.x, 0.0, orig.z),
-                    Vec3::new(orig.x, 0.0, orig.z + s),
-                    Vec3::new(orig.x + s, 0.0, orig.z + s),
-                    Vec3::new(orig.x + s, 0.0, orig.z),
-                ],
-                &[[0, 1, 2], [0, 2, 3]],
-                vec![SurfaceMaterial::WetAsphalt, SurfaceMaterial::WetAsphalt],
-                0.75,
+                &road_phys.vertices,
+                &road_phys.indices,
+                surfaces,
+                0.78,
                 0.05,
             );
             for b in chunk_building_colliders(coord, world_seed, district) {
@@ -358,12 +458,15 @@ impl DhakaHorizonApp {
         }
     }
 
-    /// Rebuilds static GPU-instanced city & procedural 2/3/4-way road batches from `RoadGraph` + `hecs` ECS.
+    /// Rebuilds static GPU-instanced city & procedural 2/3/4-way road/footpath/crosswalk batches.
     fn rebuild_static_city_batches(&mut self) {
-        let half_chunk = CHUNK_SIZE_M * 0.5;
-        let mut ground_insts = Vec::with_capacity(self.chunk_streamer.loaded_chunks.len());
-        let mut road_arm_insts = Vec::with_capacity(self.chunk_streamer.loaded_chunks.len() * 3);
-        let mut road_hub_insts = Vec::with_capacity(self.chunk_streamer.loaded_chunks.len());
+        let n_chunks = self.chunk_streamer.loaded_chunks.len();
+        let mut ground_insts = Vec::with_capacity(n_chunks);
+        let mut arterial_insts = Vec::with_capacity(n_chunks * 2);
+        let mut street_insts = Vec::with_capacity(n_chunks * 2);
+        let mut hub_insts = Vec::with_capacity(n_chunks);
+        let mut footpath_insts = Vec::with_capacity(n_chunks * 8);
+        let mut marking_insts = Vec::with_capacity(n_chunks * 24);
         let loaded: Vec<(ChunkCoord, DhakaDistrict)> = self
             .chunk_streamer
             .loaded_chunks
@@ -376,31 +479,34 @@ impl DhakaHorizonApp {
             let ground_tint = match district {
                 DhakaDistrict::RoadsideParkField => [0.22, 0.44, 0.16, 0.0], // Sunlit Dhaka playground grass!
                 DhakaDistrict::ResidentialLane => [0.28, 0.38, 0.22, 0.0],
-                _ => [0.34, 0.35, 0.37, 0.0], // Urban concrete footpath & yard base
+                _ => [0.34, 0.35, 0.37, 0.0], // Urban concrete yard base
             };
             ground_insts.push(InstanceRaw::from_matrix(Mat4::from_translation(c), ground_tint));
 
             let road = self.road_graph.get_or_generate(coord);
-            let hub_s = road.hub_half_extent;
-            road_hub_insts.push(InstanceRaw::from_matrix(
-                Mat4::from_scale_rotation_translation(Vec3::new(hub_s, 1.0, hub_s), Quat::IDENTITY, c),
-                [0.94, 0.95, 0.98, 0.0],
-            ));
-            for arm in &road.arms {
-                let arm_len = (half_chunk - hub_s).max(1.0);
-                let arm_start = c + arm.dir.unit_vec() * hub_s;
-                let rot = Quat::from_rotation_y(arm.dir.yaw_rad());
-                let m = Mat4::from_scale_rotation_translation(
-                    Vec3::new(arm.asphalt_half_width, 1.0, arm_len),
-                    rot,
-                    arm_start,
-                );
-                road_arm_insts.push(InstanceRaw::from_matrix(m, [1.0, 1.0, 1.0, 0.0]));
+            let vis = build_chunk_road_visuals(road);
+            for d in vis.arterial_arms {
+                arterial_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
+            }
+            for d in vis.street_arms {
+                street_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
+            }
+            for d in vis.hubs {
+                hub_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
+            }
+            for d in vis.footpaths {
+                footpath_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
+            }
+            for d in vis.markings {
+                marking_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
             }
         }
         self.renderer.update_instanced_batch(self.ground_tile_batch, &ground_insts);
-        self.renderer.update_instanced_batch(self.road_arm_batch, &road_arm_insts);
-        self.renderer.update_instanced_batch(self.road_hub_batch, &road_hub_insts);
+        self.renderer.update_instanced_batch(self.road_arterial_batch, &arterial_insts);
+        self.renderer.update_instanced_batch(self.road_street_batch, &street_insts);
+        self.renderer.update_instanced_batch(self.road_hub_batch, &hub_insts);
+        self.renderer.update_instanced_batch(self.footpath_batch, &footpath_insts);
+        self.renderer.update_instanced_batch(self.marking_batch, &marking_insts);
 
         let buckets = self.world.collect_instanced_draws();
         let mut bldg_insts = Vec::with_capacity(200);
@@ -604,6 +710,10 @@ impl DhakaHorizonApp {
         };
         if let Some(m) = target {
             let _ = self.renderer.upload_material_texture(m, slot, w, h, rgba);
+        }
+        // Also apply concrete PBR maps to Dhaka raised footpaths & curbs!
+        if mat_name == "concrete_gantry" {
+            let _ = self.renderer.upload_material_texture(self.mat_footpath, slot, w, h, rgba);
         }
     }
 
