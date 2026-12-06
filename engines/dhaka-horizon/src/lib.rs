@@ -52,6 +52,7 @@ struct DhakaHorizonApp {
     mat_asphalt: usize,
     mat_footpath: usize,
     mat_building: usize,
+    mat_world_buildings: usize,
     mat_street_life: usize,
     mat_parks: usize,
     mat_cockpit: usize,
@@ -88,6 +89,14 @@ struct DhakaHorizonApp {
     mesh_shop_small: usize,
     mesh_police_station: usize,
     mesh_clock_tower: usize,
+    mesh_town_skyscraper: usize,
+    mesh_town_midrise: usize,
+    mesh_market_arcade: usize,
+    mesh_heritage_mosque: usize,
+    mesh_village_tin_bari: usize,
+    mesh_village_cottage: usize,
+    mesh_field_farmhouse: usize,
+    mesh_beach_cabana: usize,
     mesh_pan_stall: usize,
     mesh_food_cart: usize,
     mesh_billboard: usize,
@@ -170,6 +179,14 @@ struct DhakaHorizonApp {
     shop_small_batch: usize,
     police_station_batch: usize,
     clock_tower_batch: usize,
+    town_skyscraper_batch: usize,
+    town_midrise_batch: usize,
+    market_arcade_batch: usize,
+    heritage_mosque_batch: usize,
+    village_tin_bari_batch: usize,
+    village_cottage_batch: usize,
+    field_farmhouse_batch: usize,
+    beach_cabana_batch: usize,
     tree_krishnachura_batch: usize,
     tree_banyan_batch: usize,
     tree_palm_batch: usize,
@@ -491,6 +508,15 @@ impl DhakaHorizonApp {
             [188, 178, 166, 255],
             [232, 172, 14, 255],
         );
+        let mat_world_buildings = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [1.0, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 10.0], // Mode 10.0: Skyscraper Offices, Haat Bazaar Lanterns, Mosque & Village Dusk Windows!
+            },
+            [196, 186, 172, 255],
+            [232, 168, 16, 255],
+        );
         let mat_street_life = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
@@ -606,6 +632,14 @@ impl DhakaHorizonApp {
         let mesh_shop_small = renderer.upload_mesh(&build_grounded_box(4.9, 2.4, 4.4));
         let mesh_police_station = renderer.upload_mesh(&build_grounded_box(9.8, 7.25, 8.4));
         let mesh_clock_tower = renderer.upload_mesh(&build_grounded_box(2.8, 9.5, 2.8));
+        let mesh_town_skyscraper = renderer.upload_mesh(&build_grounded_box(8.1, 16.0, 7.2));
+        let mesh_town_midrise = renderer.upload_mesh(&build_grounded_box(7.4, 9.0, 6.6));
+        let mesh_market_arcade = renderer.upload_mesh(&build_grounded_box(8.2, 3.8, 5.2));
+        let mesh_heritage_mosque = renderer.upload_mesh(&build_grounded_box(8.8, 7.0, 7.8));
+        let mesh_village_tin_bari = renderer.upload_mesh(&build_grounded_box(5.6, 2.6, 4.4));
+        let mesh_village_cottage = renderer.upload_mesh(&build_grounded_box(5.8, 2.4, 3.6));
+        let mesh_field_farmhouse = renderer.upload_mesh(&build_grounded_box(7.8, 3.4, 4.4));
+        let mesh_beach_cabana = renderer.upload_mesh(&build_grounded_box(5.4, 3.6, 4.0));
         let mut tree_mesh_data = MeshData::default();
         tree_mesh_data.push_transformed(&build_cylinder(0.32, 3.8, 6, false), Mat4::from_translation(Vec3::new(0.0, 1.9, 0.0)));
         tree_mesh_data.push_transformed(&build_cylinder(2.2, 5.2, 7, false), Mat4::from_translation(Vec3::new(0.0, 6.2, 0.0)));
@@ -653,6 +687,14 @@ impl DhakaHorizonApp {
         let shop_small_batch = renderer.add_instanced_batch(mesh_shop_small, mat_building, 1.0, 1.0, 0.04, true, &[]);
         let police_station_batch = renderer.add_instanced_batch(mesh_police_station, mat_building, 1.0, 1.0, 0.10, true, &[]);
         let clock_tower_batch = renderer.add_instanced_batch(mesh_clock_tower, mat_parks, 1.0, 1.0, 0.06, true, &[]);
+        let town_skyscraper_batch = renderer.add_instanced_batch(mesh_town_skyscraper, mat_world_buildings, 1.0, 1.0, 0.25, true, &[]);
+        let town_midrise_batch = renderer.add_instanced_batch(mesh_town_midrise, mat_world_buildings, 1.0, 1.0, 0.06, true, &[]);
+        let market_arcade_batch = renderer.add_instanced_batch(mesh_market_arcade, mat_world_buildings, 1.0, 1.0, 0.04, true, &[]);
+        let heritage_mosque_batch = renderer.add_instanced_batch(mesh_heritage_mosque, mat_world_buildings, 1.0, 1.0, 0.14, true, &[]);
+        let village_tin_bari_batch = renderer.add_instanced_batch(mesh_village_tin_bari, mat_world_buildings, 1.0, 1.0, 0.05, true, &[]);
+        let village_cottage_batch = renderer.add_instanced_batch(mesh_village_cottage, mat_world_buildings, 1.0, 1.0, 0.0, true, &[]);
+        let field_farmhouse_batch = renderer.add_instanced_batch(mesh_field_farmhouse, mat_world_buildings, 1.0, 1.0, 0.04, true, &[]);
+        let beach_cabana_batch = renderer.add_instanced_batch(mesh_beach_cabana, mat_world_buildings, 1.0, 1.0, 0.04, true, &[]);
         let tree_krishnachura_batch = renderer.add_instanced_batch(mesh_tree_krishnachura, mat_foliage, 1.0, 1.0, 0.0, true, &[]);
         let tree_banyan_batch = renderer.add_instanced_batch(mesh_tree_banyan, mat_foliage, 1.0, 1.0, 0.0, true, &[]);
         let tree_palm_batch = renderer.add_instanced_batch(mesh_tree_palm, mat_foliage, 1.0, 1.0, 0.0, false, &[]);
@@ -930,6 +972,7 @@ impl DhakaHorizonApp {
             mat_asphalt,
             mat_footpath,
             mat_building,
+            mat_world_buildings,
             mat_street_life,
             mat_parks,
             mat_cockpit,
@@ -965,6 +1008,14 @@ impl DhakaHorizonApp {
             mesh_shop_small,
             mesh_police_station,
             mesh_clock_tower,
+            mesh_town_skyscraper,
+            mesh_town_midrise,
+            mesh_market_arcade,
+            mesh_heritage_mosque,
+            mesh_village_tin_bari,
+            mesh_village_cottage,
+            mesh_field_farmhouse,
+            mesh_beach_cabana,
             mesh_pan_stall,
             mesh_food_cart,
             mesh_billboard,
@@ -1047,6 +1098,14 @@ impl DhakaHorizonApp {
             shop_small_batch,
             police_station_batch,
             clock_tower_batch,
+            town_skyscraper_batch,
+            town_midrise_batch,
+            market_arcade_batch,
+            heritage_mosque_batch,
+            village_tin_bari_batch,
+            village_cottage_batch,
+            field_farmhouse_batch,
+            beach_cabana_batch,
             tree_krishnachura_batch,
             tree_banyan_batch,
             tree_palm_batch,
@@ -1294,6 +1353,14 @@ impl DhakaHorizonApp {
         upload_class(self.shop_small_batch, MeshClass::CornerShopSmall);
         upload_class(self.police_station_batch, MeshClass::PoliceStation);
         upload_class(self.clock_tower_batch, MeshClass::DhakaClockTower);
+        upload_class(self.town_skyscraper_batch, MeshClass::TownGlassSkyscraper);
+        upload_class(self.town_midrise_batch, MeshClass::TownTerraceMidrise);
+        upload_class(self.market_arcade_batch, MeshClass::MarketHaatArcade);
+        upload_class(self.heritage_mosque_batch, MeshClass::HeritageMosque);
+        upload_class(self.village_tin_bari_batch, MeshClass::VillageTinBari);
+        upload_class(self.village_cottage_batch, MeshClass::VillageCottage);
+        upload_class(self.field_farmhouse_batch, MeshClass::FieldFarmhouse);
+        upload_class(self.beach_cabana_batch, MeshClass::BeachResortCabana);
         upload_class(self.tree_krishnachura_batch, MeshClass::TreeKrishnachura);
         upload_class(self.tree_banyan_batch, MeshClass::TreeBanyan);
         upload_class(self.tree_palm_batch, MeshClass::TreePalm);
@@ -2218,6 +2285,9 @@ impl DhakaHorizonApp {
             "dhaka_buildings" => {
                 let _ = self.renderer.upload_material_texture(self.mat_building, slot, w, h, rgba);
             }
+            "dhaka_world_buildings" => {
+                let _ = self.renderer.upload_material_texture(self.mat_world_buildings, slot, w, h, rgba);
+            }
             "dhaka_street_life" => {
                 let _ = self.renderer.upload_material_texture(self.mat_street_life, slot, w, h, rgba);
                 let _ = self.renderer.upload_material_texture(self.mat_banner, slot, w, h, rgba);
@@ -2293,6 +2363,15 @@ impl DhakaHorizonApp {
                 "Corner_Shop_Small" => Some(self.mesh_shop_small),
                 "Dhaka_Police_Thana" => Some(self.mesh_police_station),
                 "Dhaka_Clock_Tower" => Some(self.mesh_clock_tower),
+                // World Expansion W3 High-Detail Architecture Pack (`dhaka_world_buildings.glb`)
+                "Town_Glass_Skyscraper" => Some(self.mesh_town_skyscraper),
+                "Town_Terrace_Midrise" => Some(self.mesh_town_midrise),
+                "Market_Haat_Arcade" => Some(self.mesh_market_arcade),
+                "Heritage_Mosque_Landmark" => Some(self.mesh_heritage_mosque),
+                "Village_Tin_Bari" => Some(self.mesh_village_tin_bari),
+                "Village_Bamboo_Cottage" => Some(self.mesh_village_cottage),
+                "Field_Farmhouse_Barn" => Some(self.mesh_field_farmhouse),
+                "Beach_Resort_Cabana" => Some(self.mesh_beach_cabana),
                 "Pan_Tea_Stall" => Some(self.mesh_pan_stall),
                 "Street_Food_Cart" => Some(self.mesh_food_cart),
                 "Roadside_Billboard" => Some(self.mesh_billboard),

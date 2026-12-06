@@ -418,4 +418,39 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn real_baked_dhaka_world_buildings_glb_decodes_all_8_buildings_and_colliders() {
+        let arch_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets-raw/dhaka-horizon/models/dhaka_world_buildings.glb");
+        if !arch_path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(&arch_path).expect("read dhaka_world_buildings.glb");
+        let scene = load_glb_scene(&bytes).expect("dhaka_world_buildings.glb must decode cleanly");
+
+        for expected_node in [
+            "Town_Glass_Skyscraper",
+            "Town_Terrace_Midrise",
+            "Market_Haat_Arcade",
+            "Heritage_Mosque_Landmark",
+            "Village_Tin_Bari",
+            "Village_Bamboo_Cottage",
+            "Field_Farmhouse_Barn",
+            "Beach_Resort_Cabana",
+        ] {
+            let mesh = scene
+                .mesh_by_node_name(expected_node)
+                .unwrap_or_else(|| panic!("dhaka_world_buildings.glb missing node {expected_node}"));
+            assert!(
+                !mesh.primitives.is_empty() && !mesh.primitives[0].vertices.is_empty(),
+                "Node {expected_node} must contain triangulated mesh geometry"
+            );
+            let col_name = format!("{expected_node}_COL");
+            assert!(
+                scene.colliders.iter().any(|c| c.name == col_name),
+                "dhaka_world_buildings.glb missing collider {col_name}"
+            );
+        }
+    }
 }

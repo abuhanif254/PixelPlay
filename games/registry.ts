@@ -93,7 +93,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "3.11.0",
+      "wasmVersion": "3.12.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -125,6 +125,15 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
       ],
       "changelog": [
+        {
+          "version": "3.12.0",
+          "date": "2026-12-06",
+          "notes": [
+            "World Expansion Milestone W3 — High-Detail Anti-Repetition Architecture Pack (8 Brand-New Blender 5.3 Buildings for Town, Market, Village, Fields & Bay Sea).",
+            "Sculpted & EEVEE-audited `dhaka_world_buildings.glb` (`225.6 KB`, 0 warnings) + 1024px architectural PBR atlas featuring: `Town_Glass_Skyscraper`, `Town_Terrace_Midrise`, `Market_Haat_Arcade` (colorful striped bazaar awnings & produce crates), `Heritage_Mosque_Landmark` (emerald onion domes & twin minarets), `Village_Tin_Bari` (corrugated Dheu Tin homestead), `Village_Bamboo_Cottage` (Chatai bamboo + thatched roof + conical haystack), `Field_Farmhouse_Barn`, and `Beach_Resort_Cabana` (elevated stilt resort & lifeguard watchtower).",
+            "Upgraded `chunk.rs` with 14 authentic Bangladesh facade palettes, zero-adjacent-duplicate lot selection, deep rear-lot urban infill, countryside field farmhouses & haystacks, organic ±15° rotated rural village clusters, and skyscraper horizon skylines."
+          ]
+        },
         {
           "version": "3.11.0",
           "date": "2026-12-06",

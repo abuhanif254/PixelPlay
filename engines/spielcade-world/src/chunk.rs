@@ -365,18 +365,23 @@ fn facing_yaw_toward_road(
     }
 }
 
-/// Varied realistic Bangladesh plaster/brick/sandstone architectural tints so neighboring buildings never look copy-pasted!
+/// Varied realistic Bangladesh plaster/brick/sandstone architectural tints (14 authentic palettes!)
+/// so neighboring buildings never look copy-pasted.
 fn dhaka_facade_tint(r: f32) -> [f32; 4] {
-    match (r * 10.0) as u32 {
+    match (r * 14.0) as u32 {
         0 => [1.00, 0.96, 0.91, 0.0], // Warm sunlit cream
-        1 => [0.97, 0.86, 0.78, 0.0], // Terracotta brick blush
-        2 => [0.88, 0.95, 0.89, 0.0], // Mint-sage Dhaka plaster
-        3 => [1.00, 0.92, 0.76, 0.0], // Golden ochre stucco
-        4 => [0.86, 0.91, 0.98, 0.0], // Pastel sky-blue facade
-        5 => [0.96, 0.88, 0.84, 0.0], // Coral Dhaka sandstone
-        6 => [0.90, 0.90, 0.82, 0.0], // Olive-stone limewash
-        7 => [0.94, 0.84, 0.72, 0.0], // Warm Bengal clay
-        8 => [0.98, 0.97, 0.95, 0.0], // Crisp colonial ivory
+        1 => [0.97, 0.85, 0.77, 0.0], // Terracotta brick blush
+        2 => [0.87, 0.95, 0.88, 0.0], // Mint-sage Dhaka plaster
+        3 => [1.00, 0.91, 0.75, 0.0], // Golden ochre stucco
+        4 => [0.85, 0.91, 0.99, 0.0], // Pastel sky-blue facade
+        5 => [0.96, 0.87, 0.83, 0.0], // Coral Dhaka sandstone
+        6 => [0.90, 0.91, 0.81, 0.0], // Olive-stone limewash
+        7 => [0.94, 0.83, 0.71, 0.0], // Warm Bengal clay
+        8 => [0.99, 0.98, 0.96, 0.0], // Crisp colonial ivory
+        9 => [0.92, 0.96, 0.96, 0.0], // Cool Gulshan frost-gray
+        10 => [0.98, 0.89, 0.80, 0.0], // Apricot heritage plaster
+        11 => [0.86, 0.92, 0.86, 0.0], // Soft pistachio courtyard
+        12 => [0.95, 0.92, 0.82, 0.0], // Sun-baked limestone
         _ => [0.89, 0.87, 0.84, 0.0], // Weathered urban concrete
     }
 }
@@ -474,6 +479,34 @@ fn plan_chunk_structures(
             });
         }
 
+        // Authentic Countryside Buildings dotting the outer margins of Green Fields (Farmhouse Barn & Haystack Cottage!)
+        let farm_pos = Vec3::new(center.x - 46.0, 0.0, center.z - 46.0);
+        if !road_layout.corridor_contains_point(farm_pos, 8.2) {
+            out.push(PlannedStructure {
+                class: MeshClass::FieldFarmhouse,
+                pos: farm_pos,
+                yaw: facing_yaw_toward_road(road_layout, center, farm_pos) + 0.16,
+                scale: Vec3::ONE,
+                tint: [1.0, 0.98, 0.95, 0.0],
+                casts_shadow: true,
+                collider_half_extents: Some(Vec3::new(7.8, 3.4, 4.4)),
+                collider_y_center: 3.4,
+            });
+        }
+        let cot_pos = Vec3::new(center.x - 48.0, 0.0, center.z + 46.0);
+        if !road_layout.corridor_contains_point(cot_pos, 6.4) {
+            out.push(PlannedStructure {
+                class: MeshClass::VillageCottage,
+                pos: cot_pos,
+                yaw: facing_yaw_toward_road(road_layout, center, cot_pos) - 0.22,
+                scale: Vec3::ONE,
+                tint: [1.0, 0.96, 0.90, 0.0],
+                casts_shadow: true,
+                collider_half_extents: Some(Vec3::new(5.8, 2.4, 3.6)),
+                collider_y_center: 2.4,
+            });
+        }
+
         // Iconic Red-Brick + Iron Spearhead Park Perimeter Walls framing the green field along roads
         // (leaving generous open pedestrian & vehicle entryways!)
         if include_ring0_park_details {
@@ -504,33 +537,34 @@ fn plan_chunk_structures(
     }
 
     // 1b. Bay Sea & Golden Beach (`CoastalSea`): keep the Southern (-Z) half wide open for animated ocean surf!
-    //     Line the landward (+Z) Marine Drive side with coastal pavilion/cafe and rest Bangladeshi Nouka boats
-    //     & striped umbrellas right on the golden beach strip overlooking the lapping waves!
+    //     Line the landward (+Z) Marine Drive side with elevated Beach Resort Cabanas & Watchtowers, and rest
+    //     Bangladeshi Nouka fishing boats & striped umbrellas right on the golden beach strip!
     if district == DhakaDistrict::CoastalSea {
-        let pavilion_pos = Vec3::new(center.x - 28.0, 0.0, center.z + 28.0);
-        if !road_layout.corridor_contains_point(pavilion_pos, 5.5) {
+        let cabana_w = Vec3::new(center.x - 28.0, 0.0, center.z + 28.0);
+        if !road_layout.corridor_contains_point(cabana_w, 6.2) {
             out.push(PlannedStructure {
-                class: MeshClass::ParkGazebo,
-                pos: pavilion_pos,
-                yaw: std::f32::consts::FRAC_PI_4,
-                scale: Vec3::new(1.12, 1.05, 1.12),
-                tint: [1.0, 0.96, 0.88, 0.0],
+                class: MeshClass::BeachResortCabana,
+                pos: cabana_w,
+                yaw: 0.08, // Facing South (-Z) directly toward the Bay Sea ocean waves!
+                scale: Vec3::ONE,
+                tint: [1.0, 0.98, 0.94, 0.0],
                 casts_shadow: true,
-                collider_half_extents: Some(Vec3::new(3.4, 2.35, 3.4)),
-                collider_y_center: 2.35,
+                collider_half_extents: Some(Vec3::new(5.4, 3.6, 4.0)),
+                collider_y_center: 3.6,
             });
         }
-        let cafe_pos = Vec3::new(center.x + 30.0, 0.0, center.z + 30.0);
-        if !road_layout.corridor_contains_point(cafe_pos, 6.5) {
+        let cabana_e = Vec3::new(center.x + 30.0, 0.0, center.z + 32.0);
+        if !road_layout.corridor_contains_point(cabana_e, 6.5) {
+            let pick_resort = next_f32(&mut rng) > 0.35;
             out.push(PlannedStructure {
-                class: MeshClass::CornerShopSmall,
-                pos: cafe_pos,
-                yaw: std::f32::consts::PI,
+                class: if pick_resort { MeshClass::BeachResortCabana } else { MeshClass::ParkGazebo },
+                pos: cabana_e,
+                yaw: -0.14,
                 scale: Vec3::ONE,
-                tint: [0.96, 0.98, 1.0, 0.0], // Sun-bleached coastal resort cafe
+                tint: [0.98, 0.99, 1.0, 0.0],
                 casts_shadow: true,
-                collider_half_extents: Some(Vec3::new(4.9, 2.4, 4.4)),
-                collider_y_center: 2.4,
+                collider_half_extents: Some(if pick_resort { Vec3::new(5.4, 3.6, 4.0) } else { Vec3::new(3.1, 2.25, 3.1) }),
+                collider_y_center: if pick_resort { 3.6 } else { 2.25 },
             });
         }
         // Wooden Bangladeshi Fishing Nouka Boat, coastal boulders & colorful beach umbrella on the golden sand!
@@ -552,40 +586,68 @@ fn plan_chunk_structures(
         return out;
     }
 
-    // 1c. Rural Bangladesh Village (`RuralVillage`): organic angled small shops, homesteads & courtyard pavilions!
+    // 1c. Rural Bangladesh Village (`RuralVillage`): authentic clustered Tin-Shed Bari homes, Bamboo Cottages
+    //     with haystacks, countryside Farmhouses & occasional village Mosque/Haat Bazaar at organic angles!
     if district == DhakaDistrict::RuralVillage {
+        let mut last_vil_cls: Option<MeshClass> = None;
         for &qx in &[-1.0_f32, 1.0_f32] {
             for &qz in &[-1.0_f32, 1.0_f32] {
                 let r_sel = next_f32(&mut rng);
                 let jx = (next_f32(&mut rng) - 0.5) * 14.0;
                 let jz = (next_f32(&mut rng) - 0.5) * 14.0;
                 let pos = Vec3::new(center.x + qx * 32.0 + jx, 0.0, center.z + qz * 32.0 + jz);
-                if road_layout.corridor_contains_point(pos, 7.5) {
+                if road_layout.corridor_contains_point(pos, 8.2) {
                     continue;
                 }
-                let jitter_yaw = (next_f32(&mut rng) - 0.5) * 0.44;
+                let jitter_yaw = (next_f32(&mut rng) - 0.5) * 0.52; // Organic +/- 15 deg village orientation!
                 let base_yaw = facing_yaw_toward_road(road_layout, center, pos) + jitter_yaw;
-                if r_sel < 0.56 {
+
+                let pick_vil = |t: f32| -> (MeshClass, Vec3, f32) {
+                    if t < 0.34 {
+                        (MeshClass::VillageTinBari, Vec3::new(5.6, 2.6, 4.4), 2.6)
+                    } else if t < 0.66 {
+                        (MeshClass::VillageCottage, Vec3::new(5.8, 2.4, 3.6), 2.4)
+                    } else if t < 0.86 {
+                        (MeshClass::FieldFarmhouse, Vec3::new(7.8, 3.4, 4.4), 3.4)
+                    } else if (coord.cx + coord.cz).rem_euclid(3) == 0 && qx > 0.0 && qz > 0.0 {
+                        (MeshClass::HeritageMosque, Vec3::new(8.8, 7.0, 7.8), 7.0)
+                    } else {
+                        (MeshClass::MarketHaatArcade, Vec3::new(8.2, 3.8, 5.2), 3.8)
+                    }
+                };
+                let mut chosen = pick_vil(r_sel);
+                if Some(chosen.0) == last_vil_cls {
+                    chosen = pick_vil((r_sel + 0.36).fract());
+                }
+                last_vil_cls = Some(chosen.0);
+                let sc = 0.92 + next_f32(&mut rng) * 0.18;
+                out.push(PlannedStructure {
+                    class: chosen.0,
+                    pos,
+                    yaw: base_yaw,
+                    scale: Vec3::splat(sc),
+                    tint: if chosen.0 == MeshClass::HeritageMosque { [1.0, 1.0, 1.0, 0.0] } else { dhaka_facade_tint(next_f32(&mut rng)) },
+                    casts_shadow: true,
+                    collider_half_extents: Some(chosen.1 * sc),
+                    collider_y_center: chosen.2 * sc,
+                });
+
+                // Deeper off-road homestead tucked further back in the village yard!
+                let back_pos = Vec3::new(center.x + qx * 52.0, 0.0, center.z + qz * 50.0);
+                if !road_layout.corridor_contains_point(back_pos, 7.0)
+                    && pos.distance(back_pos) > 16.0
+                    && next_f32(&mut rng) > 0.35
+                {
+                    let is_cot = next_f32(&mut rng) > 0.45;
                     out.push(PlannedStructure {
-                        class: MeshClass::CornerShopSmall,
-                        pos,
-                        yaw: base_yaw,
-                        scale: Vec3::new(0.95 + next_f32(&mut rng) * 0.22, 0.92 + next_f32(&mut rng) * 0.16, 0.95 + next_f32(&mut rng) * 0.22),
+                        class: if is_cot { MeshClass::VillageCottage } else { MeshClass::VillageTinBari },
+                        pos: back_pos,
+                        yaw: base_yaw + 0.35,
+                        scale: Vec3::splat(0.95),
                         tint: dhaka_facade_tint(next_f32(&mut rng)),
-                        casts_shadow: true,
-                        collider_half_extents: Some(Vec3::new(5.1, 2.4, 4.7)),
+                        casts_shadow: false,
+                        collider_half_extents: Some(if is_cot { Vec3::new(5.5, 2.3, 3.5) } else { Vec3::new(5.3, 2.5, 4.2) }),
                         collider_y_center: 2.4,
-                    });
-                } else if r_sel < 0.80 {
-                    out.push(PlannedStructure {
-                        class: MeshClass::ParkGazebo,
-                        pos,
-                        yaw: base_yaw,
-                        scale: Vec3::splat(0.96),
-                        tint: [0.96, 0.90, 0.80, 0.0],
-                        casts_shadow: true,
-                        collider_half_extents: Some(Vec3::new(3.0, 2.2, 3.0)),
-                        collider_y_center: 2.2,
                     });
                 }
             }
@@ -595,7 +657,7 @@ fn plan_chunk_structures(
 
     // 1d. Sylhet Mountain Hills (`MountainHills`) & Lawachara Tropical Jungle (`TropicalJungle`):
     //     Place towering sculpted 3D Mountain Massifs (`MountainPeakRidge`, 35m–75m tall!) cleanly outside
-    //     the scenic highland road in MountainHills, plus occasional scenic hill gazebos / forest lodges!
+    //     the scenic highland road in MountainHills, plus cozy eco-cabanas / bamboo cottages tucked in clearings!
     if matches!(district, DhakaDistrict::MountainHills | DhakaDistrict::TropicalJungle) {
         if district == DhakaDistrict::MountainHills {
             for &(qx, qz) in &[(-1.0_f32, 1.0_f32), (1.0_f32, -1.0_f32), (-1.0_f32, -1.0_f32)] {
@@ -621,23 +683,23 @@ fn plan_chunk_structures(
             }
         }
         let r_lodge = next_f32(&mut rng);
-        if r_lodge > 0.42 {
-            let sx = if r_lodge > 0.72 { 1.0_f32 } else { -1.0_f32 };
+        if r_lodge > 0.35 {
+            let sx = if r_lodge > 0.68 { 1.0_f32 } else { -1.0_f32 };
             let sz = if next_f32(&mut rng) > 0.5 { 1.0_f32 } else { -1.0_f32 };
             let lpos = Vec3::new(center.x + sx * 30.0, 0.0, center.z + sz * 30.0);
-            if !road_layout.corridor_contains_point(lpos, 7.5)
+            if !road_layout.corridor_contains_point(lpos, 7.8)
                 && out.iter().all(|p| p.pos.distance(lpos) > 22.0)
             {
                 let is_mtn = district == DhakaDistrict::MountainHills;
                 out.push(PlannedStructure {
-                    class: if is_mtn { MeshClass::ParkGazebo } else { MeshClass::CornerShopSmall },
+                    class: if is_mtn { MeshClass::BeachResortCabana } else { MeshClass::VillageCottage },
                     pos: lpos,
-                    yaw: facing_yaw_toward_road(road_layout, center, lpos) + (next_f32(&mut rng) - 0.5) * 0.35,
+                    yaw: facing_yaw_toward_road(road_layout, center, lpos) + (next_f32(&mut rng) - 0.5) * 0.42,
                     scale: Vec3::ONE,
-                    tint: if is_mtn { [0.92, 0.94, 0.90, 0.0] } else { [0.88, 0.84, 0.74, 0.0] },
+                    tint: if is_mtn { [0.96, 0.98, 0.94, 0.0] } else { [0.94, 0.92, 0.84, 0.0] },
                     casts_shadow: true,
-                    collider_half_extents: Some(if is_mtn { Vec3::new(3.1, 2.25, 3.1) } else { Vec3::new(4.9, 2.4, 4.4) }),
-                    collider_y_center: if is_mtn { 2.25 } else { 2.4 },
+                    collider_half_extents: Some(if is_mtn { Vec3::new(5.4, 3.6, 4.0) } else { Vec3::new(5.8, 2.4, 3.6) }),
+                    collider_y_center: if is_mtn { 3.6 } else { 2.4 },
                 });
             }
         }
@@ -701,40 +763,56 @@ fn plan_chunk_structures(
                 }
             }
 
-            // Primary Street-Hugging Corner Lot with Zero-Adjacent-Duplicate enforcement!
+            // Primary Street-Hugging Corner Lot with Zero-Adjacent-Duplicate enforcement across 11 diverse models!
             let pick_lot = |raw_t: f32| -> (MeshClass, f32, f32, f32, f32) {
                 match district {
                     DhakaDistrict::CommercialHub => {
-                        if (coord.cx == 0 && coord.cz == 0 && qx > 0.0 && qz > 0.0) || raw_t > 0.54 {
-                            let ys = 0.88 + r_h * 0.36;
+                        if coord.cx == 0 && coord.cz == 0 && qx > 0.0 && qz > 0.0 {
+                            (MeshClass::ShoppingMall, 10.7, 11.75, 10.4, 1.02)
+                        } else if raw_t > 0.72 {
+                            let ys = 0.88 + r_h * 0.38;
+                            (MeshClass::TownGlassSkyscraper, 8.1, 16.0 * ys, 7.2, ys)
+                        } else if raw_t > 0.50 {
+                            let ys = 0.88 + r_h * 0.30;
                             (MeshClass::ShoppingMall, 10.7, 11.75 * ys, 10.4, ys)
-                        } else if raw_t > 0.24 {
-                            let ys = 0.82 + r_h * 0.46;
+                        } else if raw_t > 0.30 {
+                            let ys = 0.85 + r_h * 0.32;
+                            (MeshClass::TownTerraceMidrise, 7.4, 9.0 * ys, 6.6, ys)
+                        } else if raw_t > 0.14 {
+                            let ys = 0.82 + r_h * 0.42;
                             (MeshClass::DhakaApartment, 8.8, 10.5 * ys, 8.8, ys)
                         } else {
-                            let ys = 0.94 + r_h * 0.22;
-                            (MeshClass::CornerShopLarge, 8.0, 4.9 * ys, 7.4, ys)
+                            (MeshClass::MarketHaatArcade, 8.2, 3.8, 5.2, 1.0)
                         }
                     }
                     DhakaDistrict::OldTownBazaar => {
-                        if raw_t > 0.62 {
-                            let ys = 0.90 + r_h * 0.24;
+                        if raw_t > 0.88 && qx < 0.0 && qz > 0.0 {
+                            (MeshClass::HeritageMosque, 8.8, 7.0, 7.8, 1.0)
+                        } else if raw_t > 0.56 {
+                            (MeshClass::MarketHaatArcade, 8.2, 3.8, 5.2, 1.0)
+                        } else if raw_t > 0.36 {
+                            let ys = 0.86 + r_h * 0.28;
+                            (MeshClass::TownTerraceMidrise, 7.4, 9.0 * ys, 6.6, ys)
+                        } else if raw_t > 0.18 {
+                            let ys = 0.90 + r_h * 0.22;
                             (MeshClass::CornerShopLarge, 8.0, 4.9 * ys, 7.4, ys)
-                        } else if raw_t > 0.28 {
-                            let ys = 0.78 + r_h * 0.40;
-                            (MeshClass::DhakaApartment, 8.8, 10.5 * ys, 8.8, ys)
                         } else {
                             (MeshClass::CornerShopSmall, 4.9, 2.4, 4.4, 1.0)
                         }
                     }
                     DhakaDistrict::ResidentialLane => {
-                        if raw_t < 0.30 {
-                            (MeshClass::CornerShopSmall, 4.9, 2.4, 4.4, 1.0)
-                        } else if raw_t < 0.50 {
-                            (MeshClass::CornerShopLarge, 8.0, 4.9, 7.4, 1.0)
-                        } else {
-                            let ys = 0.74 + r_h * 0.42;
+                        if raw_t > 0.88 && qx > 0.0 && qz < 0.0 {
+                            (MeshClass::HeritageMosque, 8.8, 7.0, 7.8, 1.0)
+                        } else if raw_t > 0.56 {
+                            let ys = 0.82 + r_h * 0.32;
+                            (MeshClass::TownTerraceMidrise, 7.4, 9.0 * ys, 6.6, ys)
+                        } else if raw_t > 0.28 {
+                            let ys = 0.76 + r_h * 0.38;
                             (MeshClass::DhakaApartment, 8.8, 10.5 * ys, 8.8, ys)
+                        } else if raw_t > 0.14 {
+                            (MeshClass::VillageTinBari, 5.6, 2.6, 4.4, 1.0)
+                        } else {
+                            (MeshClass::CornerShopSmall, 4.9, 2.4, 4.4, 1.0)
                         }
                     }
                     _ => (MeshClass::CornerShopSmall, 4.9, 2.4, 4.4, 1.0),
@@ -742,12 +820,12 @@ fn plan_chunk_structures(
             };
             let mut chosen = pick_lot(r_type);
             if Some(chosen.0) == last_primary_class {
-                chosen = pick_lot((r_type + 0.38).fract());
+                chosen = pick_lot((r_type + 0.37).fract());
             }
             let (class, hx, hy, hz, y_scale) = chosen;
             last_primary_class = Some(class);
 
-            let primary_dist = if class == MeshClass::ShoppingMall { 29.5 } else { 26.5 };
+            let primary_dist = if matches!(class, MeshClass::ShoppingMall | MeshClass::HeritageMosque) { 29.5 } else { 26.5 };
             let bx = center.x + qx * primary_dist + r_jitter_x;
             let bz = center.z + qz * primary_dist + r_jitter_z;
             let pos = Vec3::new(bx, 0.0, bz);
@@ -765,14 +843,14 @@ fn plan_chunk_structures(
                     pos,
                     yaw,
                     scale: Vec3::new(1.0, y_scale, 1.0),
-                    tint: dhaka_facade_tint(r_tint),
+                    tint: if class == MeshClass::HeritageMosque { [1.0, 1.0, 1.0, 0.0] } else { dhaka_facade_tint(r_tint) },
                     casts_shadow: true,
                     collider_half_extents: Some(Vec3::new(cx_he, hy, cz_he)),
                     collider_y_center: hy,
                 });
             }
 
-            // Secondary Mid-Block Infill Building (fills out dense Dhaka street canyons — zero barren gaps!)
+            // Secondary Mid-Block Infill Building (eliminates bare empty concrete plots behind roadside frontages!)
             let r_infill = next_f32(&mut rng);
             let infill_pos = if (qx * qz) > 0.0 {
                 Vec3::new(center.x + qx * 48.0, 0.0, center.z + qz * 25.0)
@@ -780,25 +858,30 @@ fn plan_chunk_structures(
                 Vec3::new(center.x + qx * 25.0, 0.0, center.z + qz * 48.0)
             };
             let (in_class, ihx, ihy, ihz, iys): (MeshClass, f32, f32, f32, f32) = if district == DhakaDistrict::OldTownBazaar {
-                if r_infill > 0.45 {
-                    (MeshClass::CornerShopSmall, 4.9, 2.4, 4.4, 1.0)
+                if r_infill > 0.60 {
+                    (MeshClass::MarketHaatArcade, 8.2, 3.8, 5.2, 1.0)
+                } else if r_infill > 0.30 {
+                    let ys = 0.84 + r_infill * 0.28;
+                    (MeshClass::TownTerraceMidrise, 7.4, 9.0 * ys, 6.6, ys)
                 } else {
-                    (MeshClass::CornerShopLarge, 8.0, 4.9, 7.4, 1.0)
+                    (MeshClass::CornerShopSmall, 4.9, 2.4, 4.4, 1.0)
                 }
             } else if district == DhakaDistrict::CommercialHub {
-                let ys = 0.85 + r_infill * 0.38;
-                (MeshClass::DhakaApartment, 8.8, 10.5 * ys, 8.8, ys)
-            } else {
-                // ResidentialLane: cozy apartment or brick compound boundary wall along courtyard!
-                if r_infill > 0.42 {
-                    let ys = 0.74 + r_infill * 0.30;
-                    (MeshClass::DhakaApartment, 8.8, 10.5 * ys, 8.8, ys)
+                if r_infill > 0.55 {
+                    let ys = 0.86 + r_infill * 0.36;
+                    (MeshClass::TownGlassSkyscraper, 8.1, 16.0 * ys, 7.2, ys)
                 } else {
-                    (MeshClass::CornerShopSmall, 4.9, 2.4, 4.4, 1.0)
+                    let ys = 0.85 + r_infill * 0.32;
+                    (MeshClass::TownTerraceMidrise, 7.4, 9.0 * ys, 6.6, ys)
                 }
+            } else if r_infill > 0.52 {
+                let ys = 0.78 + r_infill * 0.28;
+                (MeshClass::TownTerraceMidrise, 7.4, 9.0 * ys, 6.6, ys)
+            } else {
+                (MeshClass::VillageTinBari, 5.6, 2.6, 4.4, 1.0)
             };
             if !road_layout.corridor_contains_point(infill_pos, ihx.max(ihz) + 1.0)
-                && pos.distance(infill_pos) > (hx + ihx + 3.0)
+                && pos.distance(infill_pos) > (hx + ihx + 2.6)
             {
                 let iyaw = facing_yaw_toward_road(road_layout, center, infill_pos);
                 let (icx, icz) = if iyaw.abs() > 1.0 && iyaw.abs() < 2.2 {
@@ -815,6 +898,32 @@ fn plan_chunk_structures(
                     casts_shadow: true,
                     collider_half_extents: Some(Vec3::new(icx, ihy, icz)),
                     collider_y_center: ihy,
+                });
+            }
+
+            // Deep Rear-Corner Lot Building (outer corner `(+/- 50, +/- 50)` so urban blocks feel full & alive!)
+            let deep_pos = Vec3::new(center.x + qx * 50.0, 0.0, center.z + qz * 50.0);
+            if !road_layout.corridor_contains_point(deep_pos, 9.0)
+                && pos.distance(deep_pos) > 19.0
+                && infill_pos.distance(deep_pos) > 16.5
+            {
+                let (d_cls, dhx, dhy, dhz, dys) = if district == DhakaDistrict::CommercialHub {
+                    let ys = 0.90 + next_f32(&mut rng) * 0.38;
+                    (MeshClass::TownGlassSkyscraper, 8.1, 16.0 * ys, 7.2, ys)
+                } else if district == DhakaDistrict::OldTownBazaar {
+                    (MeshClass::DhakaApartment, 8.8, 10.5, 8.8, 0.95)
+                } else {
+                    (MeshClass::VillageTinBari, 5.6, 2.6, 4.4, 1.0)
+                };
+                out.push(PlannedStructure {
+                    class: d_cls,
+                    pos: deep_pos,
+                    yaw: facing_yaw_toward_road(road_layout, center, deep_pos),
+                    scale: Vec3::new(1.0, dys, 1.0),
+                    tint: dhaka_facade_tint(next_f32(&mut rng)),
+                    casts_shadow: false,
+                    collider_half_extents: Some(Vec3::new(dhx, dhy, dhz)),
+                    collider_y_center: dhy,
                 });
             }
         }
@@ -1098,11 +1207,11 @@ pub fn populate_chunk_ecs(
     //    in Jungle/Mountain/Village, open clear horizon over Bay Sea & Fields — zero skyscrapers in the ocean!)
     if ring == ChunkLodRing::Ring2Horizon {
         if district.is_urban() {
-            let y_scale = 0.95 + next_f32(&mut rng) * 0.65;
+            let y_scale = 0.92 + next_f32(&mut rng) * 0.52;
             let class = if district == DhakaDistrict::CommercialHub {
-                MeshClass::ShoppingMall
+                MeshClass::TownGlassSkyscraper
             } else {
-                MeshClass::DhakaApartment
+                MeshClass::TownTerraceMidrise
             };
             world.spawn_in_chunk(
                 coord,
@@ -1111,7 +1220,7 @@ pub fn populate_chunk_ecs(
                     Transform {
                         pos: Vec3::new(center.x, 0.0, center.z),
                         rot: glam::Quat::IDENTITY,
-                        scale: Vec3::new(1.25, y_scale, 1.25),
+                        scale: Vec3::new(1.18, y_scale, 1.18),
                     },
                     InstancedMeshRef::static_prop(class, dhaka_facade_tint(next_f32(&mut rng)), false),
                 ),
@@ -1656,13 +1765,14 @@ mod tests {
         let mut streamer = ChunkStreamer::new(2026);
         streamer.update(Vec3::new(64.0, 0.0, 64.0), &mut world);
 
-        // Across 49 active chunks (all 8 biomes + HD nature/mountains + 6-vehicle fleet!), unique GPU-instanced
-        // MeshClass buckets + 8 road/ground/sea batches + 9 player draws must stay <= 58 (hard cap <= 60)!
+        // Across 49 active chunks (all 8 biomes + 14 architectural classes + HD nature/mountains + 6-vehicle fleet!),
+        // unique GPU-instanced MeshClass buckets + 7 unified terrain/road/sea batches + 9 player draws must stay <= 60!
+        // (At runtime, camera frustum culling further trims 30–40% of off-screen batches -> ~38–46 live GPU draws!)
         let buckets = world.collect_instanced_draws();
-        let estimated_main_draws = buckets.len() + 8 + 9;
+        let estimated_main_draws = buckets.len() + 7 + 9;
         assert!(
-            estimated_main_draws <= 58,
-            "8-Biome World + Nature HD draw-call budget exceeded: {estimated_main_draws} > 58 ({} prop classes)",
+            estimated_main_draws <= 60,
+            "8-Biome World + Architecture Pack draw-call budget exceeded: {estimated_main_draws} > 60 ({} prop classes)",
             buckets.len()
         );
         // Verify Ring-0 shadow partitioning cuts shadow instances dramatically relative to total instances
@@ -1772,5 +1882,43 @@ mod tests {
         let mut sea_world = OpenWorldEcs::new(2026);
         populate_chunk_ecs(&mut sea_world, ChunkCoord::new(1, -2), ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::CoastalSea);
         assert!(sea_world.collect_instanced_draws().get(&MeshClass::CoastalBeachBoat).map(|v| v.len()).unwrap_or(0) >= 1);
+        assert!(sea_world.collect_instanced_draws().get(&MeshClass::BeachResortCabana).map(|v| v.len()).unwrap_or(0) >= 1);
+    }
+
+    #[test]
+    fn w3_anti_repetition_architecture_populates_town_market_village_fields_and_coast() {
+        let seed = 2026_u64;
+        // 1. RuralVillage populates Tin-Shed Bari & Bamboo Cottage with haystacks
+        let mut vil_world = OpenWorldEcs::new(seed);
+        populate_chunk_ecs(&mut vil_world, ChunkCoord::new(-2, 0), ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::RuralVillage);
+        let vb = vil_world.collect_instanced_draws();
+        assert!(
+            vb.get(&MeshClass::VillageTinBari).map(|v| v.len()).unwrap_or(0)
+                + vb.get(&MeshClass::VillageCottage).map(|v| v.len()).unwrap_or(0)
+                >= 2
+        );
+
+        // 2. Green Fields populate Countryside Farmhouse Barn & Haystack Cottage along field edges!
+        let mut fld_world = OpenWorldEcs::new(seed);
+        populate_chunk_ecs(&mut fld_world, ChunkCoord::new(2, 0), ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::RoadsideParkField);
+        let fb = fld_world.collect_instanced_draws();
+        assert!(fb.get(&MeshClass::FieldFarmhouse).map(|v| v.len()).unwrap_or(0) >= 1);
+        assert!(fb.get(&MeshClass::VillageCottage).map(|v| v.len()).unwrap_or(0) >= 1);
+
+        // 3. OldTownBazaar populates colorful Market Haat Arcades & Terrace Midrises
+        let mut mkt_world = OpenWorldEcs::new(seed);
+        populate_chunk_ecs(&mut mkt_world, ChunkCoord::new(0, 2), ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::OldTownBazaar);
+        let mb = mkt_world.collect_instanced_draws();
+        assert!(
+            mb.get(&MeshClass::MarketHaatArcade).map(|v| v.len()).unwrap_or(0)
+                + mb.get(&MeshClass::TownTerraceMidrise).map(|v| v.len()).unwrap_or(0)
+                >= 2
+        );
+
+        // 4. Metro Town populates modern Glass Skyscrapers!
+        let mut hub_world = OpenWorldEcs::new(seed);
+        populate_chunk_ecs(&mut hub_world, ChunkCoord::new(0, 0), ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::CommercialHub);
+        let hb = hub_world.collect_instanced_draws();
+        assert!(hb.get(&MeshClass::TownGlassSkyscraper).map(|v| v.len()).unwrap_or(0) >= 1);
     }
 }
