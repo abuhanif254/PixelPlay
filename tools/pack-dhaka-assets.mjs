@@ -24,7 +24,7 @@ const require = createRequire(import.meta.url);
 const sharp = require(path.join(repoRoot, 'apps', 'web', 'node_modules', 'sharp'));
 
 function parseArgs(argv) {
-  const args = { slug: 'cyber-canyon-drift', version: '3.4.0' };
+  const args = { slug: 'cyber-canyon-drift', version: '3.5.0' };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--version') args.version = argv[++i];
     else if (argv[i] === '--slug') args.slug = argv[++i];
@@ -137,6 +137,11 @@ async function main() {
       name: 'dhaka_cockpit',
       file: 'dhaka_cockpit.glb',
       src: path.join(repoRoot, 'assets-raw', 'dhaka-horizon', 'models', 'dhaka_cockpit.glb'),
+    },
+    {
+      name: 'dhaka_protagonist',
+      file: 'dhaka_protagonist.glb',
+      src: path.join(repoRoot, 'assets-raw', 'dhaka-horizon', 'models', 'dhaka_protagonist.glb'),
     },
   ];
 

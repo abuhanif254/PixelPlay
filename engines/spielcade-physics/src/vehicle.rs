@@ -11,8 +11,8 @@ use spielcade_abi::InputState;
 
 use crate::surface::SurfaceMaterial;
 use crate::world::{
-    from_rapier_iso, to_rapier_iso, ImpactEvent, PhysicsWorld, GROUP_DYNAMIC_PROP,
-    GROUP_STATIC_WORLD, GROUP_VEHICLE,
+    from_rapier_iso, to_rapier_iso, ImpactEvent, PhysicsWorld, GROUP_CHARACTER,
+    GROUP_DYNAMIC_PROP, GROUP_STATIC_WORLD, GROUP_VEHICLE,
 };
 
 #[derive(Clone, Debug)]
@@ -173,7 +173,7 @@ impl VehicleRig {
             .restitution(0.14)
             .collision_groups(InteractionGroups::new(
                 GROUP_VEHICLE,
-                GROUP_STATIC_WORLD | GROUP_DYNAMIC_PROP,
+                GROUP_STATIC_WORLD | GROUP_DYNAMIC_PROP | GROUP_CHARACTER,
             ))
             .build();
         let collider = world.colliders.insert_with_parent(hull, body, &mut world.bodies);

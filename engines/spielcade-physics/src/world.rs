@@ -15,6 +15,7 @@ pub const PHYSICS_FIXED_DT: f32 = 1.0 / 120.0;
 pub const GROUP_STATIC_WORLD: Group = Group::GROUP_1;
 pub const GROUP_VEHICLE: Group = Group::GROUP_2;
 pub const GROUP_DYNAMIC_PROP: Group = Group::GROUP_3;
+pub const GROUP_CHARACTER: Group = Group::GROUP_4;
 
 #[derive(Copy, Clone, Debug)]
 pub struct RaycastHit {
@@ -110,7 +111,7 @@ impl PhysicsWorld {
             .restitution(restitution)
             .collision_groups(InteractionGroups::new(
                 GROUP_STATIC_WORLD,
-                GROUP_VEHICLE | GROUP_DYNAMIC_PROP,
+                GROUP_VEHICLE | GROUP_DYNAMIC_PROP | GROUP_CHARACTER,
             ))
             .build();
         let handle = self.colliders.insert(collider);
@@ -162,7 +163,7 @@ impl PhysicsWorld {
         .restitution(restitution)
         .collision_groups(InteractionGroups::new(
             GROUP_STATIC_WORLD,
-            GROUP_VEHICLE | GROUP_DYNAMIC_PROP,
+            GROUP_VEHICLE | GROUP_DYNAMIC_PROP | GROUP_CHARACTER,
         ))
         .build();
         let handle = self.colliders.insert(col);
@@ -222,7 +223,7 @@ impl PhysicsWorld {
             .restitution(0.32)
             .collision_groups(InteractionGroups::new(
                 GROUP_DYNAMIC_PROP,
-                GROUP_STATIC_WORLD | GROUP_VEHICLE | GROUP_DYNAMIC_PROP,
+                GROUP_STATIC_WORLD | GROUP_VEHICLE | GROUP_DYNAMIC_PROP | GROUP_CHARACTER,
             ))
             .build();
         let collider = self.colliders.insert_with_parent(col, body, &mut self.bodies);

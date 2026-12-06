@@ -16,7 +16,10 @@ use spielcade_engine::{
     Camera, DynamicLight, EnvironmentState, FramePacer, InstanceRaw, MaterialTextureSlot,
     MaterialUniforms, PbrRenderer,
 };
-use spielcade_physics::{PhysicsWorld, SurfaceMaterial, VehicleConfig, VehicleRig, PHYSICS_FIXED_DT};
+use spielcade_physics::{
+    CharacterConfig, CharacterControllerRig, PhysicsWorld, SurfaceMaterial, VehicleConfig,
+    VehicleRig, PHYSICS_FIXED_DT,
+};
 use spielcade_world::{
     build_chunk_road_physics, build_chunk_road_visuals, chunk_building_colliders, BirdComp,
     ChunkCoord, ChunkStreamer, ChunkStreamingDelta, DhakaDistrict, InstancedMeshRef, MeshClass,
@@ -36,6 +39,7 @@ struct DhakaHorizonApp {
     road_graph: RoadGraph,
     physics: PhysicsWorld,
     player_rig: VehicleRig,
+    character_rig: CharacterControllerRig,
     player_car_entity: hecs::Entity,
 
     // GPU Material & Instanced Batch handles (<= 38 draw calls for an infinite 49-chunk Dhaka city!)
@@ -64,6 +68,11 @@ struct DhakaHorizonApp {
     mesh_steering_wheel: usize,
     mesh_driver_body: usize,
     mesh_driver_hands: usize,
+    mesh_player_torso: usize,
+    mesh_player_arm_l: usize,
+    mesh_player_arm_r: usize,
+    mesh_player_leg_l: usize,
+    mesh_player_leg_r: usize,
     mesh_apartment: usize,
     mesh_mall: usize,
     mesh_mall_glass: usize,
@@ -96,7 +105,11 @@ struct DhakaHorizonApp {
     player_wheel_obj: usize,
     player_driver_obj: usize,
     player_hands_obj: usize,
-    player_on_foot_obj: usize,
+    player_torso_obj: usize,
+    player_arm_l_obj: usize,
+    player_arm_r_obj: usize,
+    player_leg_l_obj: usize,
+    player_leg_r_obj: usize,
     player_car_glass_obj: usize,
     player_tire_batch: usize,
     player_rim_batch: usize,
@@ -104,9 +117,12 @@ struct DhakaHorizonApp {
     wheel_visual_steer_rad: f32,
     car_engine_running: bool,
     on_foot_pos: Vec3,
+    on_foot_visual_y: f32,
     on_foot_yaw: f32,
     on_foot_cam_yaw: f32,
     on_foot_walk_phase: f32,
+    on_foot_speed_ms: f32,
+    on_foot_air_blend: f32,
     trans_start_pos: Vec3,
     trans_target_pos: Vec3,
     trans_target_yaw: f32,
@@ -317,20 +333,20 @@ fn build_grounded_box(hx: f32, hy: f32, hz: f32) -> MeshData {
     m
 }
 
-/// Clean proportioned standing Dhaka protagonist silhouette (`y in [0.0, 1.76m]`) ready for Day 13 Blender hot-swap!
-fn build_standing_protagonist_mesh() -> MeshData {
+/// Pivot-centered articulated fallback placeholders replaced seamlessly by `dhaka_protagonist.glb`!
+fn build_protagonist_torso_fallback() -> MeshData {
     let mut m = MeshData::default();
-    // Legs (left + right trousers)
-    m.push_transformed(&build_monolith_box(0.095, 0.42, 0.10), Mat4::from_translation(Vec3::new(-0.12, 0.42, 0.0)));
-    m.push_transformed(&build_monolith_box(0.095, 0.42, 0.10), Mat4::from_translation(Vec3::new(0.12, 0.42, 0.0)));
-    // Torso (bomber jacket)
-    m.push_transformed(&build_monolith_box(0.22, 0.29, 0.13), Mat4::from_translation(Vec3::new(0.0, 1.13, 0.0)));
-    // Arms (left + right)
-    m.push_transformed(&build_monolith_box(0.075, 0.26, 0.08), Mat4::from_translation(Vec3::new(-0.29, 1.09, 0.0)));
-    m.push_transformed(&build_monolith_box(0.075, 0.26, 0.08), Mat4::from_translation(Vec3::new(0.29, 1.09, 0.0)));
-    // Neck + Head
-    m.push_transformed(&build_cylinder(0.055, 0.09, 8, false), Mat4::from_translation(Vec3::new(0.0, 1.46, 0.0)));
-    m.push_transformed(&build_cylinder(0.115, 0.23, 10, false), Mat4::from_translation(Vec3::new(0.0, 1.62, 0.0)));
+    m.push_transformed(&build_monolith_box(0.20, 0.27, 0.12), Mat4::from_translation(Vec3::new(0.0, 0.27, 0.0)));
+    m.push_transformed(&build_cylinder(0.105, 0.22, 10, false), Mat4::from_translation(Vec3::new(0.0, 0.72, 0.0)));
+    m
+}
+
+fn build_protagonist_limb_fallback(radius: f32, length: f32) -> MeshData {
+    let mut m = MeshData::default();
+    m.push_transformed(
+        &build_monolith_box(radius, length * 0.5, radius),
+        Mat4::from_translation(Vec3::new(0.0, -length * 0.5, 0.0)),
+    );
     m
 }
 
@@ -660,18 +676,72 @@ impl DhakaHorizonApp {
             1.0,
             0.0,
         );
-        // Standing On-Foot Dhaka Protagonist (hidden while driving; revealed smoothly on Exit Vehicle!)
-        let mesh_on_foot = renderer.upload_mesh(&build_standing_protagonist_mesh());
-        let player_on_foot_obj = renderer.add_object_with_material(
-            mesh_on_foot,
-            0,
+        let character_rig = CharacterControllerRig::new(
+            car_pos,
+            std::f32::consts::FRAC_PI_2,
+            CharacterConfig::default(),
+        );
+        // Articulated 5-Part Dhaka Protagonist (hot-swapped by Blender 5.3 `dhaka_protagonist.glb`,
+        // sharing the 1024px `dhaka_cockpit` PBR atlas for 100% visual continuity & 0 KB extra VRAM!)
+        let mesh_player_torso = renderer.upload_mesh(&build_protagonist_torso_fallback());
+        let mesh_player_arm_l = renderer.upload_mesh(&build_protagonist_limb_fallback(0.058, 0.60));
+        let mesh_player_arm_r = renderer.upload_mesh(&build_protagonist_limb_fallback(0.058, 0.60));
+        let mesh_player_leg_l = renderer.upload_mesh(&build_protagonist_limb_fallback(0.082, 0.88));
+        let mesh_player_leg_r = renderer.upload_mesh(&build_protagonist_limb_fallback(0.082, 0.88));
+        let player_torso_obj = renderer.add_object_with_material(
+            mesh_player_torso,
+            mat_cockpit,
             Mat4::from_translation(car_pos),
-            [0.14, 0.26, 0.40, 0.0],
-            0.05,
-            0.76,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
             0.0,
         );
-        renderer.set_object_visible(player_on_foot_obj, false);
+        let player_arm_l_obj = renderer.add_object_with_material(
+            mesh_player_arm_l,
+            mat_cockpit,
+            Mat4::from_translation(car_pos),
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+        );
+        let player_arm_r_obj = renderer.add_object_with_material(
+            mesh_player_arm_r,
+            mat_cockpit,
+            Mat4::from_translation(car_pos),
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+        );
+        let player_leg_l_obj = renderer.add_object_with_material(
+            mesh_player_leg_l,
+            mat_cockpit,
+            Mat4::from_translation(car_pos),
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+        );
+        let player_leg_r_obj = renderer.add_object_with_material(
+            mesh_player_leg_r,
+            mat_cockpit,
+            Mat4::from_translation(car_pos),
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+        );
+        for obj in [
+            player_torso_obj,
+            player_arm_l_obj,
+            player_arm_r_obj,
+            player_leg_l_obj,
+            player_leg_r_obj,
+        ] {
+            renderer.set_object_visible(obj, false);
+        }
         // Crystal-clear Alpha-Blended Fresnel laminated cabin glass canopy revealing cockpit & driver!
         let player_car_glass_obj = renderer.add_glass_object(
             mesh_car_glass,
@@ -705,6 +775,7 @@ impl DhakaHorizonApp {
             road_graph,
             physics,
             player_rig,
+            character_rig,
             player_car_entity,
             mat_ground,
             mat_urban_ground,
@@ -730,6 +801,11 @@ impl DhakaHorizonApp {
             mesh_steering_wheel,
             mesh_driver_body,
             mesh_driver_hands,
+            mesh_player_torso,
+            mesh_player_arm_l,
+            mesh_player_arm_r,
+            mesh_player_leg_l,
+            mesh_player_leg_r,
             mesh_apartment,
             mesh_mall,
             mesh_mall_glass,
@@ -762,7 +838,11 @@ impl DhakaHorizonApp {
             player_wheel_obj,
             player_driver_obj,
             player_hands_obj,
-            player_on_foot_obj,
+            player_torso_obj,
+            player_arm_l_obj,
+            player_arm_r_obj,
+            player_leg_l_obj,
+            player_leg_r_obj,
             player_car_glass_obj,
             player_tire_batch,
             player_rim_batch,
@@ -770,9 +850,12 @@ impl DhakaHorizonApp {
             wheel_visual_steer_rad: 0.0,
             car_engine_running: true,
             on_foot_pos: car_pos,
+            on_foot_visual_y: car_pos.y,
             on_foot_yaw: std::f32::consts::FRAC_PI_2,
             on_foot_cam_yaw: std::f32::consts::FRAC_PI_2,
             on_foot_walk_phase: 0.0,
+            on_foot_speed_ms: 0.0,
+            on_foot_air_blend: 0.0,
             trans_start_pos: car_pos,
             trans_target_pos: car_pos,
             trans_target_yaw: std::f32::consts::FRAC_PI_2,
@@ -1064,8 +1147,12 @@ impl DhakaHorizonApp {
                             self.trans_target_pos = safe_pos;
                             self.trans_target_yaw = safe_yaw;
                             self.on_foot_pos = self.trans_start_pos;
+                            self.on_foot_visual_y = self.trans_start_pos.y;
                             self.on_foot_yaw = safe_yaw;
                             self.on_foot_cam_yaw = safe_yaw;
+                            self.on_foot_speed_ms = 2.6;
+                            self.on_foot_air_blend = 0.0;
+                            self.character_rig.teleport(safe_pos, safe_yaw);
                             if self.camera_mode == 2 {
                                 // Smoothly pop out of 1st-person cockpit view when stepping onto footpath!
                                 self.camera_mode = 0;
@@ -1105,7 +1192,10 @@ impl DhakaHorizonApp {
             match reached {
                 PlayerMode::OnFoot => {
                     self.on_foot_pos = self.trans_target_pos;
+                    self.on_foot_visual_y = self.trans_target_pos.y;
                     self.on_foot_yaw = self.trans_target_yaw;
+                    self.on_foot_speed_ms = 0.0;
+                    self.character_rig.teleport(self.trans_target_pos, self.trans_target_yaw);
                 }
                 PlayerMode::Driving { engine_running, .. } => {
                     self.car_engine_running = engine_running;
@@ -1176,17 +1266,30 @@ impl DhakaHorizonApp {
             xf.rot = car_rot;
         }
 
-        // 3. On-Foot Movement & Smooth Door Transitions (zero wall clipping + Rapier3D footpath grounding!)
+        // 3. On-Foot Rapier3D KinematicCharacterController & Smooth Door Transitions
+        //    (Automatic +0.16m Dhaka footpath curb step-climbing, diagonal wall sliding & Space jump!)
         match self.world.player.mode {
             PlayerMode::ExitingVehicle { progress, .. } => {
                 let s = progress * progress * (3.0 - 2.0 * progress);
                 self.on_foot_pos = self.trans_start_pos.lerp(self.trans_target_pos, s);
+                self.on_foot_visual_y = self.on_foot_pos.y;
                 self.on_foot_yaw = self.trans_target_yaw;
+                self.on_foot_speed_ms = 2.6;
+                self.on_foot_walk_phase = (self.on_foot_walk_phase + dt * 7.5) % std::f32::consts::TAU;
+                self.on_foot_air_blend = 0.0;
             }
             PlayerMode::EnteringVehicle { progress, .. } => {
                 let s = progress * progress * (3.0 - 2.0 * progress);
                 let target_door = car_pos + car_rot * Vec3::new(-0.45, 0.25, -0.15);
                 self.on_foot_pos = self.trans_start_pos.lerp(target_door, s);
+                self.on_foot_visual_y = self.on_foot_pos.y;
+                let to_door = Vec3::new(target_door.x - self.trans_start_pos.x, 0.0, target_door.z - self.trans_start_pos.z);
+                if to_door.length_squared() > 0.01 {
+                    self.on_foot_yaw = to_door.x.atan2(to_door.z);
+                }
+                self.on_foot_speed_ms = 2.6;
+                self.on_foot_walk_phase = (self.on_foot_walk_phase + dt * 7.5) % std::f32::consts::TAU;
+                self.on_foot_air_blend = 0.0;
             }
             PlayerMode::OnFoot => {
                 // Orbit camera yaw with Q / G keys
@@ -1199,31 +1302,45 @@ impl DhakaHorizonApp {
                 let cam_fwd = Vec3::new(self.on_foot_cam_yaw.sin(), 0.0, self.on_foot_cam_yaw.cos());
                 let cam_right = Vec3::new(-cam_fwd.z, 0.0, cam_fwd.x);
                 let wish = cam_fwd * move_fwd + cam_right * move_right;
-                if wish.length_squared() > 0.01 {
-                    let dir = wish.normalize();
-                    let speed = if self.input.is_down(InputState::KEY_BOOST) { 6.2 } else { 3.1 };
-                    let next_xz = self.on_foot_pos + dir * (speed * dt);
-                    // Probe static building walls + parked car body so walking never clips solid obstacles!
-                    let clear_wall = self.physics.is_segment_clear_of_walls(
-                        self.on_foot_pos,
-                        next_xz,
-                        0.45,
-                        Some(self.player_rig.body),
-                    );
-                    let dist_to_car_center = Vec3::new(next_xz.x - car_pos.x, 0.0, next_xz.z - car_pos.z).length();
-                    if clear_wall && dist_to_car_center > 1.55 {
-                        let gy = self.physics.sample_ground_height(next_xz, Some(self.player_rig.body));
-                        self.on_foot_pos = Vec3::new(next_xz.x, gy, next_xz.z);
-                        self.on_foot_walk_phase = (self.on_foot_walk_phase + dt * speed * 2.4) % std::f32::consts::TAU;
-                    }
-                    let target_yaw = dir.x.atan2(dir.z);
-                    let diff = (target_yaw - self.on_foot_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-                        - std::f32::consts::PI;
-                    self.on_foot_yaw += diff * (dt * 11.0).min(1.0);
+                let sprinting = self.input.is_down(InputState::KEY_BOOST);
+                let jump_pressed = self.input.take_just_pressed(InputState::KEY_DRIFT);
+
+                let step = self.character_rig.step(&self.physics, wish, sprinting, jump_pressed, dt);
+                self.on_foot_pos = step.feet_pos;
+                self.on_foot_yaw = self.character_rig.yaw;
+                self.on_foot_speed_ms += (step.horizontal_speed_ms - self.on_foot_speed_ms) * (dt * 14.0).min(1.0);
+
+                // Smooth vertical visual damping so Rapier3D +0.16m footpath curb auto-steps feel silky!
+                if step.grounded {
+                    let y_rate = if step.stepped_up { 18.0 } else { 24.0 };
+                    self.on_foot_visual_y += (step.feet_pos.y - self.on_foot_visual_y) * (dt * y_rate).min(1.0);
+                    self.on_foot_air_blend += (0.0 - self.on_foot_air_blend) * (dt * 12.0).min(1.0);
+                } else {
+                    self.on_foot_visual_y = step.feet_pos.y;
+                    self.on_foot_air_blend += (1.0 - self.on_foot_air_blend) * (dt * 10.0).min(1.0);
+                }
+
+                if step.grounded && self.on_foot_speed_ms > 0.25 {
+                    let cadence = 2.05 + (self.on_foot_speed_ms / 6.75).clamp(0.0, 1.0) * 0.45;
+                    self.on_foot_walk_phase =
+                        (self.on_foot_walk_phase + dt * self.on_foot_speed_ms * cadence) % std::f32::consts::TAU;
+                } else if step.grounded {
+                    // Gently relax stride phase back to neutral standing pose when stopping
+                    let nearest = if self.on_foot_walk_phase > std::f32::consts::PI {
+                        std::f32::consts::TAU
+                    } else {
+                        0.0
+                    };
+                    self.on_foot_walk_phase += (nearest - self.on_foot_walk_phase) * (dt * 8.0).min(1.0);
                 }
             }
             _ => {
                 self.on_foot_pos = car_pos;
+                self.on_foot_visual_y = car_pos.y;
+                self.on_foot_speed_ms = 0.0;
+                self.on_foot_air_blend = 0.0;
+                // Consume stale Space presses while driving so exiting never triggers a phantom jump
+                let _ = self.input.take_just_pressed(InputState::KEY_DRIFT);
             }
         }
 
@@ -1307,22 +1424,77 @@ impl DhakaHorizonApp {
         let seated_in_car = self.world.player.mode.is_in_vehicle();
         self.renderer.set_object_visible(self.player_driver_obj, seated_in_car && self.camera_mode != 2);
         self.renderer.set_object_visible(self.player_hands_obj, seated_in_car);
-        // Show standing Dhaka protagonist outside the car during Exiting / OnFoot / Entering!
+        // Show articulated 5-Part Blender 5.3 Dhaka Protagonist outside the car (hierarchical walk/sprint/jump FK!)
         let show_on_foot = !seated_in_car;
-        self.renderer.set_object_visible(self.player_on_foot_obj, show_on_foot);
+        for obj in [
+            self.player_torso_obj,
+            self.player_arm_l_obj,
+            self.player_arm_r_obj,
+            self.player_leg_l_obj,
+            self.player_leg_r_obj,
+        ] {
+            self.renderer.set_object_visible(obj, show_on_foot);
+        }
         if show_on_foot {
-            let bob = if self.world.player.mode == PlayerMode::OnFoot {
-                self.on_foot_walk_phase.sin().abs() * 0.045
-            } else {
-                0.0
-            };
-            self.renderer.update_object_transform(
-                self.player_on_foot_obj,
-                Mat4::from_rotation_translation(
-                    Quat::from_rotation_y(self.on_foot_yaw),
-                    self.on_foot_pos + Vec3::Y * bob,
-                ),
-            );
+            const HIP_Y: f32 = 0.88;
+            const HIP_X: f32 = 0.108;
+            const SHOULDER_DY: f32 = 1.365 - HIP_Y;
+            const SHOULDER_X: f32 = 0.208;
+            const SHOULDER_Z: f32 = -0.012;
+
+            let move_ratio = (self.on_foot_speed_ms / 6.75).clamp(0.0, 1.0);
+            let walk_amp = (self.on_foot_speed_ms / 3.35).clamp(0.0, 1.0) * 0.50 + move_ratio * 0.34;
+            let stride = self.on_foot_walk_phase.sin() * walk_amp * (1.0 - self.on_foot_air_blend);
+            let idle_breath = (self.world.elapsed_sec * 2.1).sin() * 0.008 * (1.0 - move_ratio);
+            let stride_bob = (self.on_foot_walk_phase.sin().abs() * 0.042 * (self.on_foot_speed_ms / 4.5).clamp(0.0, 1.0))
+                * (1.0 - self.on_foot_air_blend);
+
+            let root_pos = Vec3::new(self.on_foot_pos.x, self.on_foot_visual_y, self.on_foot_pos.z);
+            let root_m = Mat4::from_rotation_translation(Quat::from_rotation_y(self.on_foot_yaw), root_pos);
+
+            // Athletic forward sprint lean (+X rot tilts +Y torso toward +Z forward!) + natural shoulder counter-twist
+            let lean_x = move_ratio * 0.19 + self.on_foot_air_blend * 0.10;
+            let twist_y = -stride * 0.14;
+            let torso_m = root_m
+                * Mat4::from_rotation_translation(
+                    Quat::from_rotation_y(twist_y) * Quat::from_rotation_x(lean_x),
+                    Vec3::new(0.0, HIP_Y + stride_bob + idle_breath, 0.0),
+                );
+
+            // Opposite-phase arm & leg swings (`-X` rot swings downward `-Y` limb toward `+Z` forward!)
+            let leg_l_pitch = -stride * (1.0 - self.on_foot_air_blend) + (-0.36) * self.on_foot_air_blend;
+            let leg_r_pitch = stride * (1.0 - self.on_foot_air_blend) + 0.24 * self.on_foot_air_blend;
+            let arm_l_pitch = stride * 0.84 * (1.0 - self.on_foot_air_blend) + (-0.42) * self.on_foot_air_blend;
+            let arm_r_pitch = -stride * 0.84 * (1.0 - self.on_foot_air_blend) + (-0.28) * self.on_foot_air_blend;
+            let arm_idle_roll = 0.045 + idle_breath * 1.4 + self.on_foot_air_blend * 0.14;
+
+            let leg_l_m = root_m
+                * Mat4::from_rotation_translation(
+                    Quat::from_rotation_x(leg_l_pitch),
+                    Vec3::new(HIP_X, HIP_Y + stride_bob * 0.45, 0.0),
+                );
+            let leg_r_m = root_m
+                * Mat4::from_rotation_translation(
+                    Quat::from_rotation_x(leg_r_pitch),
+                    Vec3::new(-HIP_X, HIP_Y + stride_bob * 0.45, 0.0),
+                );
+            // Mount both arms hierarchically on `torso_m` so they stay locked in the bomber shoulder sockets!
+            let arm_l_m = torso_m
+                * Mat4::from_rotation_translation(
+                    Quat::from_rotation_x(arm_l_pitch) * Quat::from_rotation_z(arm_idle_roll),
+                    Vec3::new(SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
+                );
+            let arm_r_m = torso_m
+                * Mat4::from_rotation_translation(
+                    Quat::from_rotation_x(arm_r_pitch) * Quat::from_rotation_z(-arm_idle_roll),
+                    Vec3::new(-SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
+                );
+
+            self.renderer.update_object_transform(self.player_torso_obj, torso_m);
+            self.renderer.update_object_transform(self.player_arm_l_obj, arm_l_m);
+            self.renderer.update_object_transform(self.player_arm_r_obj, arm_r_m);
+            self.renderer.update_object_transform(self.player_leg_l_obj, leg_l_m);
+            self.renderer.update_object_transform(self.player_leg_r_obj, leg_r_m);
         }
         self.renderer.update_object_transform(self.player_car_glass_obj, body_m);
 
@@ -1362,9 +1534,10 @@ impl DhakaHorizonApp {
             // Smooth GTA-style 3rd-Person Over-Shoulder On-Foot Camera (orbitable with Q/G!)
             let orbit_fwd = Vec3::new(self.on_foot_cam_yaw.sin(), 0.0, self.on_foot_cam_yaw.cos());
             let orbit_right = Vec3::new(-orbit_fwd.z, 0.0, orbit_fwd.x);
+            let cam_base = Vec3::new(self.on_foot_pos.x, self.on_foot_visual_y, self.on_foot_pos.z);
             (
-                self.on_foot_pos - orbit_fwd * 4.4 + orbit_right * 0.55 + Vec3::Y * 2.25,
-                self.on_foot_pos + orbit_fwd * 5.0 + Vec3::Y * 1.45,
+                cam_base - orbit_fwd * 4.2 + orbit_right * 0.55 + Vec3::Y * 2.15,
+                cam_base + orbit_fwd * 5.0 + Vec3::Y * 1.42,
             )
         } else {
             match self.camera_mode {
@@ -1493,7 +1666,12 @@ impl DhakaHorizonApp {
             let _ = js_sys::Reflect::set(&obj, &"fps".into(), &JsValue::from(fps));
             let _ = js_sys::Reflect::set(&obj, &"frameTimeMs".into(), &JsValue::from(frame_ms));
             let _ = js_sys::Reflect::set(&obj, &"score".into(), &JsValue::from(self.exploration_score.round() as u32));
-            let _ = js_sys::Reflect::set(&obj, &"speedKmh".into(), &JsValue::from(self.player_rig.telemetry.speed_kmh.round() as u32));
+            let shown_speed_kmh = if self.world.player.mode == PlayerMode::OnFoot {
+                (self.on_foot_speed_ms * 3.6).round() as u32
+            } else {
+                self.player_rig.telemetry.speed_kmh.round() as u32
+            };
+            let _ = js_sys::Reflect::set(&obj, &"speedKmh".into(), &JsValue::from(shown_speed_kmh));
             let _ = js_sys::Reflect::set(&obj, &"rpm".into(), &JsValue::from(self.player_rig.telemetry.rpm.round() as u32));
             let _ = js_sys::Reflect::set(&obj, &"gear".into(), &JsValue::from(self.player_rig.telemetry.gear as i32));
             let _ = js_sys::Reflect::set(&obj, &"nitroPct".into(), &JsValue::from(self.nitro_pct.round() as u32));
@@ -1646,6 +1824,11 @@ impl DhakaHorizonApp {
                 "Steering_Wheel" => Some(self.mesh_steering_wheel),
                 "Seated_Driver_Body" => Some(self.mesh_driver_body),
                 "Seated_Driver_Hands" => Some(self.mesh_driver_hands),
+                "Player_Torso_Head" => Some(self.mesh_player_torso),
+                "Player_Arm_L" => Some(self.mesh_player_arm_l),
+                "Player_Arm_R" => Some(self.mesh_player_arm_r),
+                "Player_Leg_L" => Some(self.mesh_player_leg_l),
+                "Player_Leg_R" => Some(self.mesh_player_leg_r),
                 "Dhaka_Apartment" => Some(self.mesh_apartment),
                 "Shopping_Mall" => Some(self.mesh_mall),
                 "Mall_Atrium_Glass" => Some(self.mesh_mall_glass),
@@ -1710,15 +1893,27 @@ impl DhakaHorizonApp {
         self.last_car_pos = spawn_pos;
         self.car_engine_running = true;
         self.on_foot_pos = spawn_pos;
+        self.on_foot_visual_y = spawn_pos.y;
         self.on_foot_yaw = std::f32::consts::FRAC_PI_2;
         self.on_foot_cam_yaw = std::f32::consts::FRAC_PI_2;
+        self.on_foot_speed_ms = 0.0;
+        self.on_foot_air_blend = 0.0;
+        self.character_rig.teleport(spawn_pos, std::f32::consts::FRAC_PI_2);
         self.hint_msg = "";
         self.hint_timer = 0.0;
         self.world.player.mode = PlayerMode::Driving {
             vehicle: self.player_car_entity,
             engine_running: true,
         };
-        self.renderer.set_object_visible(self.player_on_foot_obj, false);
+        for obj in [
+            self.player_torso_obj,
+            self.player_arm_l_obj,
+            self.player_arm_r_obj,
+            self.player_leg_l_obj,
+            self.player_leg_r_obj,
+        ] {
+            self.renderer.set_object_visible(obj, false);
+        }
         self.paused = false;
         self.last_ts_ms = now_ms();
         self.rebuild_static_city_batches();

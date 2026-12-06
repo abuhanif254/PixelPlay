@@ -301,4 +301,35 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn real_baked_dhaka_protagonist_glb_decodes_5_articulated_limbs_and_capsule_collider() {
+        let protag_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets-raw/dhaka-horizon/models/dhaka_protagonist.glb");
+        if !protag_path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(&protag_path).expect("read dhaka_protagonist.glb");
+        let scene = load_glb_scene(&bytes).expect("dhaka_protagonist.glb must decode cleanly");
+
+        for expected_node in [
+            "Player_Torso_Head",
+            "Player_Arm_L",
+            "Player_Arm_R",
+            "Player_Leg_L",
+            "Player_Leg_R",
+        ] {
+            let mesh = scene
+                .mesh_by_node_name(expected_node)
+                .unwrap_or_else(|| panic!("dhaka_protagonist.glb missing node {expected_node}"));
+            assert!(
+                !mesh.primitives.is_empty() && !mesh.primitives[0].vertices.is_empty(),
+                "Node {expected_node} must contain triangulated mesh geometry"
+            );
+        }
+        assert!(
+            scene.colliders.iter().any(|c| c.name == "Player_Capsule_COL"),
+            "dhaka_protagonist.glb missing Player_Capsule_COL"
+        );
+    }
 }
