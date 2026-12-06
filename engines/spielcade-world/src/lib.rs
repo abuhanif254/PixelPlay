@@ -7,6 +7,7 @@
 pub mod camera;
 pub mod chunk;
 pub mod components;
+pub mod crowd;
 pub mod interact;
 pub mod player;
 pub mod road_geometry;
@@ -28,6 +29,10 @@ pub use components::{
     BirdComp, ChunkCoord, ChunkOwner, InteractableComp, InteractableKind, InstancedMeshRef,
     MeshClass, NpcBehaviorState, NpcComp, NpcRole, PoliceComp, PoliceState, SignalPhase,
     TrafficSignalComp, Transform, VehicleComp, VehicleKind, Velocity, CHUNK_SIZE_M,
+};
+pub use crowd::{
+    dhaka_citizen_garment_palette, CitizenActivity, CitizenArchetype, CrowdManager, LivingCitizen,
+    CITIZEN_CAR_AVOID_RADIUS_M, CROWD_DESPAWN_RADIUS_M, TARGET_CROWD_COUNT,
 };
 pub use interact::{
     execute_interaction, find_nearest_interactable, InteractionOutcome, NearbyInteractable,

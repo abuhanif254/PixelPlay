@@ -23,10 +23,11 @@ use spielcade_physics::{
 use spielcade_world::{
     build_chunk_road_physics, build_chunk_road_visuals_for_biome, chunk_building_colliders,
     execute_interaction, find_nearest_interactable, BirdComp, CameraRigInput, ChunkCoord,
-    ChunkStreamer, ChunkStreamingDelta, CinemaCameraRig, DhakaDistrict, InstancedMeshRef,
-    MeshClass, OpenWorldEcs, PlayerMode, RoadGraph, RoadSurfaceKind, SignalPhase, TrafficManager,
-    TrafficSignalComp, Transform, VehicleComp, CHUNK_SIZE_M, ENTER_VEHICLE_RADIUS_M,
-    FOOTPATH_TOP_Y, ROAD_ASPHALT_Y, TARGET_TRAFFIC_COUNT,
+    ChunkStreamer, ChunkStreamingDelta, CinemaCameraRig, CrowdManager, DhakaDistrict,
+    InstancedMeshRef, MeshClass, OpenWorldEcs, PlayerMode, RoadGraph, RoadSurfaceKind,
+    SignalPhase, TrafficManager, TrafficSignalComp, Transform, VehicleComp, CHUNK_SIZE_M,
+    ENTER_VEHICLE_RADIUS_M, FOOTPATH_TOP_Y, ROAD_ASPHALT_Y, TARGET_CROWD_COUNT,
+    TARGET_TRAFFIC_COUNT,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -40,6 +41,7 @@ struct DhakaHorizonApp {
     chunk_streamer: ChunkStreamer,
     road_graph: RoadGraph,
     traffic: TrafficManager,
+    crowd: CrowdManager,
     physics: PhysicsWorld,
     player_rig: VehicleRig,
     character_rig: CharacterControllerRig,
@@ -57,6 +59,7 @@ struct DhakaHorizonApp {
     mat_parks: usize,
     mat_cockpit: usize,
     mat_vehicles: usize,
+    mat_citizens: usize,
     mat_foliage: usize,
     mat_nature_solid: usize,
     mat_mountain: usize,
@@ -128,6 +131,10 @@ struct DhakaHorizonApp {
     mesh_veh_bicycle: usize,
     mesh_veh_motorbike: usize,
     mesh_veh_microbus: usize,
+    mesh_citizen_urban: usize,
+    mesh_citizen_traditional: usize,
+    mesh_citizen_vendor: usize,
+    mesh_citizen_youth: usize,
     player_car_obj: usize,
     player_car_carbon_obj: usize,
     player_car_wing_obj: usize,
@@ -220,6 +227,10 @@ struct DhakaHorizonApp {
     veh_bicycle_batch: usize,
     veh_motorbike_batch: usize,
     veh_microbus_batch: usize,
+    citizen_urban_batch: usize,
+    citizen_traditional_batch: usize,
+    citizen_vendor_batch: usize,
+    citizen_youth_batch: usize,
     bird_batch: usize,
     bird_instances: Vec<InstanceRaw>,
     signal_instances: Vec<InstanceRaw>,
@@ -559,6 +570,15 @@ impl DhakaHorizonApp {
             [188, 192, 198, 255],
             [238, 92, 64, 255],
         );
+        let mat_citizens = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [0.6, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 17.0], // Mode 17.0: Zero-CPU GPU Citizen Walk/Idle + Selective 16-Color Clothing Tinting!
+            },
+            [218, 204, 192, 255],
+            [232, 218, 0, 255],
+        );
         let mat_foliage = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
@@ -680,6 +700,10 @@ impl DhakaHorizonApp {
         let mesh_veh_bicycle = renderer.upload_mesh(&build_grounded_box(0.34, 0.86, 0.93));
         let mesh_veh_motorbike = renderer.upload_mesh(&build_grounded_box(0.42, 0.78, 1.06));
         let mesh_veh_microbus = renderer.upload_mesh(&build_grounded_box(0.95, 1.05, 2.41));
+        let mesh_citizen_urban = renderer.upload_mesh(&build_grounded_box(0.24, 0.87, 0.16));
+        let mesh_citizen_traditional = renderer.upload_mesh(&build_grounded_box(0.24, 0.83, 0.18));
+        let mesh_citizen_vendor = renderer.upload_mesh(&build_grounded_box(0.25, 0.86, 0.17));
+        let mesh_citizen_youth = renderer.upload_mesh(&build_grounded_box(0.23, 0.84, 0.16));
 
         let park_ground_batch = renderer.add_instanced_batch(ground_m, mat_ground, 0.0, 0.96, 0.0, false, &[]);
         let urban_ground_batch = renderer.add_instanced_batch(ground_m, mat_urban_ground, 0.0, 0.96, 0.0, false, &[]);
@@ -734,6 +758,10 @@ impl DhakaHorizonApp {
         let veh_bicycle_batch = renderer.add_instanced_batch(mesh_veh_bicycle, mat_vehicles, 1.0, 1.0, 0.08, false, &[]);
         let veh_motorbike_batch = renderer.add_instanced_batch(mesh_veh_motorbike, mat_vehicles, 1.0, 1.0, 0.25, false, &[]);
         let veh_microbus_batch = renderer.add_instanced_batch(mesh_veh_microbus, mat_vehicles, 1.0, 1.0, 0.32, true, &[]);
+        let citizen_urban_batch = renderer.add_instanced_batch(mesh_citizen_urban, mat_citizens, 0.0, 0.88, 0.0, true, &[]);
+        let citizen_traditional_batch = renderer.add_instanced_batch(mesh_citizen_traditional, mat_citizens, 0.0, 0.86, 0.0, true, &[]);
+        let citizen_vendor_batch = renderer.add_instanced_batch(mesh_citizen_vendor, mat_citizens, 0.0, 0.90, 0.0, true, &[]);
+        let citizen_youth_batch = renderer.add_instanced_batch(mesh_citizen_youth, mat_citizens, 0.0, 0.88, 0.0, false, &[]);
         let bird_batch = renderer.add_instanced_batch(mesh_sky_bird, mat_sky_bird, 0.0, 0.88, 0.0, false, &[]);
 
         // 3. Boot `OpenWorldEcs` + `ChunkStreamer` around Chunk (0, 0) facing East (+X) straight toward
@@ -744,11 +772,14 @@ impl DhakaHorizonApp {
         let mut chunk_streamer = ChunkStreamer::new(world_seed);
         let mut road_graph = RoadGraph::new(world_seed);
         let mut traffic = TrafficManager::new(world_seed, TARGET_TRAFFIC_COUNT);
+        let mut crowd = CrowdManager::new(world_seed, TARGET_CROWD_COUNT);
         let mut physics = PhysicsWorld::new();
 
         let init_delta = chunk_streamer.update(spawn_pos, &mut world);
         Self::sync_ring0_physics_colliders(&mut physics, world_seed, &init_delta);
-        traffic.ensure_populated_with_heading(spawn_pos, (spawn_rot * Vec3::Z).normalize_or_zero(), &mut road_graph, true);
+        let spawn_fwd = (spawn_rot * Vec3::Z).normalize_or_zero();
+        traffic.ensure_populated_with_heading(spawn_pos, spawn_fwd, &mut road_graph, true);
+        crowd.ensure_populated_with_heading(spawn_pos, spawn_fwd, &mut road_graph, true);
 
         // 4. Spawn Player Supercar on the Chunk (0, 0) Gulshan Boulevard facing the Roadside Park & Clock Tower!
         let mut player_rig = VehicleRig::spawn(
@@ -974,6 +1005,7 @@ impl DhakaHorizonApp {
             chunk_streamer,
             road_graph,
             traffic,
+            crowd,
             physics,
             player_rig,
             character_rig,
@@ -989,6 +1021,7 @@ impl DhakaHorizonApp {
             mat_parks,
             mat_cockpit,
             mat_vehicles,
+            mat_citizens,
             mat_foliage,
             mat_nature_solid,
             mat_mountain,
@@ -1059,6 +1092,10 @@ impl DhakaHorizonApp {
             mesh_veh_bicycle,
             mesh_veh_motorbike,
             mesh_veh_microbus,
+            mesh_citizen_urban,
+            mesh_citizen_traditional,
+            mesh_citizen_vendor,
+            mesh_citizen_youth,
             player_car_obj,
             player_car_carbon_obj,
             player_car_wing_obj,
@@ -1151,6 +1188,10 @@ impl DhakaHorizonApp {
             veh_bicycle_batch,
             veh_motorbike_batch,
             veh_microbus_batch,
+            citizen_urban_batch,
+            citizen_traditional_batch,
+            citizen_vendor_batch,
+            citizen_youth_batch,
             bird_batch,
             bird_instances: Vec::with_capacity(180),
             signal_instances: Vec::with_capacity(16),
@@ -1499,6 +1540,43 @@ impl DhakaHorizonApp {
                     if d2 > shadow_r2 {
                         self.traffic_upload_buf
                             .push(InstanceRaw::from_matrix(v.model_matrix(), v.tint_emissive));
+                    }
+                }
+            }
+            self.renderer
+                .update_instanced_batch_with_shadow_count(batch, &self.traffic_upload_buf, total_shadows);
+        }
+    }
+
+    /// Uploads all 168 living Mode 17.0 Bangladeshi citizens across 4 GPU-instanced batches
+    /// (with crisp 40m CSM shadow partitioning -> ~30–40 nearby shadow casters, 4 draw calls total!).
+    fn upload_live_crowd_batches(&mut self, focus_pos: Vec3) {
+        let shadow_r2 = 40.0_f32 * 40.0_f32;
+        let groups: [(usize, MeshClass); 4] = [
+            (self.citizen_urban_batch, MeshClass::CitizenUrbanWalker),
+            (self.citizen_traditional_batch, MeshClass::CitizenTraditionalLocal),
+            (self.citizen_vendor_batch, MeshClass::CitizenMarketVendor),
+            (self.citizen_youth_batch, MeshClass::CitizenFieldYouth),
+        ];
+
+        for (batch, class) in groups {
+            self.traffic_upload_buf.clear();
+            for c in &self.crowd.citizens {
+                if c.mesh_class() == class {
+                    let d2 = (c.pos.x - focus_pos.x).powi(2) + (c.pos.z - focus_pos.z).powi(2);
+                    if d2 <= shadow_r2 {
+                        self.traffic_upload_buf
+                            .push(InstanceRaw::from_matrix(c.model_matrix(), c.tint_emissive()));
+                    }
+                }
+            }
+            let total_shadows = self.traffic_upload_buf.len() as u32;
+            for c in &self.crowd.citizens {
+                if c.mesh_class() == class {
+                    let d2 = (c.pos.x - focus_pos.x).powi(2) + (c.pos.z - focus_pos.z).powi(2);
+                    if d2 > shadow_r2 {
+                        self.traffic_upload_buf
+                            .push(InstanceRaw::from_matrix(c.model_matrix(), c.tint_emissive()));
                     }
                 }
             }
@@ -1874,6 +1952,13 @@ impl DhakaHorizonApp {
             active_focus_pos,
             focus_fwd,
         );
+        self.crowd.tick_with_heading(
+            dt,
+            &mut self.road_graph,
+            car_pos,
+            active_focus_pos,
+            focus_fwd,
+        );
         if let Some((push_n, pen, _kind)) = self.traffic.check_player_bump(car_pos, 1.55) {
             self.player_rig
                 .apply_impulse(&mut self.physics, push_n * (3400.0 + pen * 1600.0));
@@ -2090,8 +2175,9 @@ impl DhakaHorizonApp {
         let fwd = (car_rot * Vec3::Z).normalize_or_zero();
         self.renderer.set_car_shadow(car_pos, fwd.x.atan2(fwd.z));
 
-        // Upload live traffic, circling sky birds, and live Red/Yellow/Green Traffic Signal states ONCE per frame!
+        // Upload live traffic, living Mode 17.0 citizens, circling sky birds, and live Traffic Signal states ONCE per frame!
         self.upload_live_traffic_batches(active_focus_pos);
+        self.upload_live_crowd_batches(active_focus_pos);
 
         self.bird_instances.clear();
         for (_e, (xf, mesh, _bird)) in self.world.ecs.query::<(&Transform, &InstancedMeshRef, &BirdComp)>().iter() {
@@ -2290,6 +2376,7 @@ impl DhakaHorizonApp {
             let _ = js_sys::Reflect::set(&obj, &"staminaPct".into(), &JsValue::from(self.world.player.stamina.round() as u32));
             let _ = js_sys::Reflect::set(&obj, &"interactionCount".into(), &JsValue::from(self.interactions_done));
             let _ = js_sys::Reflect::set(&obj, &"activeTraffic".into(), &JsValue::from(self.traffic.active_count() as u32));
+            let _ = js_sys::Reflect::set(&obj, &"activeCitizens".into(), &JsValue::from(self.crowd.active_count() as u32));
             let _ = js_sys::Reflect::set(&obj, &"waitingTraffic".into(), &JsValue::from(self.traffic.waiting_at_signal_count() as u32));
             let _ = js_sys::Reflect::set(&obj, &"wantedStars".into(), &JsValue::from(self.world.player.wanted.stars as u32));
             let _ = js_sys::Reflect::set(&obj, &"radioStation".into(), &JsValue::from_str(self.world.player.radio.display_name()));
@@ -2341,6 +2428,9 @@ impl DhakaHorizonApp {
             }
             "dhaka_vehicles" => {
                 let _ = self.renderer.upload_material_texture(self.mat_vehicles, slot, w, h, rgba);
+            }
+            "dhaka_citizens" => {
+                let _ = self.renderer.upload_material_texture(self.mat_citizens, slot, w, h, rgba);
             }
             "concrete_gantry" => {
                 let _ = self.renderer.upload_material_texture(self.mat_footpath, slot, w, h, rgba);
@@ -2439,6 +2529,11 @@ impl DhakaHorizonApp {
                 "Vehicle_Bicycle" => Some(self.mesh_veh_bicycle),
                 "Vehicle_Motorbike" => Some(self.mesh_veh_motorbike),
                 "Vehicle_Microbus" => Some(self.mesh_veh_microbus),
+                // World Expansion W5 Living Bangladeshi Citizens (`dhaka_citizens.glb`)
+                "Citizen_Urban_Walker" => Some(self.mesh_citizen_urban),
+                "Citizen_Traditional_Local" => Some(self.mesh_citizen_traditional),
+                "Citizen_Market_Vendor" => Some(self.mesh_citizen_vendor),
+                "Citizen_Field_Youth" => Some(self.mesh_citizen_youth),
                 _ => None,
             };
             let Some(slot) = target_slot else {
@@ -2467,17 +2562,15 @@ impl DhakaHorizonApp {
         self.chunk_streamer.reset(new_seed, &mut self.world);
         self.road_graph.clear(new_seed);
         self.traffic.reset(new_seed);
+        self.crowd.reset(new_seed);
 
         let spawn_pos = ChunkCoord::new(0, 0).world_center() + Vec3::new(-4.0, 0.30, -3.2);
         let spawn_rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let delta = self.chunk_streamer.update(spawn_pos, &mut self.world);
         Self::sync_ring0_physics_colliders(&mut self.physics, new_seed, &delta);
-        self.traffic.ensure_populated_with_heading(
-            spawn_pos,
-            (spawn_rot * Vec3::Z).normalize_or_zero(),
-            &mut self.road_graph,
-            true,
-        );
+        let spawn_fwd = (spawn_rot * Vec3::Z).normalize_or_zero();
+        self.traffic.ensure_populated_with_heading(spawn_pos, spawn_fwd, &mut self.road_graph, true);
+        self.crowd.ensure_populated_with_heading(spawn_pos, spawn_fwd, &mut self.road_graph, true);
         self.player_rig.reset(&mut self.physics, spawn_pos, spawn_rot);
         let fwd = (spawn_rot * Vec3::Z).normalize_or_zero();
         let reset_eye = spawn_pos - fwd * 7.2 + Vec3::Y * 2.45;

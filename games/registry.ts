@@ -93,7 +93,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "3.13.0",
+      "wasmVersion": "3.14.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -125,6 +125,16 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
       ],
       "changelog": [
+        {
+          "version": "3.14.0",
+          "date": "2026-12-06",
+          "notes": [
+            "World Expansion Milestone W5 — Living Random People & Biome Crowds (168 Animated Bangladeshi Citizens Across Footpaths, Crosswalks, Markets, Villages, Fields & Beaches!).",
+            "Sculpted & EEVEE-audited `dhaka_citizens.glb` (`284.9 KB`, 0 glTF warnings) + 1024px PBR atlas in Blender 5.3 featuring 4 authentic Bangladeshi archetypes: `Citizen_Urban_Walker` (collared shirt, trousers & leather satchel), `Citizen_Traditional_Local` (flowing Jamdani silk Sari w/ golden Zari hem, diagonal pallu & hair bun), `Citizen_Market_Vendor` (long Khadi Panjabi, checkered plaid Lungi & shoulder Gamcha), and `Citizen_Field_Youth` (sport tee, denim & backpack).",
+            "Engineered `Mode 17.0` Zero-CPU GPU Procedural Citizen Walk, Arm Counter-Swing & Idle Breathing in `pbr_shader.wgsl` with Selective UV-Row Clothing Tinting across 16 authentic Bangladeshi garment colors (zero skin tinting, un-tinted Gold Zari & Gamcha) rendering 168 live citizens in just 4 GPU-instanced draw calls.",
+            "Built `CrowdManager` (`spielcade-world::crowd`) driving 168 forward-biased citizens strolling raised Dhaka footpaths, crossing zebra crosswalks, browsing Haat Markets & Pan stalls, walking rural villages & green fields, strolling golden Bay Sea beaches, and politely sidestepping oncoming cars."
+          ]
+        },
         {
           "version": "3.13.0",
           "date": "2026-12-06",

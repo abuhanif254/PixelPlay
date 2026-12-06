@@ -124,13 +124,15 @@ struct VertexOutput {
 const PI: f32 = 3.14159265359;
 
 /// Zero-CPU-cost GPU vertex animation for foliage wind sway (modes 9.0, 14.0),
-/// fluttering roadside banners (mode 11.0), and wing-flapping sky birds (mode 15.0)!
+/// fluttering roadside banners (mode 11.0), wing-flapping sky birds (mode 15.0),
+/// and living walking/idle Dhaka citizens (mode 17.0)!
 fn apply_wind_sway(
     world_pos: vec3<f32>,
     local_pos: vec3<f32>,
     uv_y: f32,
     inst_alpha: f32,
     model_up: vec3<f32>,
+    model_fwd: vec3<f32>,
 ) -> vec3<f32> {
     let mode = mat.emissive_flags.w;
     let t = frame.accent_color.w;
@@ -147,6 +149,40 @@ fn apply_wind_sway(
         let body_bob = -sin(cycle) * 0.042 * glide_env * (1.0 - smoothstep(0.0, 0.14, wing_span));
         let up_dir = normalize(model_up + vec3<f32>(0.0, 0.0001, 0.0));
         return world_pos + up_dir * (flap_y + body_bob);
+    }
+
+    // Mode 17.0: Zero-CPU GPU Procedural Citizen Walk Stride, Arm Counter-Swing & Idle Breathing!
+    // inst_alpha >= 1.0 => Walking (`phase_seed = fract(inst_alpha)`), < 1.0 => Idle / Chatting / Vending!
+    if (mode > 16.5 && mode < 17.5) {
+        let walking = step(1.0, inst_alpha);
+        let seed = fract(inst_alpha);
+        let walk_freq = 6.4 + fract(seed * 7.13) * 1.4;
+        let cycle = t * walk_freq + seed * 6.28318;
+        let side = select(-1.0, 1.0, local_pos.x >= 0.0);
+        let center_fade = smoothstep(0.025, 0.095, abs(local_pos.x));
+
+        // 1. Alternating Leg Stride & Foot Lift (feet at y=0 swing cleanly; hips at y=0.84 stay anchored!)
+        let leg_w = clamp((0.84 - local_pos.y) / 0.84, 0.0, 1.0);
+        let leg_swing = sin(cycle) * side * center_fade * leg_w * 0.27 * walking;
+        let foot_lift = max(0.0, cos(cycle) * side) * center_fade * leg_w * 0.055 * walking;
+
+        // 2. Counter-Swinging Arms (|x| > 0.145, y in [0.68..1.40]) + subtle idle conversational gesture
+        let arm_mask = smoothstep(0.145, 0.185, abs(local_pos.x))
+            * smoothstep(0.68, 0.80, local_pos.y)
+            * (1.0 - smoothstep(1.34, 1.44, local_pos.y));
+        let arm_w = clamp((1.38 - local_pos.y) / 0.64, 0.0, 1.0);
+        let arm_walk_z = -sin(cycle) * side * arm_w * arm_mask * 0.24 * walking;
+        let arm_idle_z = sin(t * 2.2 + seed * 12.56 + side) * arm_w * arm_mask * 0.026 * (1.0 - walking);
+
+        // 3. Natural Walking Bounce & Calm Idle Breathing
+        let walk_bob = abs(sin(cycle)) * 0.032 * walking * smoothstep(0.55, 0.90, local_pos.y);
+        let idle_breath = sin(t * 2.0 + seed * 6.28318) * 0.012 * (1.0 - walking) * smoothstep(0.92, 1.48, local_pos.y);
+
+        let dz = leg_swing + arm_walk_z + arm_idle_z;
+        let dy = foot_lift + walk_bob + idle_breath;
+        let up_dir = normalize(model_up + vec3<f32>(0.0, 0.0001, 0.0));
+        let fwd_dir = normalize(model_fwd + vec3<f32>(0.0, 0.0, 0.0001));
+        return world_pos + fwd_dir * dz + up_dir * dy;
     }
 
     let wind = frame.wind_env.xy;
@@ -178,7 +214,8 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let raw_world = obj.model * vec4<f32>(in.position, 1.0);
     let model_up = (obj.model * vec4<f32>(0.0, 1.0, 0.0, 0.0)).xyz;
-    let swayed = apply_wind_sway(raw_world.xyz, in.position, in.uv.y, obj.base_color.a, model_up);
+    let model_fwd = (obj.model * vec4<f32>(0.0, 0.0, 1.0, 0.0)).xyz;
+    let swayed = apply_wind_sway(raw_world.xyz, in.position, in.uv.y, obj.base_color.a, model_up, model_fwd);
     let world_position = vec4<f32>(swayed, 1.0);
     out.world_pos = world_position.xyz;
     out.world_normal = normalize((obj.model * vec4<f32>(in.normal, 0.0)).xyz);
@@ -198,7 +235,8 @@ fn vs_instanced(in: VertexInput, inst: InstanceInput) -> VertexOutput {
     let inst_model = mat4x4<f32>(inst.m0, inst.m1, inst.m2, inst.m3);
     let raw_world = inst_model * vec4<f32>(in.position, 1.0);
     let model_up = (inst_model * vec4<f32>(0.0, 1.0, 0.0, 0.0)).xyz;
-    let swayed = apply_wind_sway(raw_world.xyz, in.position, in.uv.y, inst.tint_emissive.a, model_up);
+    let model_fwd = (inst_model * vec4<f32>(0.0, 0.0, 1.0, 0.0)).xyz;
+    let swayed = apply_wind_sway(raw_world.xyz, in.position, in.uv.y, inst.tint_emissive.a, model_up, model_fwd);
     let world_position = vec4<f32>(swayed, 1.0);
     out.world_pos = world_position.xyz;
     out.world_normal = normalize((inst_model * vec4<f32>(in.normal, 0.0)).xyz);
@@ -749,6 +787,34 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         metallic = 0.02;
         roughness = mix(0.075, 0.68, foam);
         clearcoat = mix(0.95, 0.10, foam);
+        emissive = vec3<f32>(0.0);
+    }
+
+    // Mode 17.0: Living Bangladeshi Citizens — Selective UV-Row Clothing Tinting (16 Colors, Zero Skin Tinting!)
+    // glTF top-down UV rows: [0.75..1.00]=Skin/Hair/Shoes/Bag, [0.50..0.75]=Tintable Upper Shirt/Sari/Panjabi,
+    //                        [0.25..0.50]=Un-tinted Gold Zari & Crimson Gamcha, [0.00..0.25]=Lower Trousers/Lungi!
+    if (mode > 16.5 && mode < 17.5) {
+        let base_lin = srgb_to_linear(albedo_sample.rgb);
+        let seed = fract(in.inst_tint.a);
+        let v_uv = in.uv.y;
+        if (v_uv >= 0.75) {
+            // Natural subtle South Asian skin-tone & leather variance without ever turning skin blue/green!
+            let skin_var = 0.90 + fract(seed * 13.73) * 0.20;
+            albedo = base_lin * skin_var;
+        } else if (v_uv >= 0.50) {
+            // 100% per-instance 16-color Bangladeshi garment palette (Shirts, Jamdani Saris, Panjabis, Tees!)
+            albedo = base_lin * in.inst_tint.rgb;
+        } else if (v_uv >= 0.25) {
+            // Preserve authentic golden Zari border & vivid red-white-green Gamcha un-tinted!
+            albedo = base_lin;
+        } else {
+            // Subtle 28% complementary trouser/denim/lungi tint variation
+            let lower_tint = mix(vec3<f32>(1.0), in.inst_tint.rgb * 0.72 + vec3<f32>(0.32), 0.28);
+            albedo = base_lin * lower_tint;
+        }
+        metallic = clamp(orm_sample.b * 0.6, 0.0, 0.45);
+        roughness = clamp(orm_sample.g, 0.58, 0.94);
+        clearcoat = 0.0;
         emissive = vec3<f32>(0.0);
     }
 

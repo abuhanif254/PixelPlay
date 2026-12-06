@@ -24,7 +24,7 @@ const require = createRequire(import.meta.url);
 const sharp = require(path.join(repoRoot, 'apps', 'web', 'node_modules', 'sharp'));
 
 function parseArgs(argv) {
-  const args = { slug: 'cyber-canyon-drift', version: '3.13.0' };
+  const args = { slug: 'cyber-canyon-drift', version: '3.14.0' };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--version') args.version = argv[++i];
     else if (argv[i] === '--slug') args.slug = argv[++i];
@@ -62,6 +62,7 @@ async function main() {
     { name: 'dhaka_vehicles', slots: ['albedo', 'orm', 'emissive'] },
     { name: 'dhaka_nature_hd', slots: ['albedo', 'orm', 'emissive'] },
     { name: 'dhaka_world_buildings', slots: ['albedo', 'orm', 'emissive'] },
+    { name: 'dhaka_citizens', slots: ['albedo', 'orm', 'emissive'] },
   ];
 
   const materials = [];
@@ -160,6 +161,11 @@ async function main() {
       name: 'dhaka_world_buildings',
       file: 'dhaka_world_buildings.glb',
       src: path.join(repoRoot, 'assets-raw', 'dhaka-horizon', 'models', 'dhaka_world_buildings.glb'),
+    },
+    {
+      name: 'dhaka_citizens',
+      file: 'dhaka_citizens.glb',
+      src: path.join(repoRoot, 'assets-raw', 'dhaka-horizon', 'models', 'dhaka_citizens.glb'),
     },
   ];
 

@@ -176,11 +176,15 @@ pub enum MeshClass {
     VehicleBicycle = 37,
     VehicleMotorbike = 38,
     VehicleMicrobus = 39,
-    // Characters & Wildlife (VAT GPU-Animated)
+    // Characters & Wildlife (GPU-Animated)
     CharacterPlayer = 40,
     NpcAdult = 41,
     NpcKid = 42,
     SkyBird = 43,
+    CitizenUrbanWalker = 53,
+    CitizenTraditionalLocal = 54,
+    CitizenMarketVendor = 55,
+    CitizenFieldYouth = 56,
 }
 
 /// GPU Hardware Instancing descriptor attached to every renderable world entity.

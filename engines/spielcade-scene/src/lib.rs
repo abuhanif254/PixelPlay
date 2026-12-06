@@ -459,4 +459,35 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn real_baked_dhaka_citizens_glb_decodes_all_4_archetypes_and_colliders() {
+        let cit_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets-raw/dhaka-horizon/models/dhaka_citizens.glb");
+        if !cit_path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(&cit_path).expect("read dhaka_citizens.glb");
+        let scene = load_glb_scene(&bytes).expect("dhaka_citizens.glb must decode cleanly");
+
+        for expected_node in [
+            "Citizen_Urban_Walker",
+            "Citizen_Traditional_Local",
+            "Citizen_Market_Vendor",
+            "Citizen_Field_Youth",
+        ] {
+            let mesh = scene
+                .mesh_by_node_name(expected_node)
+                .unwrap_or_else(|| panic!("dhaka_citizens.glb missing node {expected_node}"));
+            assert!(
+                !mesh.primitives.is_empty() && !mesh.primitives[0].vertices.is_empty(),
+                "Node {expected_node} must contain triangulated mesh geometry"
+            );
+            let col_name = format!("{expected_node}_COL");
+            assert!(
+                scene.colliders.iter().any(|c| c.name == col_name),
+                "dhaka_citizens.glb missing collider {col_name}"
+            );
+        }
+    }
 }
