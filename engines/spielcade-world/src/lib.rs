@@ -21,7 +21,10 @@ pub use components::{
     MeshClass, NpcBehaviorState, NpcComp, NpcRole, PoliceComp, PoliceState, SignalPhase,
     TrafficSignalComp, Transform, VehicleComp, VehicleKind, Velocity, CHUNK_SIZE_M,
 };
-pub use player::{PlayerMode, PlayerProfile, RadioStation, WantedState};
+pub use player::{
+    PlayerMode, PlayerProfile, RadioStation, WantedState, ENTER_ANIM_DURATION_SEC,
+    ENTER_VEHICLE_RADIUS_M, EXIT_ANIM_DURATION_SEC, MAX_EXIT_SPEED_KMH,
+};
 pub use road_geometry::{
     build_chunk_road_physics, build_chunk_road_visuals, ChunkRoadPhysicsMesh, ChunkRoadVisuals,
     RoadSurfaceKind, RoadVisualInstance, CURB_BEVEL_W, FOOTPATH_TOP_Y, MARKING_DECAL_Y,

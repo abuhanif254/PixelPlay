@@ -139,6 +139,8 @@ export interface TelemetryFrame {
   intersectionKind?: string;
   roadLanes?: number;
   playerMode?: string;
+  engineRunning?: boolean;
+  contextPrompt?: string;
   wantedStars?: number;
   radioStation?: string;
   weather?: string;

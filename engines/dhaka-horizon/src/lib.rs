@@ -21,7 +21,7 @@ use spielcade_world::{
     build_chunk_road_physics, build_chunk_road_visuals, chunk_building_colliders, BirdComp,
     ChunkCoord, ChunkStreamer, ChunkStreamingDelta, DhakaDistrict, InstancedMeshRef, MeshClass,
     OpenWorldEcs, PlayerMode, RoadGraph, RoadSurfaceKind, Transform, VehicleComp, CHUNK_SIZE_M,
-    FOOTPATH_TOP_Y, ROAD_ASPHALT_Y,
+    ENTER_VEHICLE_RADIUS_M, FOOTPATH_TOP_Y, ROAD_ASPHALT_Y,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -96,11 +96,22 @@ struct DhakaHorizonApp {
     player_wheel_obj: usize,
     player_driver_obj: usize,
     player_hands_obj: usize,
+    player_on_foot_obj: usize,
     player_car_glass_obj: usize,
     player_tire_batch: usize,
     player_rim_batch: usize,
     camera_mode: u8,
     wheel_visual_steer_rad: f32,
+    car_engine_running: bool,
+    on_foot_pos: Vec3,
+    on_foot_yaw: f32,
+    on_foot_cam_yaw: f32,
+    on_foot_walk_phase: f32,
+    trans_start_pos: Vec3,
+    trans_target_pos: Vec3,
+    trans_target_yaw: f32,
+    hint_msg: &'static str,
+    hint_timer: f32,
     nitro_pct: f32,
     exploration_score: f32,
     wing_pitch_rad: f32,
@@ -303,6 +314,23 @@ fn build_unit_marking_quad() -> MeshData {
 fn build_grounded_box(hx: f32, hy: f32, hz: f32) -> MeshData {
     let mut m = MeshData::default();
     m.push_transformed(&build_monolith_box(hx, hy, hz), Mat4::from_translation(Vec3::new(0.0, hy, 0.0)));
+    m
+}
+
+/// Clean proportioned standing Dhaka protagonist silhouette (`y in [0.0, 1.76m]`) ready for Day 13 Blender hot-swap!
+fn build_standing_protagonist_mesh() -> MeshData {
+    let mut m = MeshData::default();
+    // Legs (left + right trousers)
+    m.push_transformed(&build_monolith_box(0.095, 0.42, 0.10), Mat4::from_translation(Vec3::new(-0.12, 0.42, 0.0)));
+    m.push_transformed(&build_monolith_box(0.095, 0.42, 0.10), Mat4::from_translation(Vec3::new(0.12, 0.42, 0.0)));
+    // Torso (bomber jacket)
+    m.push_transformed(&build_monolith_box(0.22, 0.29, 0.13), Mat4::from_translation(Vec3::new(0.0, 1.13, 0.0)));
+    // Arms (left + right)
+    m.push_transformed(&build_monolith_box(0.075, 0.26, 0.08), Mat4::from_translation(Vec3::new(-0.29, 1.09, 0.0)));
+    m.push_transformed(&build_monolith_box(0.075, 0.26, 0.08), Mat4::from_translation(Vec3::new(0.29, 1.09, 0.0)));
+    // Neck + Head
+    m.push_transformed(&build_cylinder(0.055, 0.09, 8, false), Mat4::from_translation(Vec3::new(0.0, 1.46, 0.0)));
+    m.push_transformed(&build_cylinder(0.115, 0.23, 10, false), Mat4::from_translation(Vec3::new(0.0, 1.62, 0.0)));
     m
 }
 
@@ -632,6 +660,18 @@ impl DhakaHorizonApp {
             1.0,
             0.0,
         );
+        // Standing On-Foot Dhaka Protagonist (hidden while driving; revealed smoothly on Exit Vehicle!)
+        let mesh_on_foot = renderer.upload_mesh(&build_standing_protagonist_mesh());
+        let player_on_foot_obj = renderer.add_object_with_material(
+            mesh_on_foot,
+            0,
+            Mat4::from_translation(car_pos),
+            [0.14, 0.26, 0.40, 0.0],
+            0.05,
+            0.76,
+            0.0,
+        );
+        renderer.set_object_visible(player_on_foot_obj, false);
         // Crystal-clear Alpha-Blended Fresnel laminated cabin glass canopy revealing cockpit & driver!
         let player_car_glass_obj = renderer.add_glass_object(
             mesh_car_glass,
@@ -722,11 +762,22 @@ impl DhakaHorizonApp {
             player_wheel_obj,
             player_driver_obj,
             player_hands_obj,
+            player_on_foot_obj,
             player_car_glass_obj,
             player_tire_batch,
             player_rim_batch,
             camera_mode: 0,
             wheel_visual_steer_rad: 0.0,
+            car_engine_running: true,
+            on_foot_pos: car_pos,
+            on_foot_yaw: std::f32::consts::FRAC_PI_2,
+            on_foot_cam_yaw: std::f32::consts::FRAC_PI_2,
+            on_foot_walk_phase: 0.0,
+            trans_start_pos: car_pos,
+            trans_target_pos: car_pos,
+            trans_target_yaw: std::f32::consts::FRAC_PI_2,
+            hint_msg: "",
+            hint_timer: 0.0,
             nitro_pct: 100.0,
             exploration_score: 0.0,
             wing_pitch_rad: 0.0,
@@ -973,19 +1024,100 @@ impl DhakaHorizonApp {
     }
 
     fn tick(&mut self, dt: f32) {
-        // Handle open-world toggle keys (Ignition `I`, Radio `Tab`/`N`, Camera `C`, Lighting `L`)
-        if self.input.take_just_pressed(InputState::KEY_IGNITION) {
-            if let PlayerMode::Driving { vehicle, engine_running } = self.world.player.mode {
-                let next_on = !engine_running;
-                self.world.player.mode = PlayerMode::Driving {
-                    vehicle,
-                    engine_running: next_on,
-                };
-                if let Ok(mut vc) = self.world.ecs.get::<&mut VehicleComp>(vehicle) {
-                    vc.engine_running = next_on;
-                }
+        if self.hint_timer > 0.0 {
+            self.hint_timer = (self.hint_timer - dt).max(0.0);
+            if self.hint_timer <= 0.0 {
+                self.hint_msg = "";
             }
         }
+
+        let (car_pos_pre, car_rot_pre) = self.player_rig.current_pose(&self.physics);
+
+        // 1. Engine Ignition Toggle (`I`) — silences engine, cuts headlights & holds parking brake!
+        if self.input.take_just_pressed(InputState::KEY_IGNITION) {
+            if let Some(next_on) = self.world.player.toggle_ignition() {
+                self.car_engine_running = next_on;
+                if let Ok(mut vc) = self.world.ecs.get::<&mut VehicleComp>(self.player_car_entity) {
+                    vc.engine_running = next_on;
+                }
+                self.hint_msg = if next_on { "ENGINE STARTED" } else { "ENGINE SHUT OFF — PRESS I TO START" };
+                self.hint_timer = 1.8;
+            }
+        }
+
+        // 2. Enter / Exit Vehicle (`F` or `E`) — Full 4-State Machine (`Driving <-> Exiting <-> OnFoot <-> Entering`)!
+        let pressed_vehicle_toggle =
+            self.input.take_just_pressed(InputState::KEY_EXIT_ENTER)
+                || self.input.take_just_pressed(InputState::KEY_ACTION);
+        if pressed_vehicle_toggle {
+            match self.world.player.mode {
+                PlayerMode::Driving { .. } => {
+                    let speed_kmh = self.player_rig.telemetry.speed_kmh;
+                    match self.world.player.try_begin_exit(speed_kmh) {
+                        Ok(_veh) => {
+                            let (safe_pos, safe_yaw) = self.physics.find_safe_vehicle_exit(
+                                car_pos_pre,
+                                car_rot_pre,
+                                self.player_rig.body,
+                            );
+                            self.trans_start_pos = car_pos_pre + car_rot_pre * Vec3::new(-0.55, 0.25, -0.15);
+                            self.trans_target_pos = safe_pos;
+                            self.trans_target_yaw = safe_yaw;
+                            self.on_foot_pos = self.trans_start_pos;
+                            self.on_foot_yaw = safe_yaw;
+                            self.on_foot_cam_yaw = safe_yaw;
+                            if self.camera_mode == 2 {
+                                // Smoothly pop out of 1st-person cockpit view when stepping onto footpath!
+                                self.camera_mode = 0;
+                            }
+                            if let Ok(mut vc) = self.world.ecs.get::<&mut VehicleComp>(self.player_car_entity) {
+                                vc.occupied_by_player = false;
+                            }
+                            self.hint_msg = "STEPPING OUT ONTO DHAKA FOOTPATH";
+                            self.hint_timer = 1.4;
+                        }
+                        Err(msg) => {
+                            self.hint_msg = msg;
+                            self.hint_timer = 2.0;
+                        }
+                    }
+                }
+                PlayerMode::OnFoot => {
+                    let dist = Vec3::new(
+                        self.on_foot_pos.x - car_pos_pre.x,
+                        0.0,
+                        self.on_foot_pos.z - car_pos_pre.z,
+                    )
+                    .length();
+                    if self.world.player.try_begin_enter(self.player_car_entity, dist) {
+                        self.trans_start_pos = self.on_foot_pos;
+                        self.trans_target_pos = car_pos_pre + car_rot_pre * Vec3::new(-0.45, 0.25, -0.15);
+                        self.hint_msg = "ENTERING VX-09 SUPERCAR";
+                        self.hint_timer = 1.2;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Advance smooth Entering / Exiting animations
+        if let Some(reached) = self.world.player.tick_mode_transition(dt) {
+            match reached {
+                PlayerMode::OnFoot => {
+                    self.on_foot_pos = self.trans_target_pos;
+                    self.on_foot_yaw = self.trans_target_yaw;
+                }
+                PlayerMode::Driving { engine_running, .. } => {
+                    self.car_engine_running = engine_running;
+                    if let Ok(mut vc) = self.world.ecs.get::<&mut VehicleComp>(self.player_car_entity) {
+                        vc.occupied_by_player = true;
+                        vc.engine_running = engine_running;
+                    }
+                }
+                _ => {}
+            }
+        }
+
         if self.input.take_just_pressed(InputState::KEY_RADIO_NEXT) {
             self.world.player.radio = self.world.player.radio.next();
         }
@@ -1009,40 +1141,106 @@ impl DhakaHorizonApp {
             self.world.clock.night_lights_factor(),
         ));
 
-        let engine_on = matches!(self.world.player.mode, PlayerMode::Driving { engine_running: true, .. });
-        let wants_boost = engine_on && self.input.is_down(InputState::KEY_BOOST) && self.nitro_pct > 2.0;
+        let is_driving_input = self.world.player.mode.is_in_vehicle();
+        let engine_on = self.world.player.is_engine_running();
+        let wants_boost = is_driving_input && engine_on && self.input.is_down(InputState::KEY_BOOST) && self.nitro_pct > 2.0;
         if wants_boost {
             self.nitro_pct = (self.nitro_pct - dt * 24.0).max(0.0);
         } else {
-            let drift_bonus = if self.player_rig.telemetry.is_drifting { 14.0 } else { 5.5 };
+            let drift_bonus = if is_driving_input && self.player_rig.telemetry.is_drifting { 14.0 } else { 5.5 };
             self.nitro_pct = (self.nitro_pct + dt * drift_bonus).min(100.0);
         }
 
+        // Only forward driving inputs to the car when the player is seated inside with engine ON!
+        let parked_input = InputState::default();
+        let car_input = if is_driving_input && engine_on {
+            &self.input
+        } else {
+            &parked_input
+        };
+        let hold_park_brake = !is_driving_input || (!engine_on && self.player_rig.telemetry.speed_kmh < 6.0);
         for _ in 0..2 {
             self.player_rig.apply_forces(
                 &mut self.physics,
-                &self.input,
+                car_input,
                 wants_boost,
-                !engine_on,
+                hold_park_brake,
                 PHYSICS_FIXED_DT,
             );
             self.physics.step_substep();
         }
 
         let (car_pos, car_rot) = self.player_rig.current_pose(&self.physics);
-        let moved_m = (car_pos - self.last_car_pos).length().min(12.0);
-        self.last_car_pos = car_pos;
-        if moved_m > 0.01 {
-            let drift_mult = if self.player_rig.telemetry.is_drifting { 2.0 } else { 1.0 };
-            self.exploration_score += moved_m * 1.4 * drift_mult;
-        }
         if let Ok(mut xf) = self.world.ecs.get::<&mut Transform>(self.player_car_entity) {
             xf.pos = car_pos;
             xf.rot = car_rot;
         }
 
-        // O(1) Chunk Streaming Check — triggers Ring-0 physics & GPU instance sync only on 128m border crossings!
-        let delta = self.chunk_streamer.update(car_pos, &mut self.world);
+        // 3. On-Foot Movement & Smooth Door Transitions (zero wall clipping + Rapier3D footpath grounding!)
+        match self.world.player.mode {
+            PlayerMode::ExitingVehicle { progress, .. } => {
+                let s = progress * progress * (3.0 - 2.0 * progress);
+                self.on_foot_pos = self.trans_start_pos.lerp(self.trans_target_pos, s);
+                self.on_foot_yaw = self.trans_target_yaw;
+            }
+            PlayerMode::EnteringVehicle { progress, .. } => {
+                let s = progress * progress * (3.0 - 2.0 * progress);
+                let target_door = car_pos + car_rot * Vec3::new(-0.45, 0.25, -0.15);
+                self.on_foot_pos = self.trans_start_pos.lerp(target_door, s);
+            }
+            PlayerMode::OnFoot => {
+                // Orbit camera yaw with Q / G keys
+                let orbit_delta = (if self.input.is_down(InputState::KEY_ORBIT_RIGHT) { 1.0 } else { 0.0 })
+                    - (if self.input.is_down(InputState::KEY_ORBIT_LEFT) { 1.0 } else { 0.0 });
+                self.on_foot_cam_yaw += orbit_delta * dt * 2.1;
+
+                let move_fwd = self.input.throttle();
+                let move_right = self.input.steer();
+                let cam_fwd = Vec3::new(self.on_foot_cam_yaw.sin(), 0.0, self.on_foot_cam_yaw.cos());
+                let cam_right = Vec3::new(-cam_fwd.z, 0.0, cam_fwd.x);
+                let wish = cam_fwd * move_fwd + cam_right * move_right;
+                if wish.length_squared() > 0.01 {
+                    let dir = wish.normalize();
+                    let speed = if self.input.is_down(InputState::KEY_BOOST) { 6.2 } else { 3.1 };
+                    let next_xz = self.on_foot_pos + dir * (speed * dt);
+                    // Probe static building walls + parked car body so walking never clips solid obstacles!
+                    let clear_wall = self.physics.is_segment_clear_of_walls(
+                        self.on_foot_pos,
+                        next_xz,
+                        0.45,
+                        Some(self.player_rig.body),
+                    );
+                    let dist_to_car_center = Vec3::new(next_xz.x - car_pos.x, 0.0, next_xz.z - car_pos.z).length();
+                    if clear_wall && dist_to_car_center > 1.55 {
+                        let gy = self.physics.sample_ground_height(next_xz, Some(self.player_rig.body));
+                        self.on_foot_pos = Vec3::new(next_xz.x, gy, next_xz.z);
+                        self.on_foot_walk_phase = (self.on_foot_walk_phase + dt * speed * 2.4) % std::f32::consts::TAU;
+                    }
+                    let target_yaw = dir.x.atan2(dir.z);
+                    let diff = (target_yaw - self.on_foot_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                        - std::f32::consts::PI;
+                    self.on_foot_yaw += diff * (dt * 11.0).min(1.0);
+                }
+            }
+            _ => {
+                self.on_foot_pos = car_pos;
+            }
+        }
+
+        let active_focus_pos = if self.world.player.mode.is_in_vehicle() {
+            car_pos
+        } else {
+            self.on_foot_pos
+        };
+        let moved_m = (active_focus_pos - self.last_car_pos).length().min(12.0);
+        self.last_car_pos = active_focus_pos;
+        if moved_m > 0.01 {
+            let drift_mult = if is_driving_input && self.player_rig.telemetry.is_drifting { 2.0 } else { 1.0 };
+            self.exploration_score += moved_m * 1.4 * drift_mult;
+        }
+
+        // O(1) Chunk Streaming Check follows active player position (driving OR walking on foot!)
+        let delta = self.chunk_streamer.update(active_focus_pos, &mut self.world);
         if delta.has_changes() {
             for &unloaded in &delta.unloaded {
                 self.road_graph.remove_chunk(unloaded);
@@ -1074,7 +1272,16 @@ impl DhakaHorizonApp {
         );
         self.renderer.update_object_transform(self.player_car_head_obj, body_m);
         self.renderer.update_object_transform(self.player_car_tail_obj, body_m);
-        let tail_color = if wants_boost {
+        // Diegetic Headlights & Taillights extinguish cleanly when Ignition (`I`) is cut OFF!
+        let head_color = if self.car_engine_running {
+            [1.0, 0.96, 0.88, 2.8]
+        } else {
+            [0.32, 0.35, 0.40, 0.12]
+        };
+        self.renderer.update_object_appearance(self.player_car_head_obj, head_color, 0.05, 0.12, 0.0);
+        let tail_color = if !self.car_engine_running {
+            [0.26, 0.04, 0.06, 0.15]
+        } else if wants_boost {
             [0.18, 0.96, 1.0, 4.6]
         } else if self.player_rig.telemetry.is_braking {
             [1.0, 0.06, 0.14, 5.0]
@@ -1084,7 +1291,7 @@ impl DhakaHorizonApp {
         self.renderer.update_object_appearance(self.player_car_tail_obj, tail_color, 0.08, 0.14, 0.0);
 
         // Articulated RHD Supercar Cockpit, Steering Wheel & Seated Driver Hands turning live with steer_rad!
-        let target_wheel_steer = self.player_rig.telemetry.steer_visual;
+        let target_wheel_steer = if is_driving_input { self.player_rig.telemetry.steer_visual } else { 0.0 };
         self.wheel_visual_steer_rad += (target_wheel_steer - self.wheel_visual_steer_rad) * (dt * 12.0).min(1.0);
         let steer_hub_m = body_m
             * Mat4::from_rotation_translation(
@@ -1096,8 +1303,27 @@ impl DhakaHorizonApp {
         self.renderer.update_object_transform(self.player_wheel_obj, steer_hub_m);
         self.renderer.update_object_transform(self.player_driver_obj, body_m);
         self.renderer.update_object_transform(self.player_hands_obj, steer_hub_m);
-        // Hide driver head/body mesh only in 1st-person COCKPIT cam so interior view stays 100% unobstructed!
-        self.renderer.set_object_visible(self.player_driver_obj, self.camera_mode != 2);
+        // Show seated driver & steering hands ONLY while inside the car (and hide head in 1st-person COCKPIT cam!)
+        let seated_in_car = self.world.player.mode.is_in_vehicle();
+        self.renderer.set_object_visible(self.player_driver_obj, seated_in_car && self.camera_mode != 2);
+        self.renderer.set_object_visible(self.player_hands_obj, seated_in_car);
+        // Show standing Dhaka protagonist outside the car during Exiting / OnFoot / Entering!
+        let show_on_foot = !seated_in_car;
+        self.renderer.set_object_visible(self.player_on_foot_obj, show_on_foot);
+        if show_on_foot {
+            let bob = if self.world.player.mode == PlayerMode::OnFoot {
+                self.on_foot_walk_phase.sin().abs() * 0.045
+            } else {
+                0.0
+            };
+            self.renderer.update_object_transform(
+                self.player_on_foot_obj,
+                Mat4::from_rotation_translation(
+                    Quat::from_rotation_y(self.on_foot_yaw),
+                    self.on_foot_pos + Vec3::Y * bob,
+                ),
+            );
+        }
         self.renderer.update_object_transform(self.player_car_glass_obj, body_m);
 
         // Animate all 4 real forged alloy wheels in 2 GPU-instanced draw calls (120 Hz Rapier3D suspension!)
@@ -1127,22 +1353,32 @@ impl DhakaHorizonApp {
         }
         self.renderer.update_instanced_batch(self.bird_batch, &self.bird_instances);
 
-        let cam_up = if self.camera_mode == 2 {
+        let cam_up = if seated_in_car && self.camera_mode == 2 {
             (car_rot * Vec3::Y).normalize_or_zero()
         } else {
             Vec3::Y
         };
-        let (desired_eye, desired_target) = match self.camera_mode {
-            1 => (car_pos - fwd * 11.5 + Vec3::Y * 4.4, car_pos + fwd * 10.0 + Vec3::Y * 1.4),
-            2 => (
-                // First-Person RHD Cockpit Cam: seated behind live rotating steering wheel & glowing gauges!
-                car_pos + car_rot * Vec3::new(-0.35, 0.90, -0.25),
-                car_pos + car_rot * Vec3::new(-0.35, 0.78, 12.0),
-            ),
-            3 => (car_pos - fwd * 19.0 + Vec3::Y * 11.5, car_pos + fwd * 14.0 + Vec3::Y * 1.0),
-            _ => (car_pos - fwd * 7.2 + Vec3::Y * 2.45, car_pos + fwd * 7.5 + Vec3::Y * 1.05),
+        let (desired_eye, desired_target) = if !seated_in_car {
+            // Smooth GTA-style 3rd-Person Over-Shoulder On-Foot Camera (orbitable with Q/G!)
+            let orbit_fwd = Vec3::new(self.on_foot_cam_yaw.sin(), 0.0, self.on_foot_cam_yaw.cos());
+            let orbit_right = Vec3::new(-orbit_fwd.z, 0.0, orbit_fwd.x);
+            (
+                self.on_foot_pos - orbit_fwd * 4.4 + orbit_right * 0.55 + Vec3::Y * 2.25,
+                self.on_foot_pos + orbit_fwd * 5.0 + Vec3::Y * 1.45,
+            )
+        } else {
+            match self.camera_mode {
+                1 => (car_pos - fwd * 11.5 + Vec3::Y * 4.4, car_pos + fwd * 10.0 + Vec3::Y * 1.4),
+                2 => (
+                    // First-Person RHD Cockpit Cam: seated behind live rotating steering wheel & glowing gauges!
+                    car_pos + car_rot * Vec3::new(-0.35, 0.90, -0.25),
+                    car_pos + car_rot * Vec3::new(-0.35, 0.78, 12.0),
+                ),
+                3 => (car_pos - fwd * 19.0 + Vec3::Y * 11.5, car_pos + fwd * 14.0 + Vec3::Y * 1.0),
+                _ => (car_pos - fwd * 7.2 + Vec3::Y * 2.45, car_pos + fwd * 7.5 + Vec3::Y * 1.05),
+            }
         };
-        if self.camera_mode == 2 {
+        if seated_in_car && self.camera_mode == 2 {
             // Rigid zero-lag cockpit mount so the steering wheel & dashboard never wobble away from camera!
             self.smooth_cam_eye = desired_eye;
             self.smooth_cam_target = desired_target;
@@ -1182,43 +1418,52 @@ impl DhakaHorizonApp {
         let night_fac = self.world.clock.night_lights_factor();
         let night_boost = 0.55 + night_fac * 1.35;
         let mut dynamic_lights = Vec::with_capacity(10);
-        dynamic_lights.push(DynamicLight::spot(
-            head_l,
-            (spot_dir - car_right * 0.04).normalize(),
-            [0.95, 0.97, 1.05],
-            125.0 * night_boost,
-            72.0,
-            0.22,
-            0.56,
-        ));
-        dynamic_lights.push(DynamicLight::spot(
-            head_r,
-            (spot_dir + car_right * 0.04).normalize(),
-            [0.95, 0.97, 1.05],
-            125.0 * night_boost,
-            72.0,
-            0.22,
-            0.56,
-        ));
-        dynamic_lights.push(DynamicLight::point(
-            tail_pos,
-            if self.player_rig.telemetry.is_boosting {
-                [0.14, 0.96, 1.0]
-            } else {
-                [1.0, 0.10, 0.18]
-            },
-            if self.player_rig.telemetry.is_braking { 64.0 } else { 28.0 },
-            22.0,
-        ));
+        // Only cast car headlight spotlights & taillight pool when ignition (`I`) is ON!
+        if self.car_engine_running {
+            dynamic_lights.push(DynamicLight::spot(
+                head_l,
+                (spot_dir - car_right * 0.04).normalize(),
+                [0.95, 0.97, 1.05],
+                125.0 * night_boost,
+                72.0,
+                0.22,
+                0.56,
+            ));
+            dynamic_lights.push(DynamicLight::spot(
+                head_r,
+                (spot_dir + car_right * 0.04).normalize(),
+                [0.95, 0.97, 1.05],
+                125.0 * night_boost,
+                72.0,
+                0.22,
+                0.56,
+            ));
+            dynamic_lights.push(DynamicLight::point(
+                tail_pos,
+                if self.player_rig.telemetry.is_boosting {
+                    [0.14, 0.96, 1.0]
+                } else {
+                    [1.0, 0.10, 0.18]
+                },
+                if self.player_rig.telemetry.is_braking { 64.0 } else { 28.0 },
+                22.0,
+            ));
+        }
 
-        // Stream 7 nearest Ring-0 Dhaka Boulevard LED streetlamps, Pan-stall bulbs & Clock Tower lights
+        let light_focus = if self.world.player.mode.is_in_vehicle() {
+            car_pos
+        } else {
+            self.on_foot_pos
+        };
+        // Stream nearest Ring-0 Dhaka Boulevard LED streetlamps, Pan-stall bulbs & Clock Tower lights
         // (capped at 10 active Forward+ lights total for locked 60 FPS on integrated GPUs!)
         let lamp_scale = 0.28 + night_fac * 1.15;
+        let max_lamps = 10usize.saturating_sub(dynamic_lights.len());
         let mut nearby: Vec<(f32, Vec3, [f32; 3], f32, f32)> = self
             .ring0_street_lights
             .iter()
             .filter_map(|&(pos, col, intensity, range)| {
-                let d2 = pos.distance_squared(car_pos);
+                let d2 = pos.distance_squared(light_focus);
                 if d2 < 95.0 * 95.0 {
                     Some((d2, pos, col, intensity * lamp_scale, range))
                 } else {
@@ -1227,11 +1472,11 @@ impl DhakaHorizonApp {
             })
             .collect();
         nearby.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for &(_, pos, col, intensity, range) in nearby.iter().take(7) {
+        for &(_, pos, col, intensity, range) in nearby.iter().take(max_lamps) {
             dynamic_lights.push(DynamicLight::point(pos, col, intensity, range));
         }
         self.renderer.set_dynamic_lights(&dynamic_lights);
-        self.renderer.render(&self.camera, self.world.elapsed_sec, [0.0, 0.90, 1.0], car_pos + Vec3::Y * 4.0);
+        self.renderer.render(&self.camera, self.world.elapsed_sec, [0.0, 0.90, 1.0], light_focus + Vec3::Y * 4.0);
 
         if ts_ms - self.last_telemetry_ms >= 100.0 {
             self.last_telemetry_ms = ts_ms;
@@ -1290,6 +1535,33 @@ impl DhakaHorizonApp {
             let _ = js_sys::Reflect::set(&obj, &"intersectionKind".into(), &JsValue::from_str(inter_label));
             let _ = js_sys::Reflect::set(&obj, &"roadLanes".into(), &JsValue::from(lane_cnt));
             let _ = js_sys::Reflect::set(&obj, &"playerMode".into(), &JsValue::from_str(self.world.player.mode.label()));
+            let _ = js_sys::Reflect::set(&obj, &"engineRunning".into(), &JsValue::from(self.car_engine_running));
+            let prompt: &str = if !self.hint_msg.is_empty() {
+                self.hint_msg
+            } else {
+                match self.world.player.mode {
+                    PlayerMode::Driving { engine_running: false, .. } => {
+                        "ENGINE OFF — Press I to Start Ignition • Press F to Exit Car"
+                    }
+                    PlayerMode::OnFoot => {
+                        let dist_car = Vec3::new(
+                            self.on_foot_pos.x - car_pos.x,
+                            0.0,
+                            self.on_foot_pos.z - car_pos.z,
+                        )
+                        .length();
+                        if dist_car <= ENTER_VEHICLE_RADIUS_M {
+                            "Press F — Enter VX-09 Supercar"
+                        } else {
+                            ""
+                        }
+                    }
+                    _ => "",
+                }
+            };
+            if !prompt.is_empty() {
+                let _ = js_sys::Reflect::set(&obj, &"contextPrompt".into(), &JsValue::from_str(prompt));
+            }
             let _ = js_sys::Reflect::set(&obj, &"wantedStars".into(), &JsValue::from(self.world.player.wanted.stars as u32));
             let _ = js_sys::Reflect::set(&obj, &"radioStation".into(), &JsValue::from_str(self.world.player.radio.display_name()));
             let _ = js_sys::Reflect::set(&obj, &"weather".into(), &JsValue::from_str(self.world.weather.current.label()));
@@ -1436,6 +1708,17 @@ impl DhakaHorizonApp {
         self.nitro_pct = 100.0;
         self.exploration_score = 0.0;
         self.last_car_pos = spawn_pos;
+        self.car_engine_running = true;
+        self.on_foot_pos = spawn_pos;
+        self.on_foot_yaw = std::f32::consts::FRAC_PI_2;
+        self.on_foot_cam_yaw = std::f32::consts::FRAC_PI_2;
+        self.hint_msg = "";
+        self.hint_timer = 0.0;
+        self.world.player.mode = PlayerMode::Driving {
+            vehicle: self.player_car_entity,
+            engine_running: true,
+        };
+        self.renderer.set_object_visible(self.player_on_foot_obj, false);
         self.paused = false;
         self.last_ts_ms = now_ms();
         self.rebuild_static_city_batches();

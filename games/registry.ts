@@ -67,7 +67,9 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
       "Space": "Handbrake / Drift",
       "Shift": "Nitro Overdrive",
       "C": "Switch Camera (Chase / Wide / Cockpit / Drone)",
-      "I": "Toggle Engine Ignition",
+      "F / E": "Enter / Exit Vehicle (When Stopped)",
+      "I": "Toggle Engine Ignition (Lights & Exhaust)",
+      "Q / G": "Orbit On-Foot Camera",
       "L": "Cycle Time of Day (Golden Hour / Neon Night / Noon)",
       "Tab / N": "Tune Dhaka FM Radio",
       "R": "Respawn at Central Crossroad",
@@ -91,7 +93,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "3.3.0",
+      "wasmVersion": "3.4.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -123,6 +125,16 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
       ],
       "changelog": [
+        {
+          "version": "3.4.0",
+          "date": "2026-12-06",
+          "notes": [
+            "Phase 2, Day 12 — Engine Ignition (`I`) & Enter/Exit Vehicle State Machine (`F` / `E`).",
+            "Implemented full 4-state `PlayerMode` transitions (`Driving ↔ ExitingVehicle ↔ OnFoot ↔ EnteringVehicle`): press `I` to cut ignition (extinguishing headlights/taillights, silencing exhaust audio & holding parking brake), or stop below 12 km/h and press `F`/`E` to smoothly step out onto Dhaka's footpaths.",
+            "Added Rapier3D zero-wall-clip `find_safe_vehicle_exit()` physics probing (prioritizing Right-Hand-Drive driver door, auto-falling back to passenger side if parked flush against a building wall, and grounding feet cleanly onto `+0.16m` raised footpaths or park grass).",
+            "Added on-foot Dhaka roaming (`WASD` walk, `Shift` sprint, `Q`/`G` camera orbit), live GTA-style context action prompt pills (`Press F — Enter VX-09 Supercar`), and unlocked `KeyF` cleanly for open-world gameplay in `WasmGameHost`."
+          ]
+        },
         {
           "version": "3.3.0",
           "date": "2026-12-06",

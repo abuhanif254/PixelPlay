@@ -159,6 +159,15 @@ impl RadioStation {
     }
 }
 
+/// Maximum safe vehicle speed (km/h) allowing the player to open the door and step out cleanly.
+pub const MAX_EXIT_SPEED_KMH: f32 = 12.0;
+/// Maximum interaction distance (meters) to re-enter a parked vehicle on foot.
+pub const ENTER_VEHICLE_RADIUS_M: f32 = 4.4;
+/// Duration of the smooth door-exit transition (`ExitingVehicle -> OnFoot`).
+pub const EXIT_ANIM_DURATION_SEC: f32 = 0.50;
+/// Duration of the smooth door-entry transition (`EnteringVehicle -> Driving`).
+pub const ENTER_ANIM_DURATION_SEC: f32 = 0.45;
+
 /// Persistent player profile & state inside the Dhaka open-world sandbox.
 #[derive(Copy, Clone, Debug)]
 pub struct PlayerProfile {
@@ -179,5 +188,139 @@ impl Default for PlayerProfile {
             wallet_bdt: 5_000,
             stamina: 100.0,
         }
+    }
+}
+
+impl PlayerProfile {
+    /// Returns `true` if the player is seated inside a vehicle with the ignition running.
+    #[inline]
+    pub fn is_engine_running(&self) -> bool {
+        matches!(self.mode, PlayerMode::Driving { engine_running: true, .. })
+    }
+
+    /// Toggles vehicle engine ignition (`I`) while seated inside a vehicle.
+    pub fn toggle_ignition(&mut self) -> Option<bool> {
+        if let PlayerMode::Driving { vehicle, engine_running } = self.mode {
+            let next = !engine_running;
+            self.mode = PlayerMode::Driving {
+                vehicle,
+                engine_running: next,
+            };
+            Some(next)
+        } else {
+            None
+        }
+    }
+
+    /// Attempts to begin exiting the current vehicle (`F`/`E`). Rejects unsafe high-speed exits!
+    pub fn try_begin_exit(&mut self, speed_kmh: f32) -> Result<Entity, &'static str> {
+        match self.mode {
+            PlayerMode::Driving { vehicle, .. } => {
+                if speed_kmh > MAX_EXIT_SPEED_KMH {
+                    Err("SLOW DOWN (< 12 KM/H) TO EXIT VEHICLE")
+                } else {
+                    self.mode = PlayerMode::ExitingVehicle {
+                        vehicle,
+                        progress: 0.0,
+                    };
+                    Ok(vehicle)
+                }
+            }
+            _ => Err("NOT IN VEHICLE"),
+        }
+    }
+
+    /// Attempts to enter a nearby parked vehicle while `OnFoot` (`F`/`E`).
+    pub fn try_begin_enter(&mut self, vehicle: Entity, distance_m: f32) -> bool {
+        if self.mode == PlayerMode::OnFoot && distance_m <= ENTER_VEHICLE_RADIUS_M {
+            self.mode = PlayerMode::EnteringVehicle {
+                vehicle,
+                progress: 0.0,
+            };
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Advances smooth `ExitingVehicle` / `EnteringVehicle` animations, returning the newly reached
+    /// terminal mode (`Some(OnFoot)` or `Some(Driving)`) on completion.
+    pub fn tick_mode_transition(&mut self, dt: f32) -> Option<PlayerMode> {
+        match self.mode {
+            PlayerMode::ExitingVehicle { vehicle, progress } => {
+                let next = progress + dt / EXIT_ANIM_DURATION_SEC;
+                if next >= 1.0 {
+                    self.mode = PlayerMode::OnFoot;
+                    Some(self.mode)
+                } else {
+                    self.mode = PlayerMode::ExitingVehicle { vehicle, progress: next };
+                    None
+                }
+            }
+            PlayerMode::EnteringVehicle { vehicle, progress } => {
+                let next = progress + dt / ENTER_ANIM_DURATION_SEC;
+                if next >= 1.0 {
+                    self.mode = PlayerMode::Driving {
+                        vehicle,
+                        engine_running: true,
+                    };
+                    Some(self.mode)
+                } else {
+                    self.mode = PlayerMode::EnteringVehicle { vehicle, progress: next };
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn day12_ignition_and_enter_exit_state_machine_enforces_speed_and_range_gates() {
+        let mut ecs = hecs::World::new();
+        let car = ecs.spawn(());
+        let mut p = PlayerProfile {
+            mode: PlayerMode::Driving {
+                vehicle: car,
+                engine_running: true,
+            },
+            ..Default::default()
+        };
+
+        // 1. Cut ignition -> PARKED (engine off!)
+        assert_eq!(p.toggle_ignition(), Some(false));
+        assert!(!p.is_engine_running());
+        assert_eq!(p.mode.label(), "PARKED");
+
+        // 2. High-speed exit must be safely blocked!
+        assert!(p.try_begin_exit(45.0).is_err());
+        assert!(p.mode.is_in_vehicle());
+
+        // 3. Stopped exit transitions cleanly: Driving -> ExitingVehicle -> OnFoot
+        assert_eq!(p.try_begin_exit(2.5), Ok(car));
+        assert_eq!(p.mode.label(), "EXITING");
+        assert!(p.tick_mode_transition(0.25).is_none());
+        let reached = p.tick_mode_transition(0.30);
+        assert_eq!(reached, Some(PlayerMode::OnFoot));
+        assert_eq!(p.mode.label(), "ON FOOT");
+
+        // 4. Out-of-range re-entry rejected; in-range transitions EnteringVehicle -> Driving (engine ON!)
+        assert!(!p.try_begin_enter(car, 8.5));
+        assert_eq!(p.mode, PlayerMode::OnFoot);
+        assert!(p.try_begin_enter(car, 2.2));
+        assert_eq!(p.mode.label(), "ENTERING");
+        let back = p.tick_mode_transition(0.50);
+        assert_eq!(
+            back,
+            Some(PlayerMode::Driving {
+                vehicle: car,
+                engine_running: true
+            })
+        );
+        assert!(p.is_engine_running());
     }
 }

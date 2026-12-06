@@ -257,7 +257,8 @@ export default function WasmGameHost({
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
-      if (e.code === 'KeyF' && !e.repeat) {
+      const isOpenWorld = manifest.category === 'Open-World Sandbox';
+      if (e.code === 'KeyF' && !e.repeat && (!isOpenWorld || e.shiftKey)) {
         e.preventDefault();
         void toggleFullscreen();
         return;
@@ -502,6 +503,22 @@ export default function WasmGameHost({
                       <span className="text-sky-300">{telemetry.weather}</span>
                     </>
                   )}
+                  {telemetry.playerMode && (
+                    <>
+                      <span className="text-zinc-600">•</span>
+                      <span
+                        className={`font-bold uppercase ${
+                          telemetry.playerMode === 'ON FOOT'
+                            ? 'text-cyan-300'
+                            : telemetry.playerMode === 'PARKED'
+                              ? 'text-amber-400'
+                              : 'text-emerald-400'
+                        }`}
+                      >
+                        {telemetry.playerMode}
+                      </span>
+                    </>
+                  )}
                   {telemetry.radioStation && (
                     <>
                       <span className="text-zinc-600">•</span>
@@ -596,9 +613,16 @@ export default function WasmGameHost({
             </div>
           </div>
 
-          {/* Active Drift Chain & Nitro Overdrive Telemetry Pill */}
-          {(typeof telemetry.nitroPct === 'number' || (telemetry.driftScore ?? 0) > 0) && (
+          {/* Active Drift Chain, GTA Context Prompt & Nitro Overdrive Telemetry Pill */}
+          {(typeof telemetry.nitroPct === 'number' ||
+            (telemetry.driftScore ?? 0) > 0 ||
+            Boolean(telemetry.contextPrompt)) && (
             <div className="absolute bottom-14 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none">
+              {telemetry.contextPrompt && (
+                <div className="px-4 py-1.5 rounded-full bg-[#06070B]/90 border border-cyan-400/45 backdrop-blur-md font-mono text-xs font-bold text-white tracking-wide shadow-[0_0_24px_rgba(0,229,255,0.28)]">
+                  {telemetry.contextPrompt}
+                </div>
+              )}
               {(telemetry.driftScore ?? 0) > 10 && (
                 <div className="px-3 py-1 rounded-full bg-[#06070B]/85 border border-[#C8FF00]/40 backdrop-blur-md font-mono text-xs font-bold text-[#C8FF00] tabular-nums shadow-[0_0_24px_rgba(200,255,0,0.28)]">
                   x{(telemetry.driftMultiplier ?? 1).toFixed(1)} DRIFT
@@ -606,7 +630,7 @@ export default function WasmGameHost({
                   {safeLocaleInt(telemetry.driftScore)}
                 </div>
               )}
-              {typeof telemetry.nitroPct === 'number' && (
+              {typeof telemetry.nitroPct === 'number' && telemetry.playerMode !== 'ON FOOT' && (
                 <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-[#06070B]/80 border border-white/10 backdrop-blur-md">
                   <span className="text-[10px] font-mono font-bold tracking-wider uppercase text-zinc-400">
                     {telemetry.isBoosting ? 'OVERDRIVE' : 'NITRO'}

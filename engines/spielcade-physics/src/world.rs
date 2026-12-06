@@ -345,6 +345,93 @@ impl PhysicsWorld {
         })
     }
 
+    /// Samples exact static ground height (`road`, `+0.16m footpath`, or `park meadow`) beneath `(pos.x, pos.z)`.
+    pub fn sample_ground_height(&self, pos: Vec3, exclude_body: Option<RigidBodyHandle>) -> f32 {
+        let origin = Vec3::new(pos.x, pos.y + 2.8, pos.z);
+        let ray = Ray::new(
+            Point3::new(origin.x, origin.y, origin.z),
+            Vector3::new(0.0, -1.0, 0.0),
+        );
+        let mut filter = QueryFilter::default()
+            .groups(InteractionGroups::new(GROUP_VEHICLE, GROUP_STATIC_WORLD));
+        if let Some(body) = exclude_body {
+            filter = filter.exclude_rigid_body(body);
+        }
+        if let Some((_h, toi)) = self.query_pipeline.cast_ray(
+            &self.bodies,
+            &self.colliders,
+            &ray,
+            6.5,
+            true,
+            filter,
+        ) {
+            origin.y - toi
+        } else {
+            0.0
+        }
+    }
+
+    /// Returns `true` if a horizontal waist-height ray between `from` and `to` is free of static walls/buildings.
+    pub fn is_segment_clear_of_walls(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        margin: f32,
+        exclude_body: Option<RigidBodyHandle>,
+    ) -> bool {
+        let delta = Vec3::new(to.x - from.x, 0.0, to.z - from.z);
+        let dist = delta.length();
+        if dist < 0.01 {
+            return true;
+        }
+        let dir = delta / dist;
+        let origin = Vec3::new(from.x, from.y + 0.95, from.z);
+        let ray = Ray::new(
+            Point3::new(origin.x, origin.y, origin.z),
+            Vector3::new(dir.x, 0.0, dir.z),
+        );
+        let mut filter = QueryFilter::default()
+            .groups(InteractionGroups::new(GROUP_VEHICLE, GROUP_STATIC_WORLD));
+        if let Some(body) = exclude_body {
+            filter = filter.exclude_rigid_body(body);
+        }
+        self.query_pipeline
+            .cast_ray(&self.bodies, &self.colliders, &ray, dist + margin, true, filter)
+            .is_none()
+    }
+
+    /// Finds a guaranteed wall-free exit position beside a parked vehicle (prioritizing Bangladesh
+    /// Right-Hand-Drive driver side `-X`, falling back to passenger side `+X`, rear, or front)
+    /// and grounds the player's feet cleanly on the road or raised `+0.16m` footpath!
+    pub fn find_safe_vehicle_exit(
+        &self,
+        car_pos: Vec3,
+        car_rot: Quat,
+        vehicle_body: RigidBodyHandle,
+    ) -> (Vec3, f32) {
+        let fwd = (car_rot * Vec3::Z).normalize_or_zero();
+        let right = (car_rot * (-Vec3::X)).normalize_or_zero(); // RHD driver door side (-X local)
+        let left = -right; // Passenger door side (+X local)
+        let base_yaw = fwd.x.atan2(fwd.z);
+
+        let candidates = [
+            (car_pos + right * 1.95, base_yaw),
+            (car_pos + left * 1.95, base_yaw),
+            (car_pos - fwd * 3.15, base_yaw),
+            (car_pos + fwd * 3.15, base_yaw),
+        ];
+
+        for (cand, yaw) in candidates {
+            if self.is_segment_clear_of_walls(car_pos, cand, 0.55, Some(vehicle_body)) {
+                let ground_y = self.sample_ground_height(cand, Some(vehicle_body));
+                return (Vec3::new(cand.x, ground_y, cand.z), yaw);
+            }
+        }
+        let fallback = car_pos + right * 1.95;
+        let ground_y = self.sample_ground_height(fallback, Some(vehicle_body));
+        (Vec3::new(fallback.x, ground_y, fallback.z), base_yaw)
+    }
+
     fn lookup_surface(&self, handle: ColliderHandle, feature: FeatureId) -> SurfaceMaterial {
         if let Some(table) = self.trimesh_surfaces.get(&handle) {
             if let FeatureId::Face(face_idx) = feature {
@@ -571,5 +658,45 @@ mod tests {
             .expect("must hit park grass");
         assert_eq!(grass_hit.surface, SurfaceMaterial::GravelShoulder);
         assert!(grass_hit.point.y.abs() < 0.005);
+    }
+
+    #[test]
+    fn safe_vehicle_exit_avoids_blocked_wall_and_grounds_on_footpath() {
+        let mut world = PhysicsWorld::new();
+        // Flat road deck at y = 0.04m and raised footpath on passenger side (+X) at y = 0.16m
+        world.add_chunk_static_box(
+            (0, 0),
+            Vec3::new(0.0, -0.46, 0.0),
+            Quat::IDENTITY,
+            Vec3::new(20.0, 0.5, 20.0),
+            0.8,
+            0.05,
+        );
+        world.add_chunk_static_box(
+            (0, 0),
+            Vec3::new(2.2, 0.08, 0.0),
+            Quat::IDENTITY,
+            Vec3::new(1.2, 0.08, 10.0),
+            0.8,
+            0.05,
+        );
+        // Place a solid building wall directly blocking the RHD driver door (-X side at x = -1.6m)!
+        world.add_chunk_static_box(
+            (0, 0),
+            Vec3::new(-1.6, 2.0, 0.0),
+            Quat::IDENTITY,
+            Vec3::new(0.5, 2.0, 8.0),
+            0.4,
+            0.1,
+        );
+
+        let dummy_body = world.bodies.insert(RigidBodyBuilder::fixed().build());
+        let (exit_pos, _yaw) = world.find_safe_vehicle_exit(Vec3::new(0.0, 0.1, 0.0), Quat::IDENTITY, dummy_body);
+        assert!(exit_pos.x > 1.2, "Expected passenger-side fallback (+X), got {:?}", exit_pos);
+        assert!(
+            (exit_pos.y - 0.16).abs() < 0.05,
+            "Expected grounded height on +0.16m footpath, got {:.3}",
+            exit_pos.y
+        );
     }
 }

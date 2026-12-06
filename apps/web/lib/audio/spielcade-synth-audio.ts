@@ -475,13 +475,15 @@ export class SpielcadeSynthAudio {
     }
 
     const now = this.ctx.currentTime;
-    const speed = Math.max(0, Math.min(360, frame.speedKmh ?? 0));
+    const isOnFoot = frame.playerMode === 'ON FOOT' || frame.playerMode === 'EXITING';
+    const engineActive = frame.engineRunning !== false && !isOnFoot;
+    const speed = isOnFoot ? 0 : Math.max(0, Math.min(360, frame.speedKmh ?? 0));
     const speedNorm = speed / 300;
     const isPlaying = frame.state === 'playing';
     this.currentSpeedKmh = speed;
     this.isCurrentlyPlaying = isPlaying;
 
-    // 1. Warm Deep Grand-Tourer Exhaust Purr (tasteful & smooth — NEVER robotic!)
+    // 1. Warm Deep Grand-Tourer Exhaust Purr (silences cleanly when Ignition `I` is cut or On Foot!)
     if (this.engSubOsc && this.engFundOsc && this.engWarmOsc && this.engFilter && this.engGain) {
       const hasRpm = typeof frame.rpm === 'number' && frame.rpm > 0;
       const rpmNorm = hasRpm
@@ -499,10 +501,16 @@ export class SpielcadeSynthAudio {
         0.08
       );
       this.engGain.gain.setTargetAtTime(
-        isPlaying ? 0.042 + rpmNorm * 0.085 + (frame.isBoosting ? 0.025 : 0) : 0.0,
+        isPlaying && engineActive ? 0.042 + rpmNorm * 0.085 + (frame.isBoosting ? 0.025 : 0) : 0.0,
         now,
         0.08
       );
+    }
+
+    // Softly duck cabin radio music when engine ignition is cut or stepping outside the car!
+    if (this.musicBus) {
+      const targetMusicGain = !isPlaying ? 0.0 : !engineActive ? 0.14 : 0.52;
+      this.musicBus.gain.setTargetAtTime(targetMusicGain, now, 0.18);
     }
 
     // 2. Natural Stereo Mountain Wind Rush & Deep Velvety Tire Rolling Hum
