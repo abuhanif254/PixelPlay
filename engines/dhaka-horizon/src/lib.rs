@@ -24,8 +24,9 @@ use spielcade_world::{
     build_chunk_road_physics, build_chunk_road_visuals, chunk_building_colliders,
     execute_interaction, find_nearest_interactable, BirdComp, CameraRigInput, ChunkCoord,
     ChunkStreamer, ChunkStreamingDelta, CinemaCameraRig, DhakaDistrict, InstancedMeshRef,
-    MeshClass, OpenWorldEcs, PlayerMode, RoadGraph, RoadSurfaceKind, Transform, VehicleComp,
-    CHUNK_SIZE_M, ENTER_VEHICLE_RADIUS_M, FOOTPATH_TOP_Y, ROAD_ASPHALT_Y,
+    MeshClass, OpenWorldEcs, PlayerMode, RoadGraph, RoadSurfaceKind, TrafficManager, Transform,
+    VehicleComp, CHUNK_SIZE_M, ENTER_VEHICLE_RADIUS_M, FOOTPATH_TOP_Y, ROAD_ASPHALT_Y,
+    TARGET_TRAFFIC_COUNT,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -38,6 +39,7 @@ struct DhakaHorizonApp {
     world: OpenWorldEcs,
     chunk_streamer: ChunkStreamer,
     road_graph: RoadGraph,
+    traffic: TrafficManager,
     physics: PhysicsWorld,
     player_rig: VehicleRig,
     character_rig: CharacterControllerRig,
@@ -181,6 +183,13 @@ struct DhakaHorizonApp {
     veh_hatchback_batch: usize,
     bird_batch: usize,
     bird_instances: Vec<InstanceRaw>,
+    parked_cng: (Vec<InstanceRaw>, u32),
+    parked_rickshaw: (Vec<InstanceRaw>, u32),
+    parked_bus: (Vec<InstanceRaw>, u32),
+    parked_police: (Vec<InstanceRaw>, u32),
+    parked_sedan: (Vec<InstanceRaw>, u32),
+    parked_hatch: (Vec<InstanceRaw>, u32),
+    traffic_upload_buf: Vec<InstanceRaw>,
     ring0_street_lights: Vec<(Vec3, [f32; 3], f32, f32)>,
 
     paused: bool,
@@ -581,11 +590,13 @@ impl DhakaHorizonApp {
         let spawn_rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let mut world = OpenWorldEcs::new(world_seed);
         let mut chunk_streamer = ChunkStreamer::new(world_seed);
-        let road_graph = RoadGraph::new(world_seed);
+        let mut road_graph = RoadGraph::new(world_seed);
+        let mut traffic = TrafficManager::new(world_seed, TARGET_TRAFFIC_COUNT);
         let mut physics = PhysicsWorld::new();
 
         let init_delta = chunk_streamer.update(spawn_pos, &mut world);
         Self::sync_ring0_physics_colliders(&mut physics, world_seed, &init_delta);
+        traffic.ensure_populated(spawn_pos, &mut road_graph, true);
 
         // 4. Spawn Player Supercar on the Chunk (0, 0) Gulshan Boulevard facing the Roadside Park & Clock Tower!
         let mut player_rig = VehicleRig::spawn(
@@ -810,6 +821,7 @@ impl DhakaHorizonApp {
             world,
             chunk_streamer,
             road_graph,
+            traffic,
             physics,
             player_rig,
             character_rig,
@@ -950,6 +962,13 @@ impl DhakaHorizonApp {
             veh_hatchback_batch,
             bird_batch,
             bird_instances: Vec::with_capacity(64),
+            parked_cng: (Vec::new(), 0),
+            parked_rickshaw: (Vec::new(), 0),
+            parked_bus: (Vec::new(), 0),
+            parked_police: (Vec::new(), 0),
+            parked_sedan: (Vec::new(), 0),
+            parked_hatch: (Vec::new(), 0),
+            traffic_upload_buf: Vec::with_capacity(64),
             ring0_street_lights: Vec::with_capacity(64),
             paused: false,
             destroyed: false,
@@ -1115,12 +1134,14 @@ impl DhakaHorizonApp {
         upload_class(self.boulevard_median_batch, MeshClass::BoulevardMedian);
         upload_class(self.utility_pole_batch, MeshClass::DhakaUtilityPole);
         upload_class(self.bus_shelter_batch, MeshClass::BusStopShelter);
-        upload_class(self.veh_cng_batch, MeshClass::VehicleCngAuto);
-        upload_class(self.veh_rickshaw_batch, MeshClass::VehicleRickshaw);
-        upload_class(self.veh_bus_batch, MeshClass::VehicleCityBus);
-        upload_class(self.veh_police_suv_batch, MeshClass::VehiclePoliceSuv);
-        upload_class(self.veh_sedan_batch, MeshClass::VehicleSedan);
-        upload_class(self.veh_hatchback_batch, MeshClass::VehicleHatchback);
+        // Cache Ring-0 static parked vehicles per class so live 48-vehicle traffic uploads with 0 ECS scan!
+        self.parked_cng = collect_shadow_partitioned(MeshClass::VehicleCngAuto);
+        self.parked_rickshaw = collect_shadow_partitioned(MeshClass::VehicleRickshaw);
+        self.parked_bus = collect_shadow_partitioned(MeshClass::VehicleCityBus);
+        self.parked_police = collect_shadow_partitioned(MeshClass::VehiclePoliceSuv);
+        self.parked_sedan = collect_shadow_partitioned(MeshClass::VehicleSedan);
+        self.parked_hatch = collect_shadow_partitioned(MeshClass::VehicleHatchback);
+        self.upload_live_traffic_batches(self.last_car_pos);
 
         // GPU-instanced translucent Fresnel atrium glass fronts for all Dhaka Shopping Malls
         let mall_glass_insts: Vec<InstanceRaw> = buckets
@@ -1160,6 +1181,58 @@ impl DhakaHorizonApp {
                 let p = d.model.w_axis.truncate() + Vec3::Y * 2.25;
                 self.ring0_street_lights.push((p, [1.0, 0.72, 0.34], 42.0, 18.0));
             }
+        }
+    }
+
+    /// Merges cached static roadside parked vehicles with all 48 live autonomous `TrafficManager`
+    /// vehicles into the existing 6 GPU-instanced vehicle batches (0 extra draw calls + 55m CSM shadow culling!).
+    fn upload_live_traffic_batches(&mut self, focus_pos: Vec3) {
+        let shadow_r2 = 55.0_f32 * 55.0_f32;
+        let groups: [(usize, MeshClass, usize); 6] = [
+            (self.veh_cng_batch, MeshClass::VehicleCngAuto, 0),
+            (self.veh_rickshaw_batch, MeshClass::VehicleRickshaw, 1),
+            (self.veh_bus_batch, MeshClass::VehicleCityBus, 2),
+            (self.veh_police_suv_batch, MeshClass::VehiclePoliceSuv, 3),
+            (self.veh_sedan_batch, MeshClass::VehicleSedan, 4),
+            (self.veh_hatchback_batch, MeshClass::VehicleHatchback, 5),
+        ];
+
+        for (batch, class, slot_idx) in groups {
+            let (parked_vec, parked_shadows) = match slot_idx {
+                0 => (&self.parked_cng.0, self.parked_cng.1 as usize),
+                1 => (&self.parked_rickshaw.0, self.parked_rickshaw.1 as usize),
+                2 => (&self.parked_bus.0, self.parked_bus.1 as usize),
+                3 => (&self.parked_police.0, self.parked_police.1 as usize),
+                4 => (&self.parked_sedan.0, self.parked_sedan.1 as usize),
+                _ => (&self.parked_hatch.0, self.parked_hatch.1 as usize),
+            };
+            self.traffic_upload_buf.clear();
+            // 1. Shadow-casting prefix: nearby parked + nearby live moving vehicles (<= 55m from focus)
+            let p_shad = parked_shadows.min(parked_vec.len());
+            self.traffic_upload_buf.extend_from_slice(&parked_vec[..p_shad]);
+            for v in &self.traffic.vehicles {
+                if v.mesh_class() == class {
+                    let d2 = (v.pos.x - focus_pos.x).powi(2) + (v.pos.z - focus_pos.z).powi(2);
+                    if d2 <= shadow_r2 {
+                        self.traffic_upload_buf
+                            .push(InstanceRaw::from_matrix(v.model_matrix(), v.tint_emissive));
+                    }
+                }
+            }
+            let total_shadows = self.traffic_upload_buf.len() as u32;
+            // 2. Non-shadow tail: distant parked + distant live vehicles (> 55m)
+            self.traffic_upload_buf.extend_from_slice(&parked_vec[p_shad..]);
+            for v in &self.traffic.vehicles {
+                if v.mesh_class() == class {
+                    let d2 = (v.pos.x - focus_pos.x).powi(2) + (v.pos.z - focus_pos.z).powi(2);
+                    if d2 > shadow_r2 {
+                        self.traffic_upload_buf
+                            .push(InstanceRaw::from_matrix(v.model_matrix(), v.tint_emissive));
+                    }
+                }
+            }
+            self.renderer
+                .update_instanced_batch_with_shadow_count(batch, &self.traffic_upload_buf, total_shadows);
         }
     }
 
@@ -1688,6 +1761,15 @@ impl DhakaHorizonApp {
         let fwd = (car_rot * Vec3::Z).normalize_or_zero();
         self.renderer.set_car_shadow(car_pos, fwd.x.atan2(fwd.z));
 
+        // Step 48 live rule-obeying autonomous Dhaka traffic vehicles (IDM car-following + 2/3/4-way signals!)
+        self.traffic
+            .tick(dt, &self.world, &mut self.road_graph, car_pos, active_focus_pos);
+        if let Some((push_n, pen, _kind)) = self.traffic.check_player_bump(car_pos, 1.55) {
+            self.player_rig
+                .apply_impulse(&mut self.physics, push_n * (3400.0 + pen * 1600.0));
+        }
+        self.upload_live_traffic_batches(active_focus_pos);
+
         // Update GPU-instanced sky birds from `hecs` ECS
         self.bird_instances.clear();
         for (_e, (xf, mesh, _bird)) in self.world.ecs.query::<(&Transform, &InstancedMeshRef, &BirdComp)>().iter() {
@@ -1896,6 +1978,8 @@ impl DhakaHorizonApp {
             }
             let _ = js_sys::Reflect::set(&obj, &"staminaPct".into(), &JsValue::from(self.world.player.stamina.round() as u32));
             let _ = js_sys::Reflect::set(&obj, &"interactionCount".into(), &JsValue::from(self.interactions_done));
+            let _ = js_sys::Reflect::set(&obj, &"activeTraffic".into(), &JsValue::from(self.traffic.active_count() as u32));
+            let _ = js_sys::Reflect::set(&obj, &"waitingTraffic".into(), &JsValue::from(self.traffic.waiting_at_signal_count() as u32));
             let _ = js_sys::Reflect::set(&obj, &"wantedStars".into(), &JsValue::from(self.world.player.wanted.stars as u32));
             let _ = js_sys::Reflect::set(&obj, &"radioStation".into(), &JsValue::from_str(self.world.player.radio.display_name()));
             let _ = js_sys::Reflect::set(&obj, &"weather".into(), &JsValue::from_str(self.world.weather.current.label()));
@@ -2044,11 +2128,13 @@ impl DhakaHorizonApp {
         }
         self.chunk_streamer.reset(new_seed, &mut self.world);
         self.road_graph.clear(new_seed);
+        self.traffic.reset(new_seed);
 
         let spawn_pos = ChunkCoord::new(0, 0).world_center() + Vec3::new(-4.0, 0.30, -3.2);
         let spawn_rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let delta = self.chunk_streamer.update(spawn_pos, &mut self.world);
         Self::sync_ring0_physics_colliders(&mut self.physics, new_seed, &delta);
+        self.traffic.ensure_populated(spawn_pos, &mut self.road_graph, true);
         self.player_rig.reset(&mut self.physics, spawn_pos, spawn_rot);
         let fwd = (spawn_rot * Vec3::Z).normalize_or_zero();
         let reset_eye = spawn_pos - fwd * 7.2 + Vec3::Y * 2.45;

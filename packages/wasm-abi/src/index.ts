@@ -143,6 +143,8 @@ export interface TelemetryFrame {
   contextPrompt?: string;
   staminaPct?: number;
   interactionCount?: number;
+  activeTraffic?: number;
+  waitingTraffic?: number;
   wantedStars?: number;
   radioStation?: string;
   weather?: string;

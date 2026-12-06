@@ -11,6 +11,7 @@ pub mod interact;
 pub mod player;
 pub mod road_geometry;
 pub mod road_graph;
+pub mod traffic;
 pub mod weather;
 pub mod world;
 
@@ -44,6 +45,10 @@ pub use road_graph::{
     edge_road_class, find_chunk_path_astar, traffic_lateral_vec, CardinalDir, ChunkRoadLayout,
     CrosswalkZone, IntersectionKind, LaneSpline, RoadArm, RoadClass, RoadGraph, SignalAxis,
     CROSSWALK_DEPTH_M, DRIVE_ON_LEFT,
+};
+pub use traffic::{
+    idm_acceleration, lane_stop_line_s, TrafficManager, TrafficVehicle, TARGET_TRAFFIC_COUNT,
+    TRAFFIC_DESPAWN_RADIUS_M, TRAFFIC_MIN_SPAWN_DIST_M,
 };
 pub use weather::{WeatherKind, WeatherSystem, WorldClock};
 pub use world::{EcsInstanceDraw, OpenWorldEcs};
