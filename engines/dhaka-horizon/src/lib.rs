@@ -1,8 +1,8 @@
-//! Dhaka Horizon — Spielcade Engine v3.0 Open-World Sandbox (Phase 0, Day 1 Core Bootstrap)
+//! Dhaka Horizon — Spielcade Engine v3.0 Open-World Sandbox (Phase 0, Day 2: Infinite 3-Ring Chunk Streaming)
 //!
-//! Wires `spielcade-world` (`hecs` ECS, 128m chunk coordinates, 24h celestial clock, dynamic weather,
-//! player mode / wanted / radio state) + `spielcade-physics` (120 Hz Rapier3D `VehicleRig`) +
-//! `spielcade-engine` (WebGPU/WebGL2 PBR, 2-Cascade CSM, Split-Sum IBL & GPU Hardware Instancing).
+//! Wires `spielcade-world` (`hecs` ECS + `128m × 128m` 3-Ring `ChunkStreamer` + Dhaka District Zoning
+//! + 24h Celestial Clock & Weather) + `spielcade-physics` (Dynamic Ring-0 Rapier3D Chunk Colliders +
+//! 120 Hz `VehicleRig`) + `spielcade-engine` (Growable GPU Hardware Instancing, 2-Cascade CSM, IBL).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,8 +16,9 @@ use spielcade_engine::{
 };
 use spielcade_physics::{PhysicsWorld, SurfaceMaterial, VehicleConfig, VehicleRig, PHYSICS_FIXED_DT};
 use spielcade_world::{
-    BirdComp, ChunkCoord, InteractableComp, InteractableKind, InstancedMeshRef, MeshClass,
-    OpenWorldEcs, PlayerMode, SignalPhase, TrafficSignalComp, Transform, VehicleComp, Velocity,
+    chunk_building_colliders, BirdComp, ChunkCoord, ChunkStreamer, ChunkStreamingDelta,
+    DhakaDistrict, InstancedMeshRef, MeshClass, OpenWorldEcs, PlayerMode, Transform, VehicleComp,
+    CHUNK_SIZE_M,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -28,16 +29,22 @@ struct DhakaHorizonApp {
     pacer: FramePacer,
     input: InputState,
     world: OpenWorldEcs,
+    chunk_streamer: ChunkStreamer,
     physics: PhysicsWorld,
     player_rig: VehicleRig,
     player_car_entity: hecs::Entity,
 
-    // GPU scene handles (expanded dynamically in Phase 0 Day 2 & Phase 1)
+    // GPU Material & Instanced Batch handles (<= 8 draw calls for an infinite 49-chunk Dhaka city!)
     mat_asphalt: usize,
     mat_building: usize,
     mat_foliage: usize,
     mat_car_paint: usize,
     player_car_obj: usize,
+    ground_tile_batch: usize,
+    road_cross_batch: usize,
+    building_batch: usize,
+    tree_batch: usize,
+    stall_batch: usize,
     bird_batch: usize,
     bird_instances: Vec<InstanceRaw>,
 
@@ -79,17 +86,43 @@ fn emit_event(cb: &Option<js_sys::Function>, event_type: &str, payload: JsValue)
     }
 }
 
-fn build_starter_ground_mesh(half_extent: f32) -> MeshData {
+fn build_unit_chunk_ground_mesh() -> MeshData {
+    let h = CHUNK_SIZE_M * 0.5;
     let vertices = vec![
-        PbrVertex::new([-half_extent, 0.0, -half_extent], [0.0, 1.0, 0.0], [0.0, 0.0], 1.0),
-        PbrVertex::new([half_extent, 0.0, -half_extent], [0.0, 1.0, 0.0], [16.0, 0.0], 1.0),
-        PbrVertex::new([half_extent, 0.0, half_extent], [0.0, 1.0, 0.0], [16.0, 16.0], 1.0),
-        PbrVertex::new([-half_extent, 0.0, half_extent], [0.0, 1.0, 0.0], [0.0, 16.0], 1.0),
+        PbrVertex::new([-h, 0.0, -h], [0.0, 1.0, 0.0], [0.0, 0.0], 1.0),
+        PbrVertex::new([h, 0.0, -h], [0.0, 1.0, 0.0], [8.0, 0.0], 1.0),
+        PbrVertex::new([h, 0.0, h], [0.0, 1.0, 0.0], [8.0, 8.0], 1.0),
+        PbrVertex::new([-h, 0.0, h], [0.0, 1.0, 0.0], [0.0, 8.0], 1.0),
     ];
     let indices = vec![0, 3, 1, 1, 3, 2];
     let mut mesh = MeshData { vertices, indices };
     mesh.compute_tangents();
     mesh
+}
+
+fn build_chunk_crossroad_mesh() -> MeshData {
+    let h = CHUNK_SIZE_M * 0.5;
+    let rw = 10.5_f32; // 21m wide 4-lane Dhaka avenue crossroad
+    let y = 0.03_f32;
+    let mut m = MeshData::default();
+    // North-South Avenue ribbon
+    let ns_v = vec![
+        PbrVertex::new([-rw, y, -h], [0.0, 1.0, 0.0], [0.0, 0.0], 1.0),
+        PbrVertex::new([rw, y, -h], [0.0, 1.0, 0.0], [1.0, 0.0], 1.0),
+        PbrVertex::new([rw, y, h], [0.0, 1.0, 0.0], [1.0, 12.0], 1.0),
+        PbrVertex::new([-rw, y, h], [0.0, 1.0, 0.0], [0.0, 12.0], 1.0),
+    ];
+    m.push_transformed(&MeshData { vertices: ns_v, indices: vec![0, 3, 1, 1, 3, 2] }, Mat4::IDENTITY);
+    // East-West Avenue ribbon (offset +0.005m to avoid Z-fight at center crossroad)
+    let ew_v = vec![
+        PbrVertex::new([-h, y + 0.005, -rw], [0.0, 1.0, 0.0], [0.0, 0.0], 1.0),
+        PbrVertex::new([h, y + 0.005, -rw], [0.0, 1.0, 0.0], [12.0, 0.0], 1.0),
+        PbrVertex::new([h, y + 0.005, rw], [0.0, 1.0, 0.0], [12.0, 1.0], 1.0),
+        PbrVertex::new([-h, y + 0.005, rw], [0.0, 1.0, 0.0], [0.0, 1.0], 1.0),
+    ];
+    m.push_transformed(&MeshData { vertices: ew_v, indices: vec![0, 3, 1, 1, 3, 2] }, Mat4::IDENTITY);
+    m.compute_tangents();
+    m
 }
 
 impl DhakaHorizonApp {
@@ -100,7 +133,7 @@ impl DhakaHorizonApp {
         world_seed: u64,
         on_event: Option<js_sys::Function>,
     ) -> Self {
-        renderer.set_fog_density(0.0018);
+        renderer.set_fog_density(0.0016);
         renderer.set_sky_enabled(true);
         renderer.set_bloom_strength(0.32);
 
@@ -142,153 +175,37 @@ impl DhakaHorizonApp {
             [248, 44, 102, 255],
         );
 
-        // 2. Initialize deterministic `hecs` ECS Open-World & Rapier3D Physics starter block
-        let mut world = OpenWorldEcs::new(world_seed);
-        let mut physics = PhysicsWorld::new();
-        let half = 128.0_f32;
-        physics.add_static_trimesh(
-            &[
-                Vec3::new(-half, 0.0, -half),
-                Vec3::new(-half, 0.0, half),
-                Vec3::new(half, 0.0, half),
-                Vec3::new(half, 0.0, -half),
-            ],
-            &[[0, 1, 2], [0, 2, 3]],
-            vec![SurfaceMaterial::WetAsphalt, SurfaceMaterial::WetAsphalt],
-            0.75,
-            0.05,
-        );
-
-        let ground_m = renderer.upload_mesh(&build_starter_ground_mesh(half));
-        let ground_obj = renderer.add_object_with_material(
-            ground_m,
-            mat_asphalt,
-            Mat4::IDENTITY,
-            [1.0, 1.0, 1.0, 0.0],
-            1.0,
-            1.0,
-            0.0,
-        );
-        renderer.set_object_casts_shadow(ground_obj, false);
-
-        // 3. Populate starter Chunk (0, 0) in `hecs` ECS (Dhaka apartments, Pan stalls, trees, signal & birds)
-        let origin_chunk = ChunkCoord::new(0, 0);
-        for side in [-1.0_f32, 1.0_f32] {
-            for z_idx in -2..=2 {
-                let z = (z_idx as f32) * 26.0;
-                let b_pos = Vec3::new(side * 24.0, 10.0, z);
-                world.spawn_in_chunk(
-                    origin_chunk,
-                    0,
-                    (
-                        Transform::from_pos(b_pos),
-                        InstancedMeshRef::static_prop(
-                            MeshClass::DhakaApartment,
-                            [0.95, 0.92, 0.88, 0.0],
-                            true,
-                        ),
-                    ),
-                );
-                let t_pos = Vec3::new(side * 14.5, 0.0, z + 10.0);
-                world.spawn_in_chunk(
-                    origin_chunk,
-                    0,
-                    (
-                        Transform::from_pos(t_pos),
-                        InstancedMeshRef::static_prop(
-                            MeshClass::TreeKrishnachura,
-                            [0.95, 0.98, 0.88, 0.0],
-                            false,
-                        ),
-                    ),
-                );
-            }
-        }
-        // Roadside Pan/Tea Stall interactable + intersection traffic signal entity
-        world.spawn_in_chunk(
-            origin_chunk,
-            0,
-            (
-                Transform::from_pos(Vec3::new(13.0, 1.4, 6.0)),
-                InstancedMeshRef::static_prop(MeshClass::PanTeaStall, [0.95, 0.55, 0.22, 0.25], true),
-                InteractableComp {
-                    kind: InteractableKind::PanTeaStall,
-                    cost_bdt: 20,
-                    radius_m: 3.5,
-                },
-            ),
-        );
-        world.spawn_in_chunk(
-            origin_chunk,
-            0,
-            (
-                Transform::from_pos(Vec3::new(10.5, 4.5, 16.0)),
-                TrafficSignalComp {
-                    intersection_id: 1,
-                    phase: SignalPhase::NorthSouthGreen,
-                    timer_sec: 0.0,
-                },
-            ),
-        );
-        for b in 0..16u16 {
-            world.spawn_in_chunk(
-                origin_chunk,
-                0,
-                (
-                    Transform::from_pos(Vec3::new((b as f32) * 3.0 - 24.0, 26.0, 0.0)),
-                    Velocity::default(),
-                    BirdComp {
-                        flock_id: b,
-                        wing_phase: (b as f32) * 0.13,
-                        cruise_altitude: 24.0 + ((b % 4) as f32) * 4.5,
-                        home_center: Vec3::ZERO,
-                    },
-                    InstancedMeshRef::static_prop(MeshClass::SkyBird, [0.15, 0.16, 0.18, 0.0], false),
-                ),
-            );
-        }
-
-        // Upload static ECS instanced batches from `OpenWorldEcs::collect_instanced_draws()`
-        let buckets = world.collect_instanced_draws();
-        let bldg_mesh = renderer.upload_mesh(&build_monolith_box(7.0, 10.0, 8.5));
-        if let Some(draws) = buckets.get(&MeshClass::DhakaApartment) {
-            let insts: Vec<InstanceRaw> = draws
-                .iter()
-                .map(|d| InstanceRaw::from_matrix(d.model, d.tint_emissive))
-                .collect();
-            renderer.add_instanced_batch(bldg_mesh, mat_building, 1.0, 1.0, 0.2, true, &insts);
-        }
+        // 2. Allocate growable GPU-Instanced Batches for the infinite 49-chunk Dhaka cityscape
+        let ground_m = renderer.upload_mesh(&build_unit_chunk_ground_mesh());
+        let road_m = renderer.upload_mesh(&build_chunk_crossroad_mesh());
+        let bldg_m = renderer.upload_mesh(&build_monolith_box(7.0, 10.0, 8.5));
         let mut tree_mesh_data = MeshData::default();
         tree_mesh_data.push_transformed(&build_cylinder(0.32, 3.8, 6, false), Mat4::from_translation(Vec3::new(0.0, 1.9, 0.0)));
         tree_mesh_data.push_transformed(&build_cylinder(2.2, 5.2, 7, false), Mat4::from_translation(Vec3::new(0.0, 6.2, 0.0)));
-        let tree_mesh = renderer.upload_mesh(&tree_mesh_data);
-        if let Some(draws) = buckets.get(&MeshClass::TreeKrishnachura) {
-            let insts: Vec<InstanceRaw> = draws
-                .iter()
-                .map(|d| InstanceRaw::from_matrix(d.model, d.tint_emissive))
-                .collect();
-            renderer.add_instanced_batch(tree_mesh, mat_foliage, 1.0, 1.0, 0.0, false, &insts);
-        }
-        let stall_mesh = renderer.upload_mesh(&build_monolith_box(1.8, 1.4, 1.4));
-        if let Some(draws) = buckets.get(&MeshClass::PanTeaStall) {
-            let insts: Vec<InstanceRaw> = draws
-                .iter()
-                .map(|d| InstanceRaw::from_matrix(d.model, d.tint_emissive))
-                .collect();
-            renderer.add_instanced_batch(stall_mesh, 0, 0.2, 0.6, 0.0, true, &insts);
-        }
+        let tree_m = renderer.upload_mesh(&tree_mesh_data);
+        let stall_m = renderer.upload_mesh(&build_monolith_box(1.8, 1.4, 1.4));
+        let bird_m = renderer.upload_mesh(&build_monolith_box(0.55, 0.08, 0.24));
 
-        let bird_mesh = renderer.upload_mesh(&build_monolith_box(0.55, 0.08, 0.24));
-        let bird_instances: Vec<InstanceRaw> = buckets
-            .get(&MeshClass::SkyBird)
-            .map(|list| list.iter().map(|d| InstanceRaw::from_matrix(d.model, d.tint_emissive)).collect())
-            .unwrap_or_default();
-        let bird_batch = renderer.add_instanced_batch(bird_mesh, 0, 0.1, 0.7, 0.0, false, &bird_instances);
+        let ground_tile_batch = renderer.add_instanced_batch(ground_m, 0, 0.05, 0.88, 0.0, false, &[]);
+        let road_cross_batch = renderer.add_instanced_batch(road_m, mat_asphalt, 0.08, 0.62, 0.12, false, &[]);
+        let building_batch = renderer.add_instanced_batch(bldg_m, mat_building, 1.0, 1.0, 0.2, true, &[]);
+        let tree_batch = renderer.add_instanced_batch(tree_m, mat_foliage, 1.0, 1.0, 0.0, false, &[]);
+        let stall_batch = renderer.add_instanced_batch(stall_m, 0, 0.2, 0.6, 0.0, true, &[]);
+        let bird_batch = renderer.add_instanced_batch(bird_m, 0, 0.1, 0.7, 0.0, false, &[]);
 
-        // 4. Spawn Player Supercar in Rapier3D + `hecs` ECS
+        // 3. Boot `OpenWorldEcs` + `ChunkStreamer` around Chunk (0, 0) center `(64, 0, 64)`!
+        let spawn_pos = ChunkCoord::new(0, 0).world_center() + Vec3::new(0.0, 0.30, 0.0);
+        let mut world = OpenWorldEcs::new(world_seed);
+        let mut chunk_streamer = ChunkStreamer::new(world_seed);
+        let mut physics = PhysicsWorld::new();
+
+        let init_delta = chunk_streamer.update(spawn_pos, &mut world);
+        Self::sync_ring0_physics_colliders(&mut physics, world_seed, &init_delta);
+
+        // 4. Spawn Player Supercar on the Chunk (0, 0) central crossroad
         let mut player_rig = VehicleRig::spawn(
             &mut physics,
-            Vec3::new(0.0, 0.30, 0.0),
+            spawn_pos,
             Quat::IDENTITY,
             VehicleConfig::default(),
         );
@@ -327,12 +244,13 @@ impl DhakaHorizonApp {
         camera.set_look_at(init_eye, init_target, Vec3::Y);
 
         let now = now_ms();
-        Self {
+        let mut app = Self {
             renderer,
             camera,
             pacer: FramePacer::new(60),
             input: InputState::default(),
             world,
+            chunk_streamer,
             physics,
             player_rig,
             player_car_entity,
@@ -341,8 +259,13 @@ impl DhakaHorizonApp {
             mat_foliage,
             mat_car_paint,
             player_car_obj,
+            ground_tile_batch,
+            road_cross_batch,
+            building_batch,
+            tree_batch,
+            stall_batch,
             bird_batch,
-            bird_instances,
+            bird_instances: Vec::with_capacity(64),
             smooth_cam_eye: init_eye,
             smooth_cam_target: init_target,
             paused: false,
@@ -350,7 +273,92 @@ impl DhakaHorizonApp {
             last_ts_ms: now,
             last_telemetry_ms: now,
             on_event,
+        };
+        app.rebuild_static_city_batches();
+        app
+    }
+
+    /// Attaches Rapier3D static road & building colliders for chunks entering Ring 0,
+    /// and detaches them cleanly when leaving Ring 0 (strictly 9 physics chunks active at any time!).
+    fn sync_ring0_physics_colliders(
+        physics: &mut PhysicsWorld,
+        world_seed: u64,
+        delta: &ChunkStreamingDelta,
+    ) {
+        for &coord in &delta.left_ring0 {
+            physics.remove_chunk_colliders((coord.cx, coord.cz));
         }
+        for &(coord, district) in &delta.entered_ring0 {
+            let key = (coord.cx, coord.cz);
+            let orig = coord.world_origin();
+            let s = CHUNK_SIZE_M;
+            physics.add_chunk_static_trimesh(
+                key,
+                &[
+                    Vec3::new(orig.x, 0.0, orig.z),
+                    Vec3::new(orig.x, 0.0, orig.z + s),
+                    Vec3::new(orig.x + s, 0.0, orig.z + s),
+                    Vec3::new(orig.x + s, 0.0, orig.z),
+                ],
+                &[[0, 1, 2], [0, 2, 3]],
+                vec![SurfaceMaterial::WetAsphalt, SurfaceMaterial::WetAsphalt],
+                0.75,
+                0.05,
+            );
+            for b in chunk_building_colliders(coord, world_seed, district) {
+                physics.add_chunk_static_box(key, b.center, Quat::IDENTITY, b.half_extents, 0.35, 0.12);
+            }
+        }
+    }
+
+    /// Rebuilds static GPU-instanced city batches from `hecs` ECS (only called on 128m chunk crossings!).
+    fn rebuild_static_city_batches(&mut self) {
+        let mut ground_insts = Vec::with_capacity(self.chunk_streamer.loaded_chunks.len());
+        let mut road_insts = Vec::with_capacity(self.chunk_streamer.loaded_chunks.len());
+        for (&coord, &(_ring, district)) in &self.chunk_streamer.loaded_chunks {
+            let c = coord.world_center();
+            let ground_tint = match district {
+                DhakaDistrict::RoadsideParkField => [0.22, 0.44, 0.16, 0.0], // Sunlit Dhaka playground grass!
+                DhakaDistrict::ResidentialLane => [0.28, 0.38, 0.22, 0.0],
+                _ => [0.34, 0.35, 0.37, 0.0], // Urban concrete footpath & yard base
+            };
+            ground_insts.push(InstanceRaw::from_matrix(Mat4::from_translation(c), ground_tint));
+            road_insts.push(InstanceRaw::from_matrix(Mat4::from_translation(c), [1.0, 1.0, 1.0, 0.0]));
+        }
+        self.renderer.update_instanced_batch(self.ground_tile_batch, &ground_insts);
+        self.renderer.update_instanced_batch(self.road_cross_batch, &road_insts);
+
+        let buckets = self.world.collect_instanced_draws();
+        let mut bldg_insts = Vec::with_capacity(200);
+        for class in [
+            MeshClass::DhakaApartment,
+            MeshClass::ShoppingMall,
+            MeshClass::CornerShopLarge,
+            MeshClass::CornerShopSmall,
+        ] {
+            if let Some(list) = buckets.get(&class) {
+                for d in list {
+                    bldg_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
+                }
+            }
+        }
+        self.renderer.update_instanced_batch(self.building_batch, &bldg_insts);
+
+        let mut tree_insts = Vec::with_capacity(256);
+        for class in [MeshClass::TreeKrishnachura, MeshClass::TreeBanyan, MeshClass::TreePalm] {
+            if let Some(list) = buckets.get(&class) {
+                for d in list {
+                    tree_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
+                }
+            }
+        }
+        self.renderer.update_instanced_batch(self.tree_batch, &tree_insts);
+
+        let stall_insts: Vec<InstanceRaw> = buckets
+            .get(&MeshClass::PanTeaStall)
+            .map(|l| l.iter().map(|d| InstanceRaw::from_matrix(d.model, d.tint_emissive)).collect())
+            .unwrap_or_default();
+        self.renderer.update_instanced_batch(self.stall_batch, &stall_insts);
     }
 
     fn tick(&mut self, dt: f32) {
@@ -391,6 +399,14 @@ impl DhakaHorizonApp {
             xf.pos = car_pos;
             xf.rot = car_rot;
         }
+
+        // O(1) Chunk Streaming Check — triggers Ring-0 physics & GPU instance sync only on 128m border crossings!
+        let delta = self.chunk_streamer.update(car_pos, &mut self.world);
+        if delta.has_changes() {
+            Self::sync_ring0_physics_colliders(&mut self.physics, self.world.world_seed, &delta);
+            self.rebuild_static_city_batches();
+        }
+
         self.renderer.update_object_transform(
             self.player_car_obj,
             Mat4::from_rotation_translation(car_rot, car_pos + Vec3::Y * 0.55),
@@ -435,6 +451,7 @@ impl DhakaHorizonApp {
 
         if ts_ms - self.last_telemetry_ms >= 100.0 {
             self.last_telemetry_ms = ts_ms;
+            let c = self.chunk_streamer.current_center.unwrap_or_default();
             let obj = js_sys::Object::new();
             let _ = js_sys::Reflect::set(&obj, &"fps".into(), &JsValue::from(self.pacer.rolling_fps()));
             let _ = js_sys::Reflect::set(&obj, &"speedKmh".into(), &JsValue::from(self.player_rig.telemetry.speed_kmh.round() as u32));
@@ -442,6 +459,10 @@ impl DhakaHorizonApp {
             let _ = js_sys::Reflect::set(&obj, &"gear".into(), &JsValue::from(self.player_rig.telemetry.gear as i32));
             let _ = js_sys::Reflect::set(&obj, &"ecsEntities".into(), &JsValue::from(self.world.entity_count()));
             let _ = js_sys::Reflect::set(&obj, &"activeChunks".into(), &JsValue::from(self.world.active_chunk_count() as u32));
+            let _ = js_sys::Reflect::set(&obj, &"physicsChunks".into(), &JsValue::from(self.physics.active_physics_chunk_count() as u32));
+            let _ = js_sys::Reflect::set(&obj, &"chunkX".into(), &JsValue::from(c.cx));
+            let _ = js_sys::Reflect::set(&obj, &"chunkZ".into(), &JsValue::from(c.cz));
+            let _ = js_sys::Reflect::set(&obj, &"district".into(), &JsValue::from_str(self.chunk_streamer.current_district().label()));
             let _ = js_sys::Reflect::set(&obj, &"playerMode".into(), &JsValue::from_str(self.world.player.mode.label()));
             let _ = js_sys::Reflect::set(&obj, &"wantedStars".into(), &JsValue::from(self.world.player.wanted.stars as u32));
             let _ = js_sys::Reflect::set(&obj, &"radioStation".into(), &JsValue::from_str(self.world.player.radio.display_name()));
@@ -475,6 +496,22 @@ impl DhakaHorizonApp {
 
     fn load_glb_pack(&mut self, _asset_name: &str, bytes: &[u8]) -> u32 {
         load_glb_scene(bytes).map(|s| s.nodes.len() as u32).unwrap_or(0)
+    }
+
+    fn restart(&mut self, new_seed: u64) {
+        self.world.world_seed = new_seed;
+        self.world.player.wanted.clear();
+        let old_ring0: Vec<ChunkCoord> = self.chunk_streamer.loaded_chunks.keys().copied().collect();
+        for c in old_ring0 {
+            self.physics.remove_chunk_colliders((c.cx, c.cz));
+        }
+        self.chunk_streamer.reset(new_seed, &mut self.world);
+
+        let spawn_pos = ChunkCoord::new(0, 0).world_center() + Vec3::new(0.0, 0.30, 0.0);
+        let delta = self.chunk_streamer.update(spawn_pos, &mut self.world);
+        Self::sync_ring0_physics_colliders(&mut self.physics, new_seed, &delta);
+        self.player_rig.reset(&mut self.physics, spawn_pos, Quat::IDENTITY);
+        self.rebuild_static_city_batches();
     }
 }
 
@@ -581,11 +618,7 @@ pub fn spielcade_pause(paused: bool) {
 pub fn spielcade_restart(new_seed: f64) {
     ACTIVE_SANDBOX.with(|slot| {
         if let Some(app_rc) = slot.borrow().as_ref() {
-            let mut guard = app_rc.borrow_mut();
-            let app = &mut *guard;
-            app.world.world_seed = new_seed as u64;
-            app.world.player.wanted.clear();
-            app.player_rig.reset(&mut app.physics, Vec3::new(0.0, 0.30, 0.0), Quat::IDENTITY);
+            app_rc.borrow_mut().restart(new_seed as u64);
         }
     });
 }

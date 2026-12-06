@@ -4,11 +4,16 @@
 //! simulation across 128m x 128m spatial chunks, road networks, traffic/police AI, living crowds,
 //! sky wildlife, and real-time day/night weather.
 
+pub mod chunk;
 pub mod components;
 pub mod player;
 pub mod weather;
 pub mod world;
 
+pub use chunk::{
+    chunk_building_colliders, populate_chunk_ecs, ChunkLodRing, ChunkStaticBoxCollider,
+    ChunkStreamer, ChunkStreamingDelta, DhakaDistrict, RING0_RADIUS, RING1_RADIUS, RING2_RADIUS,
+};
 pub use components::{
     BirdComp, ChunkCoord, ChunkOwner, InteractableComp, InteractableKind, InstancedMeshRef,
     MeshClass, NpcBehaviorState, NpcComp, NpcRole, PoliceComp, PoliceState, SignalPhase,

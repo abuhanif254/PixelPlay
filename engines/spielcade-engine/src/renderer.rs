@@ -1501,21 +1501,38 @@ impl PbrRenderer {
         idx
     }
 
-    /// Updates dynamic instance transforms in-place (zero GPU allocation — ideal for 24 dynamic bollards!).
+    /// Updates dynamic instance transforms in-place, automatically growing GPU buffer capacity
+    /// on demand (essential for streaming open-world chunks with varying prop/crowd density!).
     pub fn update_instanced_batch(&mut self, batch_idx: usize, instances: &[InstanceRaw]) {
         let Some(mesh_idx) = self.instanced_batches.get(batch_idx).map(|b| b.mesh_idx) else {
             return;
         };
         let world_aabb = self.compute_batch_world_aabb(mesh_idx, instances);
         let batch = &mut self.instanced_batches[batch_idx];
-        let count = instances.len().min(batch.capacity);
+        let count = instances.len();
         batch.instance_count = count as u32;
         batch.world_aabb = world_aabb;
-        if count > 0 {
+        if count == 0 {
+            return;
+        }
+        if count > batch.capacity {
+            let new_cap = count.next_power_of_two().max(16);
+            let mut padded = Vec::with_capacity(new_cap);
+            padded.extend_from_slice(instances);
+            padded.resize(new_cap, InstanceRaw::from_matrix(Mat4::IDENTITY, [1.0, 1.0, 1.0, 0.0]));
+            batch.instance_buffer =
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("GPU Instance Buffer (Resized)"),
+                        contents: bytemuck::cast_slice(&padded),
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    });
+            batch.capacity = new_cap;
+        } else {
             self.queue.write_buffer(
                 &batch.instance_buffer,
                 0,
-                bytemuck::cast_slice(&instances[..count]),
+                bytemuck::cast_slice(instances),
             );
         }
     }

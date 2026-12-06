@@ -57,6 +57,7 @@ pub struct PhysicsWorld {
 
     gravity: Vector3<f32>,
     trimesh_surfaces: HashMap<ColliderHandle, Vec<SurfaceMaterial>>,
+    chunk_colliders: HashMap<(i32, i32), Vec<ColliderHandle>>,
     dynamic_props: Vec<DynamicPropHandle>,
 }
 
@@ -86,6 +87,7 @@ impl PhysicsWorld {
             query_pipeline: QueryPipeline::new(),
             gravity: vector![0.0, -9.81, 0.0],
             trimesh_surfaces: HashMap::new(),
+            chunk_colliders: HashMap::new(),
             dynamic_props: Vec::new(),
         }
     }
@@ -115,6 +117,85 @@ impl PhysicsWorld {
         self.trimesh_surfaces.insert(handle, triangle_surfaces);
         self.query_pipeline.update(&self.colliders);
         handle
+    }
+
+    /// Registers a chunk-owned static BVH trimesh (e.g., Ring-0 road & footpath slab)
+    /// that can be cleanly detached when the player drives out of Ring 0.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_chunk_static_trimesh(
+        &mut self,
+        chunk_key: (i32, i32),
+        vertices: &[Vec3],
+        indices: &[[u32; 3]],
+        triangle_surfaces: Vec<SurfaceMaterial>,
+        friction: f32,
+        restitution: f32,
+    ) -> ColliderHandle {
+        let handle = self.add_static_trimesh(
+            vertices,
+            indices,
+            triangle_surfaces,
+            friction,
+            restitution,
+        );
+        self.chunk_colliders.entry(chunk_key).or_default().push(handle);
+        handle
+    }
+
+    /// Registers a chunk-owned static cuboid collider (e.g., Ring-0 building wall, stall, or curb).
+    pub fn add_chunk_static_box(
+        &mut self,
+        chunk_key: (i32, i32),
+        center: Vec3,
+        rot: Quat,
+        half_extents: Vec3,
+        friction: f32,
+        restitution: f32,
+    ) -> ColliderHandle {
+        let col = ColliderBuilder::cuboid(
+            half_extents.x.max(0.05),
+            half_extents.y.max(0.05),
+            half_extents.z.max(0.05),
+        )
+        .position(to_rapier_iso(center, rot))
+        .friction(friction)
+        .restitution(restitution)
+        .collision_groups(InteractionGroups::new(
+            GROUP_STATIC_WORLD,
+            GROUP_VEHICLE | GROUP_DYNAMIC_PROP,
+        ))
+        .build();
+        let handle = self.colliders.insert(col);
+        self.chunk_colliders.entry(chunk_key).or_default().push(handle);
+        self.query_pipeline.update(&self.colliders);
+        handle
+    }
+
+    /// Detaches and frees every Rapier3D static collider owned by `chunk_key` (zero leaks!).
+    pub fn remove_chunk_colliders(&mut self, chunk_key: (i32, i32)) -> usize {
+        let Some(handles) = self.chunk_colliders.remove(&chunk_key) else {
+            return 0;
+        };
+        let count = handles.len();
+        for h in handles {
+            self.trimesh_surfaces.remove(&h);
+            self.colliders
+                .remove(h, &mut self.island_manager, &mut self.bodies, true);
+        }
+        if count > 0 {
+            self.query_pipeline.update(&self.colliders);
+        }
+        count
+    }
+
+    #[inline]
+    pub fn active_physics_chunk_count(&self) -> usize {
+        self.chunk_colliders.len()
+    }
+
+    #[inline]
+    pub fn total_collider_count(&self) -> usize {
+        self.colliders.len()
     }
 
     /// Spawns a knockable 6-DOF dynamic rigid-body prop (e.g., safety bollard or traffic cone)
@@ -362,4 +443,71 @@ pub fn from_rapier_iso(iso: &Isometry<f32>) -> (Vec3, Quat) {
         Vec3::new(t.x, t.y, t.z),
         Quat::from_xyzw(q.i, q.j, q.k, q.w).normalize(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunk_colliders_attach_raycast_and_detach_without_leaks() {
+        let mut world = PhysicsWorld::new();
+        let key_a = (0, 0);
+        let key_b = (1, 0);
+
+        world.add_chunk_static_trimesh(
+            key_a,
+            &[
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 128.0),
+                Vec3::new(128.0, 0.0, 128.0),
+                Vec3::new(128.0, 0.0, 0.0),
+            ],
+            &[[0, 1, 2], [0, 2, 3]],
+            vec![SurfaceMaterial::WetAsphalt, SurfaceMaterial::WetAsphalt],
+            0.75,
+            0.05,
+        );
+        world.add_chunk_static_box(
+            key_a,
+            Vec3::new(30.0, 5.0, 30.0),
+            Quat::IDENTITY,
+            Vec3::new(6.0, 5.0, 6.0),
+            0.5,
+            0.1,
+        );
+        world.add_chunk_static_box(
+            key_b,
+            Vec3::new(160.0, 5.0, 30.0),
+            Quat::IDENTITY,
+            Vec3::new(6.0, 5.0, 6.0),
+            0.5,
+            0.1,
+        );
+
+        assert_eq!(world.active_physics_chunk_count(), 2);
+        assert_eq!(world.total_collider_count(), 3);
+
+        // Raycast hits chunk A road surface cleanly
+        let hit = world.cast_static_ray(
+            Vec3::new(64.0, 2.0, 64.0),
+            -Vec3::Y,
+            5.0,
+            RigidBodyHandle::invalid(),
+        );
+        assert!(hit.is_some(), "Expected raycast hit on Ring-0 chunk trimesh");
+
+        // Detach chunk A -> 2 colliders freed, raycast no longer hits chunk A, chunk B preserved!
+        let freed = world.remove_chunk_colliders(key_a);
+        assert_eq!(freed, 2);
+        assert_eq!(world.active_physics_chunk_count(), 1);
+        assert_eq!(world.total_collider_count(), 1);
+        let miss = world.cast_static_ray(
+            Vec3::new(64.0, 2.0, 64.0),
+            -Vec3::Y,
+            5.0,
+            RigidBodyHandle::invalid(),
+        );
+        assert!(miss.is_none(), "Detached chunk collider must no longer intercept rays");
+    }
 }
