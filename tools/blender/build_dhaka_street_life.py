@@ -702,41 +702,50 @@ def build_traffic_signal_pole(mat, mat_col):
 # 5. ICONIC DHAKA TREES (Krishnachura, Banyan, Coconut Palm)
 # ============================================================================
 def build_tree_krishnachura(mat):
-    """Flame-of-the-Forest: wide graceful umbrella crown bursting with scarlet-orange blossoms!"""
+    """Flame-of-the-Forest: wide graceful spreading limbs bursting with layered crimson-orange & green fern boughs!"""
     parts = []
-    # Main trunk + 5 wide umbrella limbs
-    add_beam(parts, (0.0, 0.0, 0.0), (0.15, 3.4, 0.08), 0.42, 0.28, TILE_BARK_GNARLED, mat, segs=9)
+    # Buttressed main trunk + 6 wide forked umbrella branches
+    add_beam(parts, (0.0, 0.0, 0.0), (0.14, 3.3, 0.08), 0.46, 0.28, TILE_BARK_GNARLED, mat, segs=9)
+    for b_i in range(3):
+        a = b_i * (math.tau / 3.0) + 0.4
+        add_beam(parts, (math.cos(a) * 0.72, 0.0, math.sin(a) * 0.72), (math.cos(a) * 0.20, 1.35, math.sin(a) * 0.20), 0.18, 0.12, TILE_BARK_GNARLED, mat, segs=5)
     limbs = [
-        ((0.15, 3.2, 0.08), (2.8, 6.1, 1.4)),
-        ((0.15, 3.2, 0.08), (-2.9, 6.0, 1.2)),
-        ((0.15, 3.3, 0.08), (1.4, 6.3, -2.7)),
-        ((0.15, 3.3, 0.08), (-1.9, 6.2, -2.4)),
-        ((0.15, 3.4, 0.08), (0.0, 6.8, 0.2)),
+        ((0.14, 3.1, 0.08), (2.9, 5.7, 1.5), (4.0, 6.4, 2.1)),
+        ((0.14, 3.1, 0.08), (-2.9, 5.6, 1.2), (-4.1, 6.3, 1.8)),
+        ((0.14, 3.2, 0.08), (1.5, 5.9, -2.7), (2.2, 6.6, -3.7)),
+        ((0.14, 3.2, 0.08), (-2.0, 5.8, -2.5), (-3.0, 6.5, -3.4)),
+        ((0.14, 3.3, 0.08), (0.2, 5.8, 2.8), (0.4, 6.6, 3.8)),
+        ((0.14, 3.3, 0.08), (-0.1, 6.7, -0.1), (0.2, 7.6, 0.2)),
     ]
-    for p0, p1 in limbs:
-        add_beam(parts, p0, p1, 0.22, 0.11, TILE_BARK_GNARLED, mat, segs=7)
+    for p0, p1, p2 in limbs:
+        add_beam(parts, p0, p1, 0.21, 0.12, TILE_BARK_GNARLED, mat, segs=7)
+        add_beam(parts, p1, p2, 0.12, 0.06, TILE_BARK_GNARLED, mat, segs=6)
 
-    # Flat spreading umbrella canopy: lower feathery tropical green + blazing flame-red blossom boughs!
+    # Interlaced organic layered tropical fern-green & blazing scarlet Krishnachura canopy boughs
     green_clusters = [
-        ((2.6, 5.8, 1.3), (2.1, 0.95, 1.9), 1),
-        ((-2.6, 5.7, 1.1), (2.2, 0.95, 2.0), 2),
-        ((1.3, 5.9, -2.4), (2.0, 0.92, 2.0), 3),
-        ((-1.8, 5.8, -2.2), (2.1, 0.95, 1.9), 4),
-        ((0.0, 6.2, 0.2), (2.5, 1.05, 2.4), 5),
-        ((0.4, 5.8, 2.4), (1.8, 0.88, 1.8), 6),
+        ((3.4, 6.1, 1.7), (1.85, 0.78, 1.75), 1),
+        ((-3.5, 6.0, 1.5), (1.90, 0.80, 1.70), 2),
+        ((1.8, 6.2, -3.1), (1.80, 0.78, 1.75), 3),
+        ((-2.4, 6.1, -2.9), (1.85, 0.80, 1.75), 4),
+        ((0.3, 6.2, 3.2), (1.80, 0.76, 1.65), 5),
+        ((0.0, 6.6, 0.0), (2.20, 0.88, 2.15), 6),
+        ((2.2, 6.8, -0.5), (1.55, 0.72, 1.50), 7),
+        ((-2.1, 6.7, -0.4), (1.60, 0.72, 1.55), 8),
     ]
     for c, rad, sd in green_clusters:
         add_canopy_blob(parts, rad, c, TILE_LEAF_TROPICAL, mat, subdivs=2, seed=sd)
 
     blossom_clusters = [
-        ((0.0, 7.5, 0.1), (2.6, 1.05, 2.5), 11),
-        ((2.9, 6.9, 1.5), (2.1, 0.95, 2.0), 12),
-        ((-2.9, 6.8, 1.3), (2.2, 0.98, 1.9), 13),
-        ((1.5, 7.0, -2.6), (2.0, 0.92, 2.0), 14),
-        ((-2.0, 6.9, -2.3), (2.1, 0.95, 1.9), 15),
-        ((0.2, 6.8, 2.7), (1.9, 0.88, 1.8), 16),
-        ((-1.2, 7.7, 1.4), (1.7, 0.85, 1.7), 17),
-        ((1.6, 7.6, -0.8), (1.8, 0.85, 1.7), 18),
+        ((0.1, 7.7, 0.1), (2.05, 0.82, 1.95), 11),
+        ((3.8, 6.7, 2.0), (1.65, 0.72, 1.55), 12),
+        ((-3.8, 6.6, 1.7), (1.70, 0.75, 1.55), 13),
+        ((2.1, 6.8, -3.4), (1.65, 0.72, 1.60), 14),
+        ((-2.7, 6.7, -3.1), (1.70, 0.74, 1.55), 15),
+        ((0.4, 6.7, 3.5), (1.60, 0.70, 1.50), 16),
+        ((-1.5, 7.5, 1.6), (1.55, 0.72, 1.50), 17),
+        ((1.7, 7.5, -1.2), (1.55, 0.72, 1.50), 18),
+        ((-1.8, 7.3, -1.6), (1.45, 0.68, 1.45), 19),
+        ((1.9, 7.2, 1.9), (1.45, 0.68, 1.40), 20),
     ]
     for c, rad, sd in blossom_clusters:
         add_canopy_blob(parts, rad, c, TILE_KRISHNACHURA_RED, mat, subdivs=2, seed=sd)
@@ -745,37 +754,43 @@ def build_tree_krishnachura(mat):
 
 
 def build_tree_banyan(mat):
-    """Majestic Dhaka Bot-Gach Banyan: buttressed gnarled trunk, hanging aerial roots & deep shade crown!"""
+    """Majestic Dhaka Bot-Gach Banyan: circular whitewashed brick seating ghatla, hanging aerial roots & deep shade crown!"""
     parts = []
+    # Iconic Dhaka octagonal brick & concrete tree-seating plinth ('ghatla') around base!
+    add_cyl(parts, 2.15, 2.10, 0.46, (0.0, 0.23, 0.0), TILE_CONCRETE, mat, segs=8)
+    add_cyl(parts, 2.26, 2.26, 0.10, (0.0, 0.50, 0.0), TILE_WOOD_TEAK, mat, segs=8)
+
     # Thick buttressed central trunk
-    add_cyl(parts, 0.92, 0.64, 4.2, (0.0, 2.1, 0.0), TILE_BARK_GNARLED, mat, segs=10)
+    add_cyl(parts, 0.94, 0.66, 4.3, (0.0, 2.15, 0.0), TILE_BARK_GNARLED, mat, segs=10)
     for i in range(4):
         a = i * math.pi * 0.5 + 0.35
-        add_beam(parts, (math.cos(a) * 1.45, 0.0, math.sin(a) * 1.45), (math.cos(a) * 0.45, 2.2, math.sin(a) * 0.45), 0.32, 0.22, TILE_BARK_GNARLED, mat, segs=6)
+        add_beam(parts, (math.cos(a) * 1.45, 0.45, math.sin(a) * 1.45), (math.cos(a) * 0.45, 2.35, math.sin(a) * 0.45), 0.32, 0.22, TILE_BARK_GNARLED, mat, segs=6)
 
     # Heavy horizontal spreading limbs + iconic hanging aerial prop roots reaching the ground!
-    for i in range(5):
-        a = (i / 5.0) * math.tau
+    for i in range(6):
+        a = (i / 6.0) * math.tau
         ca, sa = math.cos(a), math.sin(a)
-        tip = (ca * 3.5, 5.2, sa * 3.5)
-        add_beam(parts, (ca * 0.4, 3.6, sa * 0.4), tip, 0.32, 0.15, TILE_BARK_GNARLED, mat, segs=7)
-        rx, rz = ca * 2.6, sa * 2.6
-        add_beam(parts, (rx, 4.7, rz), (rx * 1.06, 0.0, rz * 1.06), 0.095, 0.135, TILE_BARK_GNARLED, mat, segs=6)
+        tip = (ca * 3.7, 5.4, sa * 3.7)
+        add_beam(parts, (ca * 0.4, 3.7, sa * 0.4), tip, 0.30, 0.14, TILE_BARK_GNARLED, mat, segs=7)
+        rx, rz = ca * 2.75, sa * 2.75
+        add_beam(parts, (rx, 4.8, rz), (rx * 1.06, 0.0, rz * 1.06), 0.09, 0.13, TILE_BARK_GNARLED, mat, segs=6)
 
-    # Rich multi-tiered organic emerald boughs (12 sculpted overlapping clusters, crisp matte foliage!)
+    # Rich multi-tiered organic emerald boughs (14 sculpted overlapping clusters, crisp matte foliage!)
     blobs = [
-        ((0.0, 7.5, 0.0), (3.4, 2.1, 3.4), 21),
-        ((3.3, 6.2, 1.3), (2.3, 1.5, 2.2), 22),
-        ((-3.2, 6.1, 1.7), (2.4, 1.5, 2.3), 23),
-        ((2.2, 6.3, -3.0), (2.2, 1.5, 2.3), 24),
-        ((-2.6, 6.0, -2.6), (2.3, 1.5, 2.2), 25),
-        ((0.3, 8.9, -0.2), (2.5, 1.4, 2.4), 26),
-        ((-1.6, 7.9, 2.2), (2.1, 1.4, 2.0), 27),
-        ((2.0, 7.8, 2.1), (2.0, 1.3, 2.0), 28),
-        ((-2.2, 7.8, -1.6), (2.1, 1.4, 2.0), 29),
-        ((2.4, 7.7, -1.5), (2.0, 1.3, 2.0), 30),
-        ((0.0, 6.2, 3.4), (2.1, 1.4, 1.9), 31),
-        ((0.0, 6.2, -3.4), (2.1, 1.4, 1.9), 32),
+        ((0.0, 7.6, 0.0), (3.1, 1.8, 3.1), 21),
+        ((3.4, 6.2, 1.4), (2.0, 1.25, 1.9), 22),
+        ((-3.3, 6.1, 1.8), (2.1, 1.25, 2.0), 23),
+        ((2.3, 6.3, -3.1), (2.0, 1.25, 2.0), 24),
+        ((-2.7, 6.0, -2.7), (2.1, 1.25, 1.9), 25),
+        ((0.3, 8.9, -0.2), (2.2, 1.25, 2.1), 26),
+        ((-1.7, 7.9, 2.3), (1.9, 1.20, 1.8), 27),
+        ((2.1, 7.8, 2.2), (1.85, 1.18, 1.8), 28),
+        ((-2.3, 7.8, -1.7), (1.9, 1.20, 1.8), 29),
+        ((2.5, 7.7, -1.6), (1.85, 1.18, 1.8), 30),
+        ((0.0, 6.2, 3.5), (1.95, 1.22, 1.8), 31),
+        ((0.0, 6.2, -3.5), (1.95, 1.22, 1.8), 32),
+        ((3.5, 6.4, -1.2), (1.75, 1.10, 1.75), 33),
+        ((-3.5, 6.3, -0.8), (1.75, 1.10, 1.75), 34),
     ]
     for c, rad, sd in blobs:
         add_canopy_blob(parts, rad, c, TILE_LEAF_TROPICAL, mat, subdivs=2, seed=sd)

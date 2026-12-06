@@ -133,7 +133,8 @@ pub enum MeshClass {
     CornerShopLarge = 2,
     CornerShopSmall = 3,
     PoliceStation = 4,
-    // Dhaka Street Life & Nature
+    DhakaClockTower = 5,
+    // Dhaka Street Life, Parks & Nature
     PanTeaStall = 10,
     StreetFoodCart = 11,
     RoadsideBanner = 12,
@@ -144,6 +145,13 @@ pub enum MeshClass {
     TreeKrishnachura = 20,
     TreeBanyan = 21,
     TreePalm = 22,
+    FootballGoalpost = 23,
+    CricketPitch = 24,
+    ParkBoundaryWall = 25,
+    ParkGazebo = 26,
+    BoulevardMedian = 27,
+    DhakaUtilityPole = 28,
+    BusStopShelter = 29,
     // Vehicles
     VehicleSupercar = 30,
     VehicleSedan = 31,

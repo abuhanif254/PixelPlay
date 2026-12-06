@@ -232,4 +232,47 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn real_baked_dhaka_parks_glb_decodes_all_8_park_landmarks_and_colliders() {
+        let parks_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets-raw/dhaka-horizon/models/dhaka_parks.glb");
+        if !parks_path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(&parks_path).expect("read dhaka_parks.glb");
+        let scene = load_glb_scene(&bytes).expect("dhaka_parks.glb must decode cleanly");
+
+        for expected_node in [
+            "Football_Goalpost",
+            "Cricket_Pitch_Set",
+            "Park_Boundary_Wall",
+            "Park_Gazebo",
+            "Boulevard_Median_Island",
+            "Dhaka_Utility_Pole",
+            "Bus_Stop_Shelter",
+            "Dhaka_Clock_Tower",
+        ] {
+            let mesh = scene
+                .mesh_by_node_name(expected_node)
+                .unwrap_or_else(|| panic!("dhaka_parks.glb missing node {expected_node}"));
+            assert!(
+                !mesh.primitives.is_empty() && !mesh.primitives[0].vertices.is_empty(),
+                "Node {expected_node} must contain triangulated mesh geometry"
+            );
+        }
+        for expected_col in [
+            "Football_Goalpost_COL",
+            "Park_Boundary_Wall_COL",
+            "Park_Gazebo_COL",
+            "Dhaka_Utility_Pole_COL",
+            "Bus_Stop_Shelter_COL",
+            "Dhaka_Clock_Tower_COL",
+        ] {
+            assert!(
+                scene.colliders.iter().any(|c| c.name == expected_col),
+                "dhaka_parks.glb missing collider {expected_col}"
+            );
+        }
+    }
 }

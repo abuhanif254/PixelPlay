@@ -17,6 +17,7 @@ use crate::weather::{WeatherSystem, WorldClock};
 pub struct EcsInstanceDraw {
     pub model: glam::Mat4,
     pub tint_emissive: [f32; 4],
+    pub casts_shadow: bool,
     pub anim_clip: u8,
     pub anim_phase: f32,
 }
@@ -143,6 +144,7 @@ impl OpenWorldEcs {
             buckets.entry(mesh.mesh_class).or_default().push(EcsInstanceDraw {
                 model: xform.matrix(),
                 tint_emissive: mesh.tint_emissive,
+                casts_shadow: mesh.casts_shadow,
                 anim_clip: mesh.anim_clip,
                 anim_phase: mesh.anim_phase,
             });

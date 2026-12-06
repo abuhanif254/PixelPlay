@@ -90,7 +90,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "3.0.0",
+      "wasmVersion": "3.1.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -122,6 +122,16 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
       ],
       "changelog": [
+        {
+          "version": "3.1.0",
+          "date": "2026-12-06",
+          "notes": [
+            "Phase 1, Day 9 — Dhaka District Populator, Stride-3 Non-Repetitive Road Network & Blender 5.3 Roadside Parks & Landmarks Kit (`dhaka_parks.glb`).",
+            "Eliminated straight-grid road repetition with a Stride-3 Organic Superblock Road Graph (8 curated GTA-style neighborhood topologies mixing 4-lane median-divided boulevards, winding 2-way corners, vista-terminating T-junctions & crossroads with 100% connectivity).",
+            "Sculpted 8 brand-new high-detail Blender 5.3 assets in `dhaka_parks.glb` + 1024px PBR atlas: Football Goalposts with 3D rope nets, Dhaka Maidan Cricket Pitch with clay creases & 6 wooden stumps, Red-Brick & Iron Park Boundary Walls, Octagonal Terracotta Park Gazebo, Boulevard Median Planter Islands with marigold shrubs & twin LED lamps, Dhaka Concrete Power Utility Poles with transformers, Curved Blue Bus Stop Shelters, and the Heritage 4-Faced Dhaka Clock Tower.",
+            "Upgraded `Tree_Krishnachura` (layered flame-red & fern canopy) and `Tree_Banyan` (authentic circular brick ghatla seating plinth), upgraded dry gritty bitumen asphalt shading, separated lush green park meadows from warm urban courtyards, and added Ring-0 Shadow-Instance Partitioning (`~78%` fewer shadow triangles) + smart 1.25 DPR cap for high FPS."
+          ]
+        },
         {
           "version": "3.0.0",
           "date": "2026-12-06",

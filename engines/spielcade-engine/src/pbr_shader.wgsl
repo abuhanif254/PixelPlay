@@ -511,10 +511,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let s_m = in.uv.y; // longitudinal distance along arm in meters
         let road_kind = in.uv1_ao.y;
         let p = in.world_pos.xz;
-        let paint_wear = 0.68 + 0.32 * orm_sample.r;
+        let paint_wear = 0.72 + 0.28 * orm_sample.r;
 
-        // Monsoon rain puddle micro-ripples on urban asphalt
-        let ripple = sin(p.x * 5.0 + time * 6.5) * cos(p.y * 5.0 - time * 5.8) * max(wetness, frame.wind_env.w) * 0.015;
+        // Realistic gritty dark Dhaka bitumen aggregate micro-grain (eliminates glossy plastic look!)
+        let grain_hi = sin(p.x * 11.3 + p.y * 7.1) * cos(p.y * 13.7 - p.x * 5.9);
+        let grain_lo = sin(p.x * 1.65 - p.y * 1.25) * cos(p.y * 1.45 + p.x * 0.95);
+        albedo = albedo * (0.76 + 0.08 * grain_hi + 0.09 * grain_lo);
+        roughness = clamp(0.76 + 0.14 * orm_sample.g - 0.04 * grain_lo, 0.42, 0.96);
+        metallic = 0.02;
+        clearcoat = clamp(frame.wind_env.w * 0.55, 0.0, 0.55);
+
+        // Monsoon rain puddle micro-ripples only when road is actually wet
+        let rain_wet = frame.wind_env.w;
+        let ripple = sin(p.x * 5.0 + time * 6.5) * cos(p.y * 5.0 - time * 5.8) * rain_wet * 0.015;
         n = normalize(n + vec3<f32>(ripple, 0.0, -ripple));
 
         if (road_kind < 1.5) {
@@ -522,8 +531,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let t1 = (u - 0.26) * 8.5;
             let t2 = (u - 0.74) * 8.5;
             let tire_wear = clamp(exp(-(t1 * t1)) + exp(-(t2 * t2)), 0.0, 1.0);
-            albedo = albedo * (1.0 - tire_wear * 0.16);
-            roughness = clamp(roughness * (1.0 - tire_wear * 0.12), 0.04, 0.96);
+            albedo = albedo * (1.0 - tire_wear * 0.15);
+            roughness = clamp(roughness - tire_wear * 0.09, 0.34, 0.96);
 
             // Crisp weathered white outer shoulder lines
             let edge_l = smoothstep(0.022, 0.030, u) * (1.0 - smoothstep(0.036, 0.045, u));
@@ -547,8 +556,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 yellow_mask = (1.0 - smoothstep(0.007, 0.014, abs(u - 0.50))) * dash;
             }
 
-            albedo = mix(albedo, vec3<f32>(0.78, 0.80, 0.82), white_mask * paint_wear * 0.80);
-            albedo = mix(albedo, vec3<f32>(0.84, 0.62, 0.14), yellow_mask * paint_wear * 0.86);
+            albedo = mix(albedo, vec3<f32>(0.82, 0.84, 0.86), white_mask * paint_wear * 0.84);
+            albedo = mix(albedo, vec3<f32>(0.88, 0.64, 0.14), yellow_mask * paint_wear * 0.90);
         }
 
         // Ground contact AO beneath the player vehicle

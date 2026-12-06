@@ -263,139 +263,396 @@ fn next_f32(state: &mut u64) -> f32 {
     ((next_u64(state) >> 40) as f32) / ((1u32 << 24) as f32)
 }
 
-/// Computes deterministic building archetype + ground-based footprint dimensions for a quadrant lot.
-fn quadrant_building_spec(
-    coord: ChunkCoord,
-    district: DhakaDistrict,
-    qx: f32,
-    qz: f32,
-    r_h: f32,
-    r_tint: f32,
-) -> Option<(MeshClass, f32, f32, f32, f32, [f32; 4])> {
-    if district == DhakaDistrict::RoadsideParkField && (qx > 0.0 || qz > 0.0) {
-        // Leave 3 of 4 quadrants as open green roadside playground fields!
-        return None;
-    }
-    // Landmark Dhaka Metropolitan Police Station (Thana) in NW quadrant of Spawn Chunk (0, 0)
-    // and every 4th CommercialHub block!
-    if district == DhakaDistrict::CommercialHub
-        && qx < 0.0
-        && qz > 0.0
-        && ((coord.cx == 0 && coord.cz == 0) || (coord.cx.rem_euclid(4) == 0 && coord.cz.rem_euclid(4) == 0))
-    {
-        return Some((MeshClass::PoliceStation, 9.8, 7.25, 8.4, 1.0, [1.0, 1.0, 1.0, 0.0]));
-    }
-
-    let spec = match district {
-        DhakaDistrict::CommercialHub => {
-            if (coord.cx == 0 && coord.cz == 0 && qx > 0.0 && qz > 0.0) || r_tint > 0.48 {
-                let y_scale = 0.90 + r_h * 0.25;
-                (
-                    MeshClass::ShoppingMall,
-                    10.7,
-                    11.75 * y_scale,
-                    10.4,
-                    y_scale,
-                    [0.98, 0.99, 1.0, 0.0],
-                )
-            } else {
-                let y_scale = 0.85 + r_h * 0.35;
-                (
-                    MeshClass::DhakaApartment,
-                    8.8,
-                    10.5 * y_scale,
-                    8.8,
-                    y_scale,
-                    [0.98, 0.96, 0.94, 0.0],
-                )
-            }
-        }
-        DhakaDistrict::OldTownBazaar => {
-            if r_tint > 0.42 {
-                let y_scale = 0.92 + r_h * 0.20;
-                (
-                    MeshClass::CornerShopLarge,
-                    8.0,
-                    4.9 * y_scale,
-                    7.4,
-                    y_scale,
-                    [1.0, 0.97, 0.94, 0.0],
-                )
-            } else {
-                let y_scale = 0.80 + r_h * 0.28;
-                (
-                    MeshClass::DhakaApartment,
-                    8.8,
-                    10.5 * y_scale,
-                    8.8,
-                    y_scale,
-                    [0.96, 0.92, 0.88, 0.0],
-                )
-            }
-        }
-        DhakaDistrict::ResidentialLane => {
-            if r_tint < 0.25 {
-                (
-                    MeshClass::CornerShopSmall,
-                    4.9,
-                    2.4,
-                    4.4,
-                    1.0,
-                    [1.0, 0.99, 0.97, 0.0],
-                )
-            } else {
-                let y_scale = 0.78 + r_h * 0.32;
-                (
-                    MeshClass::DhakaApartment,
-                    8.8,
-                    10.5 * y_scale,
-                    8.8,
-                    y_scale,
-                    [0.98, 0.96, 0.93, 0.0],
-                )
-            }
-        }
-        DhakaDistrict::RoadsideParkField => (
-            MeshClass::CornerShopSmall,
-            4.9,
-            2.4,
-            4.4,
-            1.0,
-            [1.0, 0.98, 0.95, 0.0],
-        ),
-    };
-    Some(spec)
+/// Single-source architectural / park structure placement shared identically by ECS visuals & Rapier3D colliders!
+#[derive(Copy, Clone, Debug)]
+struct PlannedStructure {
+    class: MeshClass,
+    pos: Vec3,
+    yaw: f32,
+    scale: Vec3,
+    tint: [f32; 4],
+    casts_shadow: bool,
+    collider_half_extents: Option<Vec3>,
+    collider_y_center: f32,
 }
 
-/// Computes deterministic Ring-0 building box colliders for a chunk (exact match with `populate_chunk_ecs`!).
+/// Returns the nearest active road cardinal direction so storefronts always face their street!
+fn facing_yaw_toward_road(
+    road_layout: &ChunkRoadLayout,
+    center: Vec3,
+    pos: Vec3,
+) -> f32 {
+    let dx = pos.x - center.x;
+    let dz = pos.z - center.z;
+    let has_ns = road_layout.has_arm(crate::road_graph::CardinalDir::North)
+        || road_layout.has_arm(crate::road_graph::CardinalDir::South);
+    let has_ew = road_layout.has_arm(crate::road_graph::CardinalDir::East)
+        || road_layout.has_arm(crate::road_graph::CardinalDir::West);
+    if has_ew && (!has_ns || dz.abs() <= dx.abs()) {
+        if dz >= 0.0 {
+            std::f32::consts::PI
+        } else {
+            0.0
+        }
+    } else if dx >= 0.0 {
+        -std::f32::consts::FRAC_PI_2
+    } else {
+        std::f32::consts::FRAC_PI_2
+    }
+}
+
+/// Varied realistic Dhaka plaster/brick architectural tints so neighboring buildings never look copy-pasted!
+fn dhaka_facade_tint(r: f32) -> [f32; 4] {
+    match (r * 6.0) as u32 {
+        0 => [1.00, 0.96, 0.92, 0.0], // Warm sunlit cream
+        1 => [0.98, 0.90, 0.84, 0.0], // Terracotta blush
+        2 => [0.95, 0.96, 0.92, 0.0], // Mint-sage Dhaka plaster
+        3 => [1.00, 0.94, 0.85, 0.0], // Golden ochre stucco
+        4 => [0.92, 0.94, 0.98, 0.0], // Cool architectural stone
+        _ => [0.96, 0.92, 0.88, 0.0], // Warm weathered concrete
+    }
+}
+
+/// Day 9 Dhaka District Populator: single-source multi-lot urban & roadside playground planner!
+/// Guarantees ZERO road clipping, varied non-repetitive city blocks, vista-terminating T-junction
+/// landmarks, and authentic Dhaka roadside football/cricket parks with brick boundary walls & gazebos.
+fn plan_chunk_structures(
+    coord: ChunkCoord,
+    world_seed: u64,
+    district: DhakaDistrict,
+    road_layout: &ChunkRoadLayout,
+    include_ring0_park_details: bool,
+) -> Vec<PlannedStructure> {
+    use crate::road_graph::CardinalDir;
+
+    let center = coord.world_center();
+    let mut rng = coord.deterministic_seed(world_seed);
+    let mut out = Vec::with_capacity(28);
+
+    // 1. Roadside Park & Playground Field (Day 9 Signature Feature — Ramna / Dhanmondi Maidan!)
+    if district == DhakaDistrict::RoadsideParkField {
+        // One lively corner shop at SW lot (-X, -Z) if clear of road, leaving 3 quadrants as lush green field!
+        let shop_pos = Vec3::new(center.x - 35.0, 0.0, center.z - 35.0);
+        if !road_layout.corridor_contains_point(shop_pos, 7.0) {
+            out.push(PlannedStructure {
+                class: MeshClass::CornerShopSmall,
+                pos: shop_pos,
+                yaw: facing_yaw_toward_road(road_layout, center, shop_pos),
+                scale: Vec3::ONE,
+                tint: [1.0, 0.97, 0.93, 0.0],
+                casts_shadow: true,
+                collider_half_extents: Some(Vec3::new(4.9, 2.4, 4.4)),
+                collider_y_center: 2.4,
+            });
+        }
+
+        // Opposing North & South Football Goalposts (with 3D white netting!) in the NE Green Field!
+        let field_cx = center.x + 36.0;
+        let field_cz = center.z + 36.0;
+        let g_north = Vec3::new(field_cx, 0.0, field_cz + 12.5);
+        let g_south = Vec3::new(field_cx, 0.0, field_cz - 12.5);
+        if !road_layout.corridor_contains_point(g_north, 4.2)
+            && !road_layout.corridor_contains_point(g_south, 4.2)
+        {
+            out.push(PlannedStructure {
+                class: MeshClass::FootballGoalpost,
+                pos: g_north,
+                yaw: std::f32::consts::PI,
+                scale: Vec3::ONE,
+                tint: [1.0, 1.0, 1.0, 0.0],
+                casts_shadow: true,
+                collider_half_extents: Some(Vec3::new(3.7, 1.25, 1.1)),
+                collider_y_center: 1.25,
+            });
+            out.push(PlannedStructure {
+                class: MeshClass::FootballGoalpost,
+                pos: g_south,
+                yaw: 0.0,
+                scale: Vec3::ONE,
+                tint: [1.0, 1.0, 1.0, 0.0],
+                casts_shadow: true,
+                collider_half_extents: Some(Vec3::new(3.7, 1.25, 1.1)),
+                collider_y_center: 1.25,
+            });
+        }
+
+        // Authentic Dhaka Maidan Cricket Pitch (rolled clay strip, white creases & 6 wooden stumps!)
+        let cricket_pos = Vec3::new(center.x + 36.0, 0.0, center.z - 36.0);
+        if !road_layout.corridor_contains_point(cricket_pos, 9.5) {
+            out.push(PlannedStructure {
+                class: MeshClass::CricketPitch,
+                pos: cricket_pos,
+                yaw: 0.0,
+                scale: Vec3::ONE,
+                tint: [1.0, 1.0, 1.0, 0.0],
+                casts_shadow: false,
+                collider_half_extents: None,
+                collider_y_center: 0.0,
+            });
+        }
+
+        // Octagonal Terracotta Dhaka Park Gazebo Pavilion overlooking the playground!
+        let gazebo_pos = Vec3::new(center.x - 32.0, 0.0, center.z + 32.0);
+        if !road_layout.corridor_contains_point(gazebo_pos, 6.0) {
+            out.push(PlannedStructure {
+                class: MeshClass::ParkGazebo,
+                pos: gazebo_pos,
+                yaw: std::f32::consts::FRAC_PI_4,
+                scale: Vec3::ONE,
+                tint: [1.0, 1.0, 1.0, 0.0],
+                casts_shadow: true,
+                collider_half_extents: Some(Vec3::new(3.1, 2.25, 3.1)),
+                collider_y_center: 2.25,
+            });
+        }
+
+        // Iconic Red-Brick + Iron Spearhead Park Perimeter Walls framing the green field along roads
+        // (leaving generous open pedestrian & vehicle entryways!)
+        if include_ring0_park_details {
+            let wall_candidates = [
+                (Vec3::new(center.x + 26.0, 0.0, center.z - 14.5), 0.0_f32, Vec3::new(7.1, 1.05, 0.35)),
+                (Vec3::new(center.x + 48.0, 0.0, center.z - 14.5), 0.0_f32, Vec3::new(7.1, 1.05, 0.35)),
+                (Vec3::new(center.x + 26.0, 0.0, center.z + 14.5), 0.0_f32, Vec3::new(7.1, 1.05, 0.35)),
+                (Vec3::new(center.x - 26.0, 0.0, center.z + 14.5), 0.0_f32, Vec3::new(7.1, 1.05, 0.35)),
+                (Vec3::new(center.x + 14.5, 0.0, center.z + 36.0), std::f32::consts::FRAC_PI_2, Vec3::new(0.35, 1.05, 7.1)),
+                (Vec3::new(center.x + 14.5, 0.0, center.z - 36.0), std::f32::consts::FRAC_PI_2, Vec3::new(0.35, 1.05, 7.1)),
+            ];
+            for (wpos, wyaw, whe) in wall_candidates {
+                if !road_layout.corridor_contains_point(wpos, 1.2) {
+                    out.push(PlannedStructure {
+                        class: MeshClass::ParkBoundaryWall,
+                        pos: wpos,
+                        yaw: wyaw,
+                        scale: Vec3::ONE,
+                        tint: [1.0, 1.0, 1.0, 0.0],
+                        casts_shadow: false,
+                        collider_half_extents: Some(whe),
+                        collider_y_center: 1.05,
+                    });
+                }
+            }
+        }
+        return out;
+    }
+
+    // 2. Urban Multi-Lot Quadrant Subdivision (CommercialHub, OldTownBazaar, ResidentialLane)
+    for &qx in &[-1.0_f32, 1.0_f32] {
+        for &qz in &[-1.0_f32, 1.0_f32] {
+            let r_h = next_f32(&mut rng);
+            let r_type = next_f32(&mut rng);
+            let r_tint = next_f32(&mut rng);
+            let r_jitter_x = (next_f32(&mut rng) - 0.5) * 4.5;
+            let r_jitter_z = (next_f32(&mut rng) - 0.5) * 4.5;
+
+            // Featured Landmark: Dhaka Metropolitan Police Thana (NW of spawn & every 3rd CommercialHub!)
+            if district == DhakaDistrict::CommercialHub
+                && qx < 0.0
+                && qz > 0.0
+                && ((coord.cx == 0 && coord.cz == 0)
+                    || (coord.cx.rem_euclid(3) == 0 && coord.cz.rem_euclid(3) == 0))
+            {
+                let pos = Vec3::new(center.x + qx * 28.0, 0.0, center.z + qz * 28.0);
+                if !road_layout.corridor_contains_point(pos, 10.5) {
+                    out.push(PlannedStructure {
+                        class: MeshClass::PoliceStation,
+                        pos,
+                        yaw: std::f32::consts::PI,
+                        scale: Vec3::ONE,
+                        tint: [1.0, 1.0, 1.0, 0.0],
+                        casts_shadow: true,
+                        collider_half_extents: Some(Vec3::new(9.8, 7.25, 8.4)),
+                        collider_y_center: 7.25,
+                    });
+                    continue;
+                }
+            }
+
+            // Featured Landmark: Heritage Dhaka Clock Tower Plaza (SE of spawn & alternating Commercial hubs!)
+            if district == DhakaDistrict::CommercialHub
+                && qx > 0.0
+                && qz < 0.0
+                && ((coord.cx == 0 && coord.cz == 0)
+                    || (coord.cx.rem_euclid(3) == 0 && coord.cz.rem_euclid(3) == 0))
+            {
+                let pos = Vec3::new(center.x + qx * 24.5, 0.0, center.z + qz * 24.5);
+                if !road_layout.corridor_contains_point(pos, 6.2) {
+                    out.push(PlannedStructure {
+                        class: MeshClass::DhakaClockTower,
+                        pos,
+                        yaw: 0.0,
+                        scale: Vec3::ONE,
+                        tint: [1.0, 1.0, 1.0, 0.0],
+                        casts_shadow: true,
+                        collider_half_extents: Some(Vec3::new(3.2, 9.0, 3.2)),
+                        collider_y_center: 9.0,
+                    });
+                }
+            }
+
+            // Primary Street-Hugging Corner Lot (pulled tighter to footpath: ~27m instead of lonely 34m!)
+            let (class, hx, hy, hz, y_scale): (MeshClass, f32, f32, f32, f32) = match district {
+                DhakaDistrict::CommercialHub => {
+                    if (coord.cx == 0 && coord.cz == 0 && qx > 0.0 && qz > 0.0) || r_type > 0.52 {
+                        let ys = 0.88 + r_h * 0.34;
+                        (MeshClass::ShoppingMall, 10.7, 11.75 * ys, 10.4, ys)
+                    } else if r_type > 0.22 {
+                        let ys = 0.84 + r_h * 0.42;
+                        (MeshClass::DhakaApartment, 8.8, 10.5 * ys, 8.8, ys)
+                    } else {
+                        let ys = 0.94 + r_h * 0.22;
+                        (MeshClass::CornerShopLarge, 8.0, 4.9 * ys, 7.4, ys)
+                    }
+                }
+                DhakaDistrict::OldTownBazaar => {
+                    if r_type > 0.58 {
+                        let ys = 0.90 + r_h * 0.24;
+                        (MeshClass::CornerShopLarge, 8.0, 4.9 * ys, 7.4, ys)
+                    } else if r_type > 0.24 {
+                        let ys = 0.78 + r_h * 0.36;
+                        (MeshClass::DhakaApartment, 8.8, 10.5 * ys, 8.8, ys)
+                    } else {
+                        (MeshClass::CornerShopSmall, 4.9, 2.4, 4.4, 1.0)
+                    }
+                }
+                DhakaDistrict::ResidentialLane => {
+                    if r_type < 0.22 {
+                        (MeshClass::CornerShopSmall, 4.9, 2.4, 4.4, 1.0)
+                    } else {
+                        let ys = 0.76 + r_h * 0.38;
+                        (MeshClass::DhakaApartment, 8.8, 10.5 * ys, 8.8, ys)
+                    }
+                }
+                DhakaDistrict::RoadsideParkField => unreachable!(),
+            };
+
+            let primary_dist = if class == MeshClass::ShoppingMall { 29.5 } else { 26.5 };
+            let bx = center.x + qx * primary_dist + r_jitter_x;
+            let bz = center.z + qz * primary_dist + r_jitter_z;
+            let pos = Vec3::new(bx, 0.0, bz);
+            let clearance = hx.max(hz) + 1.0;
+
+            if !road_layout.corridor_contains_point(pos, clearance) {
+                let yaw = facing_yaw_toward_road(road_layout, center, pos);
+                let (cx_he, cz_he) = if yaw.abs() > 1.0 && yaw.abs() < 2.2 {
+                    (hz, hx)
+                } else {
+                    (hx, hz)
+                };
+                out.push(PlannedStructure {
+                    class,
+                    pos,
+                    yaw,
+                    scale: Vec3::new(1.0, y_scale, 1.0),
+                    tint: dhaka_facade_tint(r_tint),
+                    casts_shadow: true,
+                    collider_half_extents: Some(Vec3::new(cx_he, hy, cz_he)),
+                    collider_y_center: hy,
+                });
+            }
+
+            // Secondary Mid-Block Infill Building (fills out dense Dhaka street canyons — zero barren gaps!)
+            let r_infill = next_f32(&mut rng);
+            let infill_pos = if (qx * qz) > 0.0 {
+                Vec3::new(center.x + qx * 48.0, 0.0, center.z + qz * 25.0)
+            } else {
+                Vec3::new(center.x + qx * 25.0, 0.0, center.z + qz * 48.0)
+            };
+            let (in_class, ihx, ihy, ihz, iys): (MeshClass, f32, f32, f32, f32) = if district == DhakaDistrict::OldTownBazaar {
+                if r_infill > 0.45 {
+                    (MeshClass::CornerShopSmall, 4.9, 2.4, 4.4, 1.0)
+                } else {
+                    (MeshClass::CornerShopLarge, 8.0, 4.9, 7.4, 1.0)
+                }
+            } else if district == DhakaDistrict::CommercialHub {
+                let ys = 0.85 + r_infill * 0.38;
+                (MeshClass::DhakaApartment, 8.8, 10.5 * ys, 8.8, ys)
+            } else {
+                // ResidentialLane: cozy apartment or brick compound boundary wall along courtyard!
+                if r_infill > 0.42 {
+                    let ys = 0.74 + r_infill * 0.30;
+                    (MeshClass::DhakaApartment, 8.8, 10.5 * ys, 8.8, ys)
+                } else {
+                    (MeshClass::CornerShopSmall, 4.9, 2.4, 4.4, 1.0)
+                }
+            };
+            if !road_layout.corridor_contains_point(infill_pos, ihx.max(ihz) + 1.0)
+                && pos.distance(infill_pos) > (hx + ihx + 3.0)
+            {
+                let iyaw = facing_yaw_toward_road(road_layout, center, infill_pos);
+                let (icx, icz) = if iyaw.abs() > 1.0 && iyaw.abs() < 2.2 {
+                    (ihz, ihx)
+                } else {
+                    (ihx, ihz)
+                };
+                out.push(PlannedStructure {
+                    class: in_class,
+                    pos: infill_pos,
+                    yaw: iyaw,
+                    scale: Vec3::new(1.0, iys, 1.0),
+                    tint: dhaka_facade_tint(next_f32(&mut rng)),
+                    casts_shadow: true,
+                    collider_half_extents: Some(Vec3::new(icx, ihy, icz)),
+                    collider_y_center: ihy,
+                });
+            }
+        }
+    }
+
+    // 3. GTA-Style Vista-Terminating Buildings across absent arms on 3-Way T-Junctions & 2-Way Corners!
+    //    When a road ends at a T-junction or bends at a 90° corner, placing a dramatic Shopping Mall
+    //    or Dhaka Apartment directly facing the incoming road creates unforgettable urban skyline vistas!
+    for dir in CardinalDir::ALL {
+        if road_layout.has_arm(dir) {
+            continue;
+        }
+        let vista_dist = road_layout.hub_half_extent + 16.5;
+        let vpos = center + dir.unit_vec() * vista_dist;
+        let (vclass, vhx, vhy, vhz, vys): (MeshClass, f32, f32, f32, f32) = if district == DhakaDistrict::CommercialHub {
+            (MeshClass::ShoppingMall, 10.7, 12.2, 10.4, 1.04)
+        } else if district == DhakaDistrict::OldTownBazaar {
+            (MeshClass::CornerShopLarge, 8.0, 5.1, 7.4, 1.04)
+        } else {
+            (MeshClass::DhakaApartment, 8.8, 10.5, 8.8, 1.0)
+        };
+        if !road_layout.corridor_contains_point(vpos, vhx.max(vhz) + 1.0) {
+            let vyaw = dir.opposite().yaw_rad();
+            let (vcx, vcz) = if matches!(dir, CardinalDir::East | CardinalDir::West) {
+                (vhz, vhx)
+            } else {
+                (vhx, vhz)
+            };
+            out.push(PlannedStructure {
+                class: vclass,
+                pos: vpos,
+                yaw: vyaw,
+                scale: Vec3::new(1.0, vys, 1.0),
+                tint: dhaka_facade_tint(next_f32(&mut rng)),
+                casts_shadow: true,
+                collider_half_extents: Some(Vec3::new(vcx, vhy, vcz)),
+                collider_y_center: vhy,
+            });
+        }
+    }
+
+    out
+}
+
+/// Computes deterministic Ring-0 building & park wall box colliders (exact match with `populate_chunk_ecs`!).
 pub fn chunk_building_colliders(
     coord: ChunkCoord,
     world_seed: u64,
     district: DhakaDistrict,
 ) -> Vec<ChunkStaticBoxCollider> {
-    let center = coord.world_center();
-    let mut rng = coord.deterministic_seed(world_seed);
-    let mut out = Vec::with_capacity(8);
-
-    // 4 quadrant lots around the chunk's central junction (+X/+Z, -X/+Z, +X/-Z, -X/-Z)
-    for &qx in &[-1.0_f32, 1.0_f32] {
-        for &qz in &[-1.0_f32, 1.0_f32] {
-            let r_h = next_f32(&mut rng);
-            let r_tint = next_f32(&mut rng);
-            let Some((_class, hx, hy, hz, _y_scale, _tint)) =
-                quadrant_building_spec(coord, district, qx, qz, r_h, r_tint)
-            else {
-                continue;
-            };
-            let bx = center.x + qx * 34.0;
-            let bz = center.z + qz * 34.0;
-            out.push(ChunkStaticBoxCollider {
-                center: Vec3::new(bx, hy, bz),
-                half_extents: Vec3::new(hx, hy, hz),
-            });
-        }
-    }
-    out
+    let road_layout = ChunkRoadLayout::generate(coord, world_seed);
+    plan_chunk_structures(coord, world_seed, district, &road_layout, true)
+        .into_iter()
+        .filter_map(|s| {
+            s.collider_half_extents.map(|he| ChunkStaticBoxCollider {
+                center: Vec3::new(s.pos.x, s.collider_y_center, s.pos.z),
+                half_extents: he,
+            })
+        })
+        .collect()
 }
 
 /// Populates a single `128m × 128m` chunk in `OpenWorldEcs` at its target `ChunkLodRing`.
@@ -405,13 +662,15 @@ pub fn populate_chunk_ecs(
     ring: ChunkLodRing,
     district: DhakaDistrict,
 ) {
+    use crate::road_graph::{CardinalDir, RoadClass};
+
     world.active_chunks.insert(coord);
     let center = coord.world_center();
-    let mut rng = coord.deterministic_seed(world.world_seed);
+    let mut rng = coord.deterministic_seed(world.world_seed ^ 0xA11C_E909);
     let lod = ring as u8;
     let road_layout = ChunkRoadLayout::generate(coord, world.world_seed);
 
-    // 1. Quadrant Buildings (Ring 0 & Ring 1 get full ground-based Dhaka architecture; Ring 2 gets 1 skyline tower!)
+    // 1. Ring 2 Horizon: ultra-lightweight distant Dhaka skyline silhouette tower (1 entity per chunk!)
     if ring == ChunkLodRing::Ring2Horizon {
         if district != DhakaDistrict::RoadsideParkField {
             let y_scale = 0.95 + next_f32(&mut rng) * 0.65;
@@ -429,162 +688,231 @@ pub fn populate_chunk_ecs(
                         rot: glam::Quat::IDENTITY,
                         scale: Vec3::new(1.25, y_scale, 1.25),
                     },
-                    InstancedMeshRef::static_prop(class, [0.92, 0.93, 0.96, 0.0], false),
+                    InstancedMeshRef::static_prop(class, dhaka_facade_tint(next_f32(&mut rng)), false),
                 ),
             );
         }
         return;
     }
 
-    // Ring 0 & Ring 1: 4 district quadrant buildings grounded cleanly at y = 0.0, facing the central avenue!
-    for &qx in &[-1.0_f32, 1.0_f32] {
-        for &qz in &[-1.0_f32, 1.0_f32] {
-            let r_h = next_f32(&mut rng);
-            let r_tint = next_f32(&mut rng);
-            let Some((class, _hx, _hy, _hz, y_scale, tint)) =
-                quadrant_building_spec(coord, district, qx, qz, r_h, r_tint)
-            else {
-                continue;
-            };
-            let bx = center.x + qx * 34.0;
-            let bz = center.z + qz * 34.0;
-            // Face each storefront/portico (+Z in Blender) cleanly inward toward the chunk's East-West avenue!
-            let yaw = if qz > 0.0 { std::f32::consts::PI } else { 0.0 };
-            world.spawn_in_chunk(
-                coord,
-                lod,
-                (
-                    Transform {
-                        pos: Vec3::new(bx, 0.0, bz),
-                        rot: glam::Quat::from_rotation_y(yaw),
-                        scale: Vec3::new(1.0, y_scale, 1.0),
-                    },
-                    InstancedMeshRef::static_prop(class, tint, ring == ChunkLodRing::Ring0PhysicsAndAi),
-                ),
-            );
-        }
+    let is_ring0 = ring == ChunkLodRing::Ring0PhysicsAndAi;
+
+    // 2. Planned Multi-Lot Architecture, Vista Landmarks & Roadside Playground Structures
+    for s in plan_chunk_structures(coord, world.world_seed, district, &road_layout, is_ring0) {
+        world.spawn_in_chunk(
+            coord,
+            lod,
+            (
+                Transform {
+                    pos: s.pos,
+                    rot: glam::Quat::from_rotation_y(s.yaw),
+                    scale: s.scale,
+                },
+                InstancedMeshRef::static_prop(s.class, s.tint, is_ring0 && s.casts_shadow),
+            ),
+        );
     }
 
-    // 2. Roadside Diverse Trees (Krishnachura, Banyan, Palm) lining avenues & green parks (Ring 0 & Ring 1)
-    let tree_count = match district {
-        DhakaDistrict::RoadsideParkField => 12,
-        DhakaDistrict::ResidentialLane => 8,
-        _ => 6,
+    // 3. Roadside & Park Lush Dhaka Trees (Krishnachura, Banyan with brick ghatla, Coconut Palm)
+    let tree_count = match (district, is_ring0) {
+        (DhakaDistrict::RoadsideParkField, true) => 14,
+        (DhakaDistrict::RoadsideParkField, false) => 8,
+        (DhakaDistrict::ResidentialLane, true) => 9,
+        (_, true) => 7,
+        (_, false) => 4,
     };
     for idx in 0..tree_count {
         let side = if idx % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
-        let t_off = ((idx as f32 / tree_count as f32) - 0.5) * (CHUNK_SIZE_M - 24.0);
-        let jitter = (next_f32(&mut rng) - 0.5) * 4.0;
+        let t_off = ((idx as f32 / tree_count as f32) - 0.5) * (CHUNK_SIZE_M - 22.0);
+        let jitter = (next_f32(&mut rng) - 0.5) * 3.5;
         let (tx, tz) = if district == DhakaDistrict::RoadsideParkField && idx >= 4 {
-            // Cluster shade trees around the perimeter of the open green playground field!
-            (
-                center.x + 18.0 + next_f32(&mut rng) * 38.0,
-                center.z - 46.0 + next_f32(&mut rng) * 92.0,
-            )
+            // Ring the green playground edges with shady Banyans, flame-red Krishnachuras & Palms!
+            let edge_pick = idx % 3;
+            if edge_pick == 0 {
+                (center.x + 54.0 + jitter, center.z - 48.0 + next_f32(&mut rng) * 96.0)
+            } else if edge_pick == 1 {
+                (center.x - 48.0 + next_f32(&mut rng) * 96.0, center.z + 52.0 + jitter)
+            } else {
+                (center.x - 18.0 - next_f32(&mut rng) * 32.0, center.z + 18.0 + next_f32(&mut rng) * 34.0)
+            }
         } else if idx % 4 < 2 {
-            (center.x + side * 15.0 + jitter, center.z + t_off)
+            (center.x + side * 14.5 + jitter, center.z + t_off)
         } else {
-            (center.x + t_off, center.z + side * 15.0 + jitter)
+            (center.x + t_off, center.z + side * 14.5 + jitter)
         };
-        // Avoid placing trees inside any active road asphalt or footpath corridor
-        if road_layout.corridor_contains_point(Vec3::new(tx, 0.0, tz), 1.5) {
+        let tpos = Vec3::new(tx, 0.0, tz);
+        if road_layout.corridor_contains_point(tpos, 1.8) {
             continue;
         }
-        let scale = 0.8 + next_f32(&mut rng) * 0.55;
+        let scale = 0.82 + next_f32(&mut rng) * 0.48;
         let tree_class = match idx % 3 {
             0 => MeshClass::TreeKrishnachura,
             1 => MeshClass::TreeBanyan,
             _ => MeshClass::TreePalm,
         };
         let tree_tint = if tree_class == MeshClass::TreeKrishnachura {
-            [1.08, 0.86, 0.72, 0.0] // Warm flame-red Krishnachura blossom warmth!
+            [1.06, 0.90, 0.80, 0.0]
         } else {
-            [0.88 + next_f32(&mut rng) * 0.2, 0.96, 0.84, 0.0]
+            [0.90 + next_f32(&mut rng) * 0.16, 0.98, 0.88, 0.0]
         };
         world.spawn_in_chunk(
             coord,
             lod,
             (
                 Transform {
-                    pos: Vec3::new(tx, 0.0, tz),
+                    pos: tpos,
                     rot: glam::Quat::from_rotation_y(next_f32(&mut rng) * std::f32::consts::TAU),
                     scale: Vec3::splat(scale),
                 },
-                InstancedMeshRef::static_prop(tree_class, tree_tint, false),
+                InstancedMeshRef::static_prop(tree_class, tree_tint, is_ring0 && tree_class != MeshClass::TreePalm),
             ),
         );
     }
 
-    // 3. Ring-0 Only Street-Level Life: Pan/Tea Stalls, Food Carts, Traffic Signal & Sky Birds!
-    if ring != ChunkLodRing::Ring0PhysicsAndAi {
+    // 4. Ring-0 Only Street-Level Life: Boulevard Medians, Utility Poles, Bus Shelters, Stalls & Birds!
+    if !is_ring0 {
         return;
     }
 
-    // Pan (Betel Leaf) & Tong Tea Stall grounded cleanly on footpath corner (y = 0.16)
-    let stall_pos = Vec3::new(center.x + 15.8, 0.16, center.z + 18.0);
-    world.spawn_in_chunk(
-        coord,
-        lod,
-        (
-            Transform::from_pos_yaw(stall_pos, -std::f32::consts::FRAC_PI_2),
-            InstancedMeshRef::static_prop(MeshClass::PanTeaStall, [1.0, 1.0, 1.0, 0.0], true),
-            InteractableComp {
-                kind: InteractableKind::PanTeaStall,
-                cost_bdt: 20,
-                radius_m: 3.5,
-            },
-        ),
-    );
+    // 4a. Arterial Boulevard Median Planter Islands + Dual LED Streetlamps down every 4-lane arm!
+    for arm in &road_layout.arms {
+        if arm.road_class == RoadClass::ArterialBoulevard {
+            let median_pos = center + arm.dir.unit_vec() * 39.0;
+            world.spawn_in_chunk(
+                coord,
+                lod,
+                (
+                    Transform::from_pos_yaw(median_pos, arm.dir.yaw_rad()),
+                    InstancedMeshRef::static_prop(MeshClass::BoulevardMedian, [1.0, 1.0, 1.0, 0.0], true),
+                ),
+            );
+        }
 
-    // Mobile Fuchka / Chotpoti Street Food Cart + Roadside Seating Bench + Overhead Billboard & Banner!
-    let cart_pos = Vec3::new(center.x - 15.8, 0.16, center.z + 22.0);
-    world.spawn_in_chunk(
-        coord,
-        lod,
-        (
-            Transform::from_pos_yaw(cart_pos, std::f32::consts::FRAC_PI_2),
-            InstancedMeshRef::static_prop(MeshClass::StreetFoodCart, [1.0, 1.0, 1.0, 0.0], true),
-            InteractableComp {
-                kind: InteractableKind::StreetFoodCart,
-                cost_bdt: 30,
-                radius_m: 3.5,
-            },
-        ),
-    );
-    let bench_pos = Vec3::new(center.x + 16.0, 0.16, center.z - 22.0);
-    world.spawn_in_chunk(
-        coord,
-        lod,
-        (
-            Transform::from_pos_yaw(bench_pos, -std::f32::consts::FRAC_PI_2),
-            InstancedMeshRef::static_prop(MeshClass::RoadsideBench, [1.0, 1.0, 1.0, 0.0], false),
-            InteractableComp {
-                kind: InteractableKind::ParkBench,
-                cost_bdt: 0,
-                radius_m: 2.8,
-            },
-        ),
-    );
-    if district == DhakaDistrict::CommercialHub || district == DhakaDistrict::OldTownBazaar {
+        // Authentic Dhaka Concrete Power Utility Poles lining every active road arm's footpath verge!
+        let verge_dist = arm.asphalt_half_width + arm.sidewalk_width - 0.55;
+        let side_vec = Vec3::new(-arm.dir.unit_vec().z, 0.0, arm.dir.unit_vec().x);
+        let pole_pos = center + arm.dir.unit_vec() * 44.0 + side_vec * verge_dist + Vec3::Y * 0.16;
         world.spawn_in_chunk(
             coord,
             lod,
             (
-                Transform::from_pos_yaw(Vec3::new(center.x - 18.0, 0.0, center.z - 26.0), 0.35),
-                InstancedMeshRef::static_prop(MeshClass::OverheadBillboard, [1.0, 1.0, 1.0, 0.0], true),
+                Transform::from_pos_yaw(pole_pos, arm.dir.yaw_rad()),
+                InstancedMeshRef::static_prop(MeshClass::DhakaUtilityPole, [1.0, 1.0, 1.0, 0.0], false),
             ),
         );
     }
-    world.spawn_in_chunk(
-        coord,
-        lod,
-        (
-            Transform::from_pos_yaw(Vec3::new(center.x + 13.8, 0.16, center.z + 36.0), 0.0),
-            InstancedMeshRef::static_prop(MeshClass::RoadsideBanner, [1.0, 1.0, 1.0, 0.0], false),
-        ),
-    );
 
-    // Intersection Traffic Signal Controller & Cantilevered Signal Pole (only at 3-way & 4-way junctions!)
+    // 4b. Dhaka Bus Stop / Rickshaw Stand Passenger Shelter along Commercial & Bazaar footpaths!
+    if matches!(district, DhakaDistrict::CommercialHub | DhakaDistrict::OldTownBazaar) {
+        if let Some(arm) = road_layout.arms.first() {
+            let verge = arm.asphalt_half_width + arm.sidewalk_width + 1.0;
+            let right = Vec3::new(-arm.dir.unit_vec().z, 0.0, arm.dir.unit_vec().x);
+            let bus_pos = center + arm.dir.unit_vec() * 30.0 - right * verge + Vec3::Y * 0.16;
+            if !road_layout.corridor_contains_point(bus_pos, 0.2) {
+                world.spawn_in_chunk(
+                    coord,
+                    lod,
+                    (
+                        Transform::from_pos_yaw(bus_pos, arm.dir.yaw_rad() + std::f32::consts::FRAC_PI_2),
+                        InstancedMeshRef::static_prop(MeshClass::BusStopShelter, [1.0, 1.0, 1.0, 0.0], true),
+                    ),
+                );
+            }
+        }
+    }
+
+    // 4c. Pan (Betel Leaf) & Tong Tea Stall + Mobile Fuchka Cart + Park Benches (safely off roads!)
+    let corner_offset = road_layout.hub_half_extent + 4.8;
+    let stall_pos = Vec3::new(center.x + corner_offset, 0.16, center.z + corner_offset + 4.0);
+    if !road_layout.corridor_contains_point(stall_pos, 0.6) {
+        world.spawn_in_chunk(
+            coord,
+            lod,
+            (
+                Transform::from_pos_yaw(stall_pos, -std::f32::consts::FRAC_PI_2),
+                InstancedMeshRef::static_prop(MeshClass::PanTeaStall, [1.0, 1.0, 1.0, 0.0], true),
+                InteractableComp {
+                    kind: InteractableKind::PanTeaStall,
+                    cost_bdt: 20,
+                    radius_m: 3.5,
+                },
+            ),
+        );
+    }
+
+    let cart_pos = Vec3::new(center.x - corner_offset, 0.16, center.z + corner_offset + 7.0);
+    if !road_layout.corridor_contains_point(cart_pos, 0.6) {
+        world.spawn_in_chunk(
+            coord,
+            lod,
+            (
+                Transform::from_pos_yaw(cart_pos, std::f32::consts::FRAC_PI_2),
+                InstancedMeshRef::static_prop(MeshClass::StreetFoodCart, [1.0, 1.0, 1.0, 0.0], true),
+                InteractableComp {
+                    kind: InteractableKind::StreetFoodCart,
+                    cost_bdt: 30,
+                    radius_m: 3.5,
+                },
+            ),
+        );
+    }
+
+    // Roadside / Park Seating Benches (3 overlooking the pitch in Park blocks, 1 on urban footpaths)
+    let bench_spots: &[(f32, f32, f32)] = if district == DhakaDistrict::RoadsideParkField {
+        &[
+            (18.0, 18.0, std::f32::consts::FRAC_PI_2),
+            (18.0, 30.0, std::f32::consts::FRAC_PI_2),
+            (18.0, -24.0, std::f32::consts::FRAC_PI_2),
+        ]
+    } else {
+        &[(corner_offset, -corner_offset - 6.0, -std::f32::consts::FRAC_PI_2)]
+    };
+    for &(bx, bz, byaw) in bench_spots {
+        let bpos = Vec3::new(center.x + bx, 0.16, center.z + bz);
+        if !road_layout.corridor_contains_point(bpos, 0.4) {
+            world.spawn_in_chunk(
+                coord,
+                lod,
+                (
+                    Transform::from_pos_yaw(bpos, byaw),
+                    InstancedMeshRef::static_prop(MeshClass::RoadsideBench, [1.0, 1.0, 1.0, 0.0], false),
+                    InteractableComp {
+                        kind: InteractableKind::ParkBench,
+                        cost_bdt: 0,
+                        radius_m: 2.8,
+                    },
+                ),
+            );
+        }
+    }
+
+    if district == DhakaDistrict::CommercialHub || district == DhakaDistrict::OldTownBazaar {
+        let bb_pos = Vec3::new(center.x - corner_offset - 3.5, 0.0, center.z - corner_offset - 9.0);
+        if !road_layout.corridor_contains_point(bb_pos, 2.2) {
+            world.spawn_in_chunk(
+                coord,
+                lod,
+                (
+                    Transform::from_pos_yaw(bb_pos, 0.42),
+                    InstancedMeshRef::static_prop(MeshClass::OverheadBillboard, [1.0, 1.0, 1.0, 0.0], true),
+                ),
+            );
+        }
+    }
+
+    let banner_pos = Vec3::new(center.x + corner_offset - 1.2, 0.16, center.z + 36.0);
+    if !road_layout.corridor_contains_point(banner_pos, 0.2) {
+        world.spawn_in_chunk(
+            coord,
+            lod,
+            (
+                Transform::from_pos_yaw(banner_pos, 0.0),
+                InstancedMeshRef::static_prop(MeshClass::RoadsideBanner, [1.0, 1.0, 1.0, 0.0], false),
+            ),
+        );
+    }
+
+    // 4d. Intersection Traffic Signal Controller & Cantilevered Signal Pole (3-way & 4-way junctions!)
     if road_layout.has_traffic_signal {
         let inter_id = ((coord.cx as u32).wrapping_mul(73856093)) ^ ((coord.cz as u32).wrapping_mul(19349663));
         let sig_offset = road_layout.hub_half_extent + 1.8;
@@ -607,7 +935,7 @@ pub fn populate_chunk_ecs(
         );
     }
 
-    // 3 circling Dhaka sky birds per Ring-0 chunk (9 chunks × 3 = 27 live birds overhead!)
+    // 4e. 3 circling Dhaka sky birds per Ring-0 chunk (9 chunks × 3 = 27 live birds overhead!)
     for b in 0..3u16 {
         let flock_id = (((coord.cx & 0xF) << 8) ^ ((coord.cz & 0xF) << 4) ^ (b as i32)) as u16;
         world.spawn_in_chunk(
@@ -630,6 +958,7 @@ pub fn populate_chunk_ecs(
             ),
         );
     }
+    let _ = CardinalDir::North;
 }
 
 #[cfg(test)]
@@ -675,5 +1004,30 @@ mod tests {
             "Entity leak detected: started {initial_entities}, now {}",
             world.entity_count()
         );
+    }
+
+    #[test]
+    fn day9_district_populator_spawns_roadside_playgrounds_and_boulevard_landmarks_clear_of_roads() {
+        let seed = 2026_u64;
+        let mut world = OpenWorldEcs::new(seed);
+        let park_coord = ChunkCoord::new(1, 0);
+        assert_eq!(DhakaDistrict::for_chunk(park_coord, seed), DhakaDistrict::RoadsideParkField);
+        populate_chunk_ecs(&mut world, park_coord, ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::RoadsideParkField);
+
+        let buckets = world.collect_instanced_draws();
+        assert_eq!(buckets.get(&MeshClass::FootballGoalpost).map(|v| v.len()).unwrap_or(0), 2);
+        assert_eq!(buckets.get(&MeshClass::CricketPitch).map(|v| v.len()).unwrap_or(0), 1);
+        assert_eq!(buckets.get(&MeshClass::ParkGazebo).map(|v| v.len()).unwrap_or(0), 1);
+        assert!(buckets.get(&MeshClass::ParkBoundaryWall).map(|v| v.len()).unwrap_or(0) >= 3);
+
+        // Spawn commercial hub (0, 0) must feature Dhaka Clock Tower, Police Station, Boulevard Medians & Utility Poles
+        let mut hub_world = OpenWorldEcs::new(seed);
+        let hub_coord = ChunkCoord::new(0, 0);
+        populate_chunk_ecs(&mut hub_world, hub_coord, ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::CommercialHub);
+        let hub_buckets = hub_world.collect_instanced_draws();
+        assert_eq!(hub_buckets.get(&MeshClass::DhakaClockTower).map(|v| v.len()).unwrap_or(0), 1);
+        assert_eq!(hub_buckets.get(&MeshClass::PoliceStation).map(|v| v.len()).unwrap_or(0), 1);
+        assert!(hub_buckets.get(&MeshClass::BoulevardMedian).map(|v| v.len()).unwrap_or(0) >= 4);
+        assert!(hub_buckets.get(&MeshClass::DhakaUtilityPole).map(|v| v.len()).unwrap_or(0) >= 4);
     }
 }

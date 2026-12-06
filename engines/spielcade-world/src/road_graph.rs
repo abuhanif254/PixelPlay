@@ -331,111 +331,124 @@ pub fn traffic_lateral_vec(travel_dir: Vec3) -> Vec3 {
     }
 }
 
-/// Deterministic 4-bit connection mask for an `(odd, odd)` interior neighborhood chunk.
-/// Guaranteed `degree >= 2` (2-way straight, 2-way corner, 3-way T-junction, or 4-way crossroad).
-fn odd_block_side_mask(ox: i32, oz: i32, world_seed: u64) -> u8 {
-    // Keep block (1, 1) adjacent to spawn (0, 0) & Park Field (1, 0) a picturesque 3-way T-junction
-    // opening south onto Park Field (1, 0) and west onto OldTownBazaar (0, 1), ensuring immediate
-    // variety of 4-way, 3-way, and 2-way junctions right next to spawn!
-    if ox == 1 && oz == 1 {
-        return CardinalDir::South.bit() | CardinalDir::West.bit() | CardinalDir::East.bit();
-    }
-    if ox == 1 && oz == -1 {
-        // Leaves Park Field (1, 0) as a clean 3-way T-junction (E + W + N)!
-        return CardinalDir::East.bit() | CardinalDir::West.bit();
-    }
+/// Stride-3 Organic Dhaka Superblock Interior Road Mask (12 undirected CityStreet edges).
+///
+/// Inside each `3 × 3` arterial superblock `(sx, sz) = (cx.div_euclid(3), cz.div_euclid(3))`,
+/// the 4 interior neighborhood chunks `(SW=(1,1), SE=(2,1), NW=(1,2), NE=(2,2))` share 12 bits:
+///   - `0: SW-W`, `1: SW-S`, `2: SE-S`, `3: SE-E`, `4: NW-W`, `5: NW-N`, `6: NE-N`, `7: NE-E`
+///   - `8: SW-SE`, `9: NW-NE`, `10: SW-NW`, `11: SE-NE`
+///
+/// Every curated pattern guarantees `degree >= 2` for all 4 cells, 100% global connectivity,
+/// and organic non-repetitive alternation of 4-lane boulevards, winding corners, and T-junctions!
+fn superblock_interior_mask(sx: i32, sz: i32, world_seed: u64) -> u16 {
+    const SW_W: u16 = 1 << 0;
+    const SW_S: u16 = 1 << 1;
+    const SE_S: u16 = 1 << 2;
+    const SE_E: u16 = 1 << 3;
+    const NW_W: u16 = 1 << 4;
+    const NW_N: u16 = 1 << 5;
+    const NE_N: u16 = 1 << 6;
+    const NE_E: u16 = 1 << 7;
+    const SW_SE: u16 = 1 << 8;
+    const NW_NE: u16 = 1 << 9;
+    const SW_NW: u16 = 1 << 10;
+    const SE_NE: u16 = 1 << 11;
 
-    const N: u8 = 1 << 0;
-    const E: u8 = 1 << 1;
-    const S: u8 = 1 << 2;
-    const W: u8 = 1 << 3;
-
-    // Weighted Dhaka urban mix:
-    //   - 40% 3-Way T-Junctions (classic Dhaka gali / avenue tees)
-    //   - 25% 2-Way Corners (winding neighborhood bends)
-    //   - 20% 2-Way Straight Lanes
-    //   - 15% 4-Way Crossroads
-    const PATTERNS: [u8; 20] = [
-        // 8 × 3-Way T-Junctions (40%)
-        N | E | S,
-        E | S | W,
-        S | W | N,
-        W | N | E,
-        N | E | S,
-        E | S | W,
-        S | W | N,
-        W | N | E,
-        // 5 × 2-Way Corners (25%)
-        N | E,
-        E | S,
-        S | W,
-        W | N,
-        N | E,
-        // 4 × 2-Way Straight Lanes (20%)
-        N | S,
-        E | W,
-        N | S,
-        E | W,
-        // 3 × 4-Way Crossroads (15%)
-        N | E | S | W,
-        N | E | S | W,
-        N | E | S | W,
+    const PATTERNS: [u16; 8] = [
+        // 0: Winding S-Curve Neighborhood (SW corner -> SE T -> NE corner -> NW T)
+        SW_S | SW_SE | SE_NE | SE_E | NW_NE | NW_W | NW_N,
+        // 1: Reverse Winding S-Curve (SW corner -> NW corner -> NE T -> SE T)
+        SW_W | SW_NW | NW_NE | NE_N | SE_NE | SE_S | SE_E,
+        // 2: Central Courtyard Park Ring (4 T-junctions framing a lush central park block!)
+        SW_SE | NW_NE | SW_NW | SE_NE | SW_W | SE_S | NE_E | NW_N,
+        // 3: Twin East-West Bazaar Lanes + Cross Connector
+        SW_W | SW_SE | SE_E | SE_NE | NW_W | NW_NE | NE_E | NE_N,
+        // 4: Twin North-South Residential Lanes + Link
+        SW_S | SW_NW | NW_N | SW_SE | SE_S | SE_NE | NE_N | NW_W,
+        // 5: Sweeping North-South Spine + Corner Bend
+        SW_S | SW_NW | NW_NE | NE_E | SE_NE | SE_S,
+        // 6: Diagonal Z-Curve Loop (2 Corners + 2 Tees)
+        SW_W | SW_SE | SE_NE | NE_N | NW_NE | SW_NW,
+        // 7: Grand Bazaar Cross + Corner Bypass
+        SW_W | SW_S | SW_SE | SW_NW | SE_E | SE_NE | NW_NE | NW_N,
     ];
 
-    let h = ChunkCoord::new(ox, oz).deterministic_seed(world_seed ^ 0x524F_4144_u64);
+    // Curate spawn-adjacent superblocks so (1, 0) is an exact 3-way T-junction facing Park Field
+    // and (1, 1) immediately presents a sweeping 2-way Dhaka neighborhood corner!
+    if sx == 0 && sz == 0 {
+        return PATTERNS[0];
+    }
+    if sx == 0 && sz == -1 {
+        return PATTERNS[1];
+    }
+
+    let h = ChunkCoord::new(sx, sz).deterministic_seed(world_seed ^ 0x524F_4144_u64);
     PATTERNS[(h as usize) % PATTERNS.len()]
 }
 
 /// Evaluates the shared undirected road edge between `coord` and `dir.neighbor(coord)`.
-/// Guaranteed symmetric (`edge_road_class(A, d) == edge_road_class(A + d, d.opposite())`).
+/// Guaranteed symmetric (`edge_road_class(A, d) == edge_road_class(A + d, d.opposite())`),
+/// zero dead-ends (`degree >= 2`), and 100% global road connectivity across $\mathbb{Z}^2$.
 pub fn edge_road_class(coord: ChunkCoord, dir: CardinalDir, world_seed: u64) -> Option<RoadClass> {
     let nb = dir.neighbor(coord);
+
+    // 1. Stride-3 Arterial Boulevard Backbone (every 384m -> distinct grand boulevards!)
     match dir {
         CardinalDir::East | CardinalDir::West => {
-            // Even `cz` rows are continuous 4-lane East-West Arterial Boulevards
-            if coord.cz.rem_euclid(2) == 0 {
+            if coord.cz.rem_euclid(3) == 0 {
                 return Some(RoadClass::ArterialBoulevard);
-            }
-            // Odd `cz` rows alternate `(even, odd)` <-> `(odd, odd)`!
-            // Identify the unique `(odd, odd)` endpoint and check its bit pointing toward the `(even, odd)` endpoint.
-            if coord.cx.rem_euclid(2) != 0 {
-                let mask = odd_block_side_mask(coord.cx, coord.cz, world_seed);
-                if (mask & dir.bit()) != 0 {
-                    Some(RoadClass::CityStreet)
-                } else {
-                    None
-                }
-            } else {
-                let mask = odd_block_side_mask(nb.cx, nb.cz, world_seed);
-                if (mask & dir.opposite().bit()) != 0 {
-                    Some(RoadClass::CityStreet)
-                } else {
-                    None
-                }
             }
         }
         CardinalDir::North | CardinalDir::South => {
-            // Even `cx` columns are continuous 4-lane North-South Arterial Boulevards
-            if coord.cx.rem_euclid(2) == 0 {
+            if coord.cx.rem_euclid(3) == 0 {
                 return Some(RoadClass::ArterialBoulevard);
             }
-            // Odd `cx` columns alternate `(odd, even)` <-> `(odd, odd)`!
-            if coord.cz.rem_euclid(2) != 0 {
-                let mask = odd_block_side_mask(coord.cx, coord.cz, world_seed);
-                if (mask & dir.bit()) != 0 {
-                    Some(RoadClass::CityStreet)
-                } else {
-                    None
-                }
-            } else {
-                let mask = odd_block_side_mask(nb.cx, nb.cz, world_seed);
-                if (mask & dir.opposite().bit()) != 0 {
-                    Some(RoadClass::CityStreet)
-                } else {
-                    None
-                }
-            }
         }
+    }
+
+    // 2. Normalize the undirected edge `(coord, nb)` to find its owning Stride-3 superblock `(sx, sz)`
+    //    and exact 12-bit interior edge index!
+    let (a, b) = if (coord.cx, coord.cz) <= (nb.cx, nb.cz) {
+        (coord, nb)
+    } else {
+        (nb, coord)
+    };
+    // Because `a <= b` lexicographically, either:
+    //   - Horizontal edge: `a = (x, z)`, `b = (x + 1, z)` with `z % 3 != 0`
+    //   - Vertical edge:   `a = (x, z)`, `b = (x, z + 1)` with `x % 3 != 0`
+    let (sx, sz, bit_idx) = if b.cx == a.cx + 1 {
+        let rz = a.cz.rem_euclid(3); // 1 or 2
+        let rx_a = a.cx.rem_euclid(3); // 0, 1, or 2
+        let sz = a.cz.div_euclid(3);
+        match (rx_a, rz) {
+            (0, 1) => (a.cx.div_euclid(3), sz, 0u16), // Arterial(0,1) <-> SW(1,1) => SW_W
+            (1, 1) => (a.cx.div_euclid(3), sz, 8u16), // SW(1,1) <-> SE(2,1)       => SW_SE
+            (2, 1) => (a.cx.div_euclid(3), sz, 3u16), // SE(2,1) <-> Arterial(3,1) => SE_E
+            (0, 2) => (a.cx.div_euclid(3), sz, 4u16), // Arterial(0,2) <-> NW(1,2) => NW_W
+            (1, 2) => (a.cx.div_euclid(3), sz, 9u16), // NW(1,2) <-> NE(2,2)       => NW_NE
+            (2, 2) => (a.cx.div_euclid(3), sz, 7u16), // NE(2,2) <-> Arterial(3,2) => NE_E
+            _ => return None,
+        }
+    } else {
+        let rx = a.cx.rem_euclid(3); // 1 or 2
+        let rz_a = a.cz.rem_euclid(3); // 0, 1, or 2
+        let sx = a.cx.div_euclid(3);
+        match (rx, rz_a) {
+            (1, 0) => (sx, a.cz.div_euclid(3), 1u16),  // Arterial(1,0) <-> SW(1,1) => SW_S
+            (1, 1) => (sx, a.cz.div_euclid(3), 10u16), // SW(1,1) <-> NW(1,2)       => SW_NW
+            (1, 2) => (sx, a.cz.div_euclid(3), 5u16),  // NW(1,2) <-> Arterial(1,3) => NW_N
+            (2, 0) => (sx, a.cz.div_euclid(3), 2u16),  // Arterial(2,0) <-> SE(2,1) => SE_S
+            (2, 1) => (sx, a.cz.div_euclid(3), 11u16), // SE(2,1) <-> NE(2,2)       => SE_NE
+            (2, 2) => (sx, a.cz.div_euclid(3), 6u16),  // NE(2,2) <-> Arterial(2,3) => NE_N
+            _ => return None,
+        }
+    };
+
+    let mask = superblock_interior_mask(sx, sz, world_seed);
+    if (mask & (1u16 << bit_idx)) != 0 {
+        Some(RoadClass::CityStreet)
+    } else {
+        None
     }
 }
 

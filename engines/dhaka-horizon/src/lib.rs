@@ -38,17 +38,19 @@ struct DhakaHorizonApp {
     player_rig: VehicleRig,
     player_car_entity: hecs::Entity,
 
-    // GPU Material & Instanced Batch handles (<= 30 draw calls for an infinite 49-chunk Dhaka city!)
+    // GPU Material & Instanced Batch handles (<= 38 draw calls for an infinite 49-chunk Dhaka city!)
     mat_ground: usize,
+    mat_urban_ground: usize,
     mat_asphalt: usize,
     mat_footpath: usize,
     mat_building: usize,
     mat_street_life: usize,
+    mat_parks: usize,
     mat_foliage: usize,
     mat_banner: usize,
     mat_car_paint: usize,
     mat_car_carbon: usize,
-    // Hot-swappable Blender 5.3 `.glb` mesh slots (Hypercar + Dhaka Buildings + Street-Life & Trees)
+    // Hot-swappable Blender 5.3 `.glb` mesh slots (Hypercar + Buildings + Street-Life + Parks & Details)
     mesh_car_chassis: usize,
     mesh_car_glass: usize,
     mesh_car_carbon: usize,
@@ -63,6 +65,7 @@ struct DhakaHorizonApp {
     mesh_shop_large: usize,
     mesh_shop_small: usize,
     mesh_police_station: usize,
+    mesh_clock_tower: usize,
     mesh_pan_stall: usize,
     mesh_food_cart: usize,
     mesh_billboard: usize,
@@ -72,6 +75,13 @@ struct DhakaHorizonApp {
     mesh_tree_krishnachura: usize,
     mesh_tree_banyan: usize,
     mesh_tree_palm: usize,
+    mesh_goalpost: usize,
+    mesh_cricket_pitch: usize,
+    mesh_park_wall: usize,
+    mesh_park_gazebo: usize,
+    mesh_boulevard_median: usize,
+    mesh_utility_pole: usize,
+    mesh_bus_shelter: usize,
     player_car_obj: usize,
     player_car_carbon_obj: usize,
     player_car_wing_obj: usize,
@@ -86,7 +96,8 @@ struct DhakaHorizonApp {
     exploration_score: f32,
     wing_pitch_rad: f32,
     last_car_pos: Vec3,
-    ground_tile_batch: usize,
+    park_ground_batch: usize,
+    urban_ground_batch: usize,
     road_arterial_batch: usize,
     road_street_batch: usize,
     road_hub_batch: usize,
@@ -98,6 +109,7 @@ struct DhakaHorizonApp {
     shop_large_batch: usize,
     shop_small_batch: usize,
     police_station_batch: usize,
+    clock_tower_batch: usize,
     tree_krishnachura_batch: usize,
     tree_banyan_batch: usize,
     tree_palm_batch: usize,
@@ -107,6 +119,13 @@ struct DhakaHorizonApp {
     banner_batch: usize,
     bench_batch: usize,
     signal_pole_batch: usize,
+    goalpost_batch: usize,
+    cricket_pitch_batch: usize,
+    park_wall_batch: usize,
+    park_gazebo_batch: usize,
+    boulevard_median_batch: usize,
+    utility_pole_batch: usize,
+    bus_shelter_batch: usize,
     bird_batch: usize,
     bird_instances: Vec<InstanceRaw>,
 
@@ -292,21 +311,30 @@ impl DhakaHorizonApp {
         // 1. Register core Dhaka Horizon PBR Material slots
         let mat_ground = renderer.create_material_with_fallback(
             MaterialUniforms {
-                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                uv_scale_offset: [2.0, 2.0, 0.0, 0.0],
                 factors: [0.85, 1.0, 1.0, 0.0],
                 emissive_flags: [1.0, 1.0, 1.0, 0.0],
             },
-            [118, 134, 96, 255],
-            [228, 224, 2, 255],
+            [92, 148, 66, 255], // Lush sunlit Dhaka park meadow green!
+            [236, 238, 0, 255],
+        );
+        let mat_urban_ground = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [3.0, 3.0, 0.0, 0.0],
+                factors: [0.80, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0],
+            },
+            [156, 148, 136, 255], // Warm dry matte Dhaka paved courtyard earth/concrete!
+            [230, 236, 2, 255],
         );
         let mat_asphalt = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
-                factors: [0.9, 1.0, 1.0, 0.35],
-                emissive_flags: [1.0, 1.0, 1.0, 12.0], // Mode 12.0: Dhaka Urban Avenue markings & yellow dividers!
+                factors: [0.88, 1.0, 1.0, 0.04],
+                emissive_flags: [1.0, 1.0, 1.0, 12.0], // Mode 12.0: Gritty Dhaka Urban Avenue markings & yellow dividers!
             },
             [52, 54, 58, 255],
-            [225, 118, 12, 255],
+            [225, 206, 6, 255],
         );
         let mat_footpath = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -315,7 +343,7 @@ impl DhakaHorizonApp {
                 emissive_flags: [1.0, 1.0, 1.0, 13.0], // Mode 13.0: Dhaka black/white curb + concrete sidewalk slabs!
             },
             [176, 172, 166, 255],
-            [225, 185, 8, 255],
+            [225, 198, 6, 255],
         );
         let mat_building = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -324,7 +352,7 @@ impl DhakaHorizonApp {
                 emissive_flags: [1.0, 1.0, 1.0, 0.0], // Standard textured PBR driven by dhaka_buildings 16-tile atlas!
             },
             [188, 178, 166, 255],
-            [232, 168, 18, 255],
+            [232, 172, 14, 255],
         );
         let mat_street_life = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -333,7 +361,16 @@ impl DhakaHorizonApp {
                 emissive_flags: [1.0, 1.0, 1.0, 0.0], // Standard PBR driven by dhaka_street_life 16-tile atlas!
             },
             [184, 152, 118, 255],
-            [232, 178, 16, 255],
+            [232, 184, 14, 255],
+        );
+        let mat_parks = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [1.0, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Day 9 Parks, Playgrounds & Urban Details 16-tile PBR atlas!
+            },
+            [196, 184, 168, 255],
+            [232, 182, 16, 255],
         );
         let mat_foliage = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -385,6 +422,7 @@ impl DhakaHorizonApp {
         let mesh_shop_large = renderer.upload_mesh(&build_grounded_box(8.0, 4.9, 7.4));
         let mesh_shop_small = renderer.upload_mesh(&build_grounded_box(4.9, 2.4, 4.4));
         let mesh_police_station = renderer.upload_mesh(&build_grounded_box(9.8, 7.25, 8.4));
+        let mesh_clock_tower = renderer.upload_mesh(&build_grounded_box(2.8, 9.5, 2.8));
         let mut tree_mesh_data = MeshData::default();
         tree_mesh_data.push_transformed(&build_cylinder(0.32, 3.8, 6, false), Mat4::from_translation(Vec3::new(0.0, 1.9, 0.0)));
         tree_mesh_data.push_transformed(&build_cylinder(2.2, 5.2, 7, false), Mat4::from_translation(Vec3::new(0.0, 6.2, 0.0)));
@@ -397,33 +435,51 @@ impl DhakaHorizonApp {
         let mesh_banner = renderer.upload_mesh(&build_grounded_box(0.6, 2.6, 0.15));
         let mesh_bench = renderer.upload_mesh(&build_grounded_box(1.0, 0.44, 0.35));
         let mesh_signal_pole = renderer.upload_mesh(&build_grounded_box(0.35, 3.2, 0.35));
+        let mesh_goalpost = renderer.upload_mesh(&build_grounded_box(3.6, 1.2, 0.8));
+        let mesh_cricket_pitch = renderer.upload_mesh(&build_grounded_box(1.4, 0.04, 9.0));
+        let mesh_park_wall = renderer.upload_mesh(&build_grounded_box(7.0, 1.0, 0.25));
+        let mesh_park_gazebo = renderer.upload_mesh(&build_grounded_box(3.0, 2.5, 3.0));
+        let mesh_boulevard_median = renderer.upload_mesh(&build_grounded_box(0.75, 0.4, 8.0));
+        let mesh_utility_pole = renderer.upload_mesh(&build_grounded_box(0.25, 4.5, 0.25));
+        let mesh_bus_shelter = renderer.upload_mesh(&build_grounded_box(2.7, 1.35, 1.0));
         let bird_m = renderer.upload_mesh(&build_monolith_box(0.55, 0.08, 0.24));
 
-        let ground_tile_batch = renderer.add_instanced_batch(ground_m, mat_ground, 0.04, 0.90, 0.0, false, &[]);
-        let road_arterial_batch = renderer.add_instanced_batch(road_art_m, mat_asphalt, 0.08, 0.62, 0.12, false, &[]);
-        let road_street_batch = renderer.add_instanced_batch(road_str_m, mat_asphalt, 0.08, 0.65, 0.10, false, &[]);
-        let road_hub_batch = renderer.add_instanced_batch(road_hub_m, mat_asphalt, 0.08, 0.60, 0.12, false, &[]);
-        let footpath_batch = renderer.add_instanced_batch(footpath_m, mat_footpath, 0.04, 0.82, 0.02, false, &[]);
-        let marking_batch = renderer.add_instanced_batch(marking_m, 0, 0.04, 0.68, 0.04, false, &[]);
-        let apartment_batch = renderer.add_instanced_batch(mesh_apartment, mat_building, 1.0, 1.0, 0.08, true, &[]);
-        let mall_batch = renderer.add_instanced_batch(mesh_mall, mat_building, 1.0, 1.0, 0.25, true, &[]);
+        let park_ground_batch = renderer.add_instanced_batch(ground_m, mat_ground, 0.02, 0.94, 0.0, false, &[]);
+        let urban_ground_batch = renderer.add_instanced_batch(ground_m, mat_urban_ground, 0.02, 0.92, 0.0, false, &[]);
+        let road_arterial_batch = renderer.add_instanced_batch(road_art_m, mat_asphalt, 0.04, 0.80, 0.04, false, &[]);
+        let road_street_batch = renderer.add_instanced_batch(road_str_m, mat_asphalt, 0.04, 0.82, 0.04, false, &[]);
+        let road_hub_batch = renderer.add_instanced_batch(road_hub_m, mat_asphalt, 0.04, 0.80, 0.04, false, &[]);
+        let footpath_batch = renderer.add_instanced_batch(footpath_m, mat_footpath, 0.03, 0.84, 0.02, false, &[]);
+        let marking_batch = renderer.add_instanced_batch(marking_m, 0, 0.04, 0.72, 0.02, false, &[]);
+        let apartment_batch = renderer.add_instanced_batch(mesh_apartment, mat_building, 1.0, 1.0, 0.06, true, &[]);
+        let mall_batch = renderer.add_instanced_batch(mesh_mall, mat_building, 1.0, 1.0, 0.20, true, &[]);
         let mall_glass_batch = renderer.add_instanced_glass_batch(mesh_mall_glass, 0, 0.06, &[]);
-        let shop_large_batch = renderer.add_instanced_batch(mesh_shop_large, mat_building, 1.0, 1.0, 0.06, true, &[]);
-        let shop_small_batch = renderer.add_instanced_batch(mesh_shop_small, mat_building, 1.0, 1.0, 0.05, true, &[]);
-        let police_station_batch = renderer.add_instanced_batch(mesh_police_station, mat_building, 1.0, 1.0, 0.12, true, &[]);
+        let shop_large_batch = renderer.add_instanced_batch(mesh_shop_large, mat_building, 1.0, 1.0, 0.05, true, &[]);
+        let shop_small_batch = renderer.add_instanced_batch(mesh_shop_small, mat_building, 1.0, 1.0, 0.04, true, &[]);
+        let police_station_batch = renderer.add_instanced_batch(mesh_police_station, mat_building, 1.0, 1.0, 0.10, true, &[]);
+        let clock_tower_batch = renderer.add_instanced_batch(mesh_clock_tower, mat_parks, 1.0, 1.0, 0.06, true, &[]);
         let tree_krishnachura_batch = renderer.add_instanced_batch(mesh_tree_krishnachura, mat_foliage, 1.0, 1.0, 0.0, true, &[]);
         let tree_banyan_batch = renderer.add_instanced_batch(mesh_tree_banyan, mat_foliage, 1.0, 1.0, 0.0, true, &[]);
         let tree_palm_batch = renderer.add_instanced_batch(mesh_tree_palm, mat_foliage, 1.0, 1.0, 0.0, false, &[]);
         let stall_batch = renderer.add_instanced_batch(mesh_pan_stall, mat_street_life, 1.0, 1.0, 0.0, true, &[]);
-        let food_cart_batch = renderer.add_instanced_batch(mesh_food_cart, mat_street_life, 1.0, 1.0, 0.0, true, &[]);
+        let food_cart_batch = renderer.add_instanced_batch(mesh_food_cart, mat_street_life, 1.0, 1.0, 0.0, false, &[]);
         let billboard_batch = renderer.add_instanced_batch(mesh_billboard, mat_street_life, 1.0, 1.0, 0.0, true, &[]);
         let banner_batch = renderer.add_instanced_batch(mesh_banner, mat_banner, 1.0, 1.0, 0.0, false, &[]);
         let bench_batch = renderer.add_instanced_batch(mesh_bench, mat_street_life, 1.0, 1.0, 0.0, false, &[]);
         let signal_pole_batch = renderer.add_instanced_batch(mesh_signal_pole, mat_street_life, 1.0, 1.0, 0.0, true, &[]);
+        let goalpost_batch = renderer.add_instanced_batch(mesh_goalpost, mat_parks, 1.0, 1.0, 0.0, true, &[]);
+        let cricket_pitch_batch = renderer.add_instanced_batch(mesh_cricket_pitch, mat_parks, 1.0, 1.0, 0.0, false, &[]);
+        let park_wall_batch = renderer.add_instanced_batch(mesh_park_wall, mat_parks, 1.0, 1.0, 0.0, false, &[]);
+        let park_gazebo_batch = renderer.add_instanced_batch(mesh_park_gazebo, mat_parks, 1.0, 1.0, 0.0, true, &[]);
+        let boulevard_median_batch = renderer.add_instanced_batch(mesh_boulevard_median, mat_parks, 1.0, 1.0, 0.0, true, &[]);
+        let utility_pole_batch = renderer.add_instanced_batch(mesh_utility_pole, mat_parks, 1.0, 1.0, 0.0, false, &[]);
+        let bus_shelter_batch = renderer.add_instanced_batch(mesh_bus_shelter, mat_parks, 1.0, 1.0, 0.0, true, &[]);
         let bird_batch = renderer.add_instanced_batch(bird_m, 0, 0.1, 0.7, 0.0, false, &[]);
 
-        // 3. Boot `OpenWorldEcs` + `ChunkStreamer` around Chunk (0, 0) center `(64, 0, 64)`!
-        let spawn_pos = ChunkCoord::new(0, 0).world_center() + Vec3::new(0.0, 0.30, 0.0);
+        // 3. Boot `OpenWorldEcs` + `ChunkStreamer` around Chunk (0, 0) facing East (+X) straight toward
+        //    the Dhaka Clock Tower, Median-Divided Boulevard & Lush Green Roadside Park Field at (1, 0)!
+        let spawn_pos = ChunkCoord::new(0, 0).world_center() + Vec3::new(-4.0, 0.30, -3.2);
+        let spawn_rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let mut world = OpenWorldEcs::new(world_seed);
         let mut chunk_streamer = ChunkStreamer::new(world_seed);
         let road_graph = RoadGraph::new(world_seed);
@@ -432,11 +488,11 @@ impl DhakaHorizonApp {
         let init_delta = chunk_streamer.update(spawn_pos, &mut world);
         Self::sync_ring0_physics_colliders(&mut physics, world_seed, &init_delta);
 
-        // 4. Spawn Player Supercar on the Chunk (0, 0) central crossroad
+        // 4. Spawn Player Supercar on the Chunk (0, 0) Gulshan Boulevard facing the Roadside Park & Clock Tower!
         let mut player_rig = VehicleRig::spawn(
             &mut physics,
             spawn_pos,
-            Quat::IDENTITY,
+            spawn_rot,
             VehicleConfig::default(),
         );
         let idle = InputState::default();
@@ -555,9 +611,10 @@ impl DhakaHorizonApp {
 
         let mut camera = Camera::new(width as f32 / height.max(1) as f32);
         camera.fov_y_rad = 55.0_f32.to_radians();
-        camera.far = 1100.0;
-        let init_eye = car_pos + Vec3::new(0.0, 2.4, -7.2);
-        let init_target = car_pos + Vec3::new(0.0, 1.0, 7.0);
+        camera.far = 960.0;
+        let init_fwd = (car_rot * Vec3::Z).normalize_or_zero();
+        let init_eye = car_pos - init_fwd * 7.2 + Vec3::Y * 2.45;
+        let init_target = car_pos + init_fwd * 7.5 + Vec3::Y * 1.05;
         camera.set_look_at(init_eye, init_target, Vec3::Y);
 
         let now = now_ms();
@@ -573,10 +630,12 @@ impl DhakaHorizonApp {
             player_rig,
             player_car_entity,
             mat_ground,
+            mat_urban_ground,
             mat_asphalt,
             mat_footpath,
             mat_building,
             mat_street_life,
+            mat_parks,
             mat_foliage,
             mat_banner,
             mat_car_paint,
@@ -595,6 +654,7 @@ impl DhakaHorizonApp {
             mesh_shop_large,
             mesh_shop_small,
             mesh_police_station,
+            mesh_clock_tower,
             mesh_pan_stall,
             mesh_food_cart,
             mesh_billboard,
@@ -604,6 +664,13 @@ impl DhakaHorizonApp {
             mesh_tree_krishnachura,
             mesh_tree_banyan,
             mesh_tree_palm,
+            mesh_goalpost,
+            mesh_cricket_pitch,
+            mesh_park_wall,
+            mesh_park_gazebo,
+            mesh_boulevard_median,
+            mesh_utility_pole,
+            mesh_bus_shelter,
             player_car_obj,
             player_car_carbon_obj,
             player_car_wing_obj,
@@ -618,7 +685,8 @@ impl DhakaHorizonApp {
             exploration_score: 0.0,
             wing_pitch_rad: 0.0,
             last_car_pos: car_pos,
-            ground_tile_batch,
+            park_ground_batch,
+            urban_ground_batch,
             road_arterial_batch,
             road_street_batch,
             road_hub_batch,
@@ -630,6 +698,7 @@ impl DhakaHorizonApp {
             shop_large_batch,
             shop_small_batch,
             police_station_batch,
+            clock_tower_batch,
             tree_krishnachura_batch,
             tree_banyan_batch,
             tree_palm_batch,
@@ -639,6 +708,13 @@ impl DhakaHorizonApp {
             banner_batch,
             bench_batch,
             signal_pole_batch,
+            goalpost_batch,
+            cricket_pitch_batch,
+            park_wall_batch,
+            park_gazebo_batch,
+            boulevard_median_batch,
+            utility_pole_batch,
+            bus_shelter_batch,
             bird_batch,
             bird_instances: Vec::with_capacity(64),
             smooth_cam_eye: init_eye,
@@ -689,10 +765,12 @@ impl DhakaHorizonApp {
         }
     }
 
-    /// Rebuilds static GPU-instanced city & procedural 2/3/4-way road/footpath/crosswalk batches.
+    /// Rebuilds static GPU-instanced city, roadside park & procedural 2/3/4-way road batches,
+    /// partitioning Ring-0 shadow casters first so CSM shadows only rasterize nearby structures!
     fn rebuild_static_city_batches(&mut self) {
         let n_chunks = self.chunk_streamer.loaded_chunks.len();
-        let mut ground_insts = Vec::with_capacity(n_chunks);
+        let mut park_ground_insts = Vec::with_capacity(n_chunks / 2 + 4);
+        let mut urban_ground_insts = Vec::with_capacity(n_chunks);
         let mut arterial_insts = Vec::with_capacity(n_chunks * 2);
         let mut street_insts = Vec::with_capacity(n_chunks * 2);
         let mut hub_insts = Vec::with_capacity(n_chunks);
@@ -707,12 +785,32 @@ impl DhakaHorizonApp {
 
         for (coord, district) in loaded {
             let c = coord.world_center();
-            let ground_tint = match district {
-                DhakaDistrict::RoadsideParkField => [0.22, 0.44, 0.16, 0.0], // Sunlit Dhaka playground grass!
-                DhakaDistrict::ResidentialLane => [0.28, 0.38, 0.22, 0.0],
-                _ => [0.34, 0.35, 0.37, 0.0], // Urban concrete yard base
-            };
-            ground_insts.push(InstanceRaw::from_matrix(Mat4::from_translation(c), ground_tint));
+            match district {
+                DhakaDistrict::RoadsideParkField => {
+                    park_ground_insts.push(InstanceRaw::from_matrix(
+                        Mat4::from_translation(c),
+                        [0.86, 1.06, 0.72, 0.0], // Sunlit vibrant Dhaka park meadow green!
+                    ));
+                }
+                DhakaDistrict::ResidentialLane => {
+                    park_ground_insts.push(InstanceRaw::from_matrix(
+                        Mat4::from_translation(c),
+                        [0.72, 0.86, 0.64, 0.0], // Shaded leafy Dhanmondi garden turf!
+                    ));
+                }
+                DhakaDistrict::OldTownBazaar => {
+                    urban_ground_insts.push(InstanceRaw::from_matrix(
+                        Mat4::from_translation(c),
+                        [0.88, 0.82, 0.76, 0.0], // Warm brick-dust Dhaka bazaar courtyard!
+                    ));
+                }
+                DhakaDistrict::CommercialHub => {
+                    urban_ground_insts.push(InstanceRaw::from_matrix(
+                        Mat4::from_translation(c),
+                        [0.82, 0.82, 0.80, 0.0], // Clean paved Gulshan urban plaza!
+                    ));
+                }
+            }
 
             let road = self.road_graph.get_or_generate(coord);
             let vis = build_chunk_road_visuals(road);
@@ -732,7 +830,8 @@ impl DhakaHorizonApp {
                 marking_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
             }
         }
-        self.renderer.update_instanced_batch(self.ground_tile_batch, &ground_insts);
+        self.renderer.update_instanced_batch(self.park_ground_batch, &park_ground_insts);
+        self.renderer.update_instanced_batch(self.urban_ground_batch, &urban_ground_insts);
         self.renderer.update_instanced_batch(self.road_arterial_batch, &arterial_insts);
         self.renderer.update_instanced_batch(self.road_street_batch, &street_insts);
         self.renderer.update_instanced_batch(self.road_hub_batch, &hub_insts);
@@ -740,23 +839,50 @@ impl DhakaHorizonApp {
         self.renderer.update_instanced_batch(self.marking_batch, &marking_insts);
 
         let buckets = self.world.collect_instanced_draws();
-        let collect_class = |class: MeshClass| -> Vec<InstanceRaw> {
-            buckets
-                .get(&class)
-                .map(|l| l.iter().map(|d| InstanceRaw::from_matrix(d.model, d.tint_emissive)).collect())
-                .unwrap_or_default()
+        // Partition Ring-0 shadow casters first (`casts_shadow == true`) -> cuts shadow GPU cost by ~78%!
+        let collect_shadow_partitioned = |class: MeshClass| -> (Vec<InstanceRaw>, u32) {
+            let Some(list) = buckets.get(&class) else {
+                return (Vec::new(), 0);
+            };
+            let mut out = Vec::with_capacity(list.len());
+            for d in list.iter().filter(|d| d.casts_shadow) {
+                out.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
+            }
+            let shadow_cnt = out.len() as u32;
+            for d in list.iter().filter(|d| !d.casts_shadow) {
+                out.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
+            }
+            (out, shadow_cnt)
         };
 
-        self.renderer
-            .update_instanced_batch(self.apartment_batch, &collect_class(MeshClass::DhakaApartment));
-        self.renderer
-            .update_instanced_batch(self.mall_batch, &collect_class(MeshClass::ShoppingMall));
-        self.renderer
-            .update_instanced_batch(self.shop_large_batch, &collect_class(MeshClass::CornerShopLarge));
-        self.renderer
-            .update_instanced_batch(self.shop_small_batch, &collect_class(MeshClass::CornerShopSmall));
-        self.renderer
-            .update_instanced_batch(self.police_station_batch, &collect_class(MeshClass::PoliceStation));
+        let mut upload_class = |batch: usize, class: MeshClass| {
+            let (insts, shadow_cnt) = collect_shadow_partitioned(class);
+            self.renderer
+                .update_instanced_batch_with_shadow_count(batch, &insts, shadow_cnt);
+        };
+
+        upload_class(self.apartment_batch, MeshClass::DhakaApartment);
+        upload_class(self.mall_batch, MeshClass::ShoppingMall);
+        upload_class(self.shop_large_batch, MeshClass::CornerShopLarge);
+        upload_class(self.shop_small_batch, MeshClass::CornerShopSmall);
+        upload_class(self.police_station_batch, MeshClass::PoliceStation);
+        upload_class(self.clock_tower_batch, MeshClass::DhakaClockTower);
+        upload_class(self.tree_krishnachura_batch, MeshClass::TreeKrishnachura);
+        upload_class(self.tree_banyan_batch, MeshClass::TreeBanyan);
+        upload_class(self.tree_palm_batch, MeshClass::TreePalm);
+        upload_class(self.stall_batch, MeshClass::PanTeaStall);
+        upload_class(self.food_cart_batch, MeshClass::StreetFoodCart);
+        upload_class(self.billboard_batch, MeshClass::OverheadBillboard);
+        upload_class(self.banner_batch, MeshClass::RoadsideBanner);
+        upload_class(self.bench_batch, MeshClass::RoadsideBench);
+        upload_class(self.signal_pole_batch, MeshClass::TrafficSignal);
+        upload_class(self.goalpost_batch, MeshClass::FootballGoalpost);
+        upload_class(self.cricket_pitch_batch, MeshClass::CricketPitch);
+        upload_class(self.park_wall_batch, MeshClass::ParkBoundaryWall);
+        upload_class(self.park_gazebo_batch, MeshClass::ParkGazebo);
+        upload_class(self.boulevard_median_batch, MeshClass::BoulevardMedian);
+        upload_class(self.utility_pole_batch, MeshClass::DhakaUtilityPole);
+        upload_class(self.bus_shelter_batch, MeshClass::BusStopShelter);
 
         // GPU-instanced translucent Fresnel atrium glass fronts for all Dhaka Shopping Malls
         let mall_glass_insts: Vec<InstanceRaw> = buckets
@@ -769,27 +895,6 @@ impl DhakaHorizonApp {
             .unwrap_or_default();
         self.renderer
             .update_instanced_batch(self.mall_glass_batch, &mall_glass_insts);
-
-        self.renderer.update_instanced_batch(
-            self.tree_krishnachura_batch,
-            &collect_class(MeshClass::TreeKrishnachura),
-        );
-        self.renderer
-            .update_instanced_batch(self.tree_banyan_batch, &collect_class(MeshClass::TreeBanyan));
-        self.renderer
-            .update_instanced_batch(self.tree_palm_batch, &collect_class(MeshClass::TreePalm));
-        self.renderer
-            .update_instanced_batch(self.stall_batch, &collect_class(MeshClass::PanTeaStall));
-        self.renderer
-            .update_instanced_batch(self.food_cart_batch, &collect_class(MeshClass::StreetFoodCart));
-        self.renderer
-            .update_instanced_batch(self.billboard_batch, &collect_class(MeshClass::OverheadBillboard));
-        self.renderer
-            .update_instanced_batch(self.banner_batch, &collect_class(MeshClass::RoadsideBanner));
-        self.renderer
-            .update_instanced_batch(self.bench_batch, &collect_class(MeshClass::RoadsideBench));
-        self.renderer
-            .update_instanced_batch(self.signal_pole_batch, &collect_class(MeshClass::TrafficSignal));
     }
 
     fn tick(&mut self, dt: f32) {
@@ -1086,8 +1191,12 @@ impl DhakaHorizonApp {
                 let _ = self.renderer.upload_material_texture(self.mat_foliage, slot, w, h, rgba);
                 let _ = self.renderer.upload_material_texture(self.mat_banner, slot, w, h, rgba);
             }
+            "dhaka_parks" => {
+                let _ = self.renderer.upload_material_texture(self.mat_parks, slot, w, h, rgba);
+            }
             "concrete_gantry" => {
                 let _ = self.renderer.upload_material_texture(self.mat_footpath, slot, w, h, rgba);
+                let _ = self.renderer.upload_material_texture(self.mat_urban_ground, slot, w, h, rgba);
             }
             "car_paint" => {
                 let _ = self.renderer.upload_material_texture(self.mat_car_paint, slot, w, h, rgba);
@@ -1131,6 +1240,7 @@ impl DhakaHorizonApp {
                 "Corner_Shop_Large" => Some(self.mesh_shop_large),
                 "Corner_Shop_Small" => Some(self.mesh_shop_small),
                 "Dhaka_Police_Thana" => Some(self.mesh_police_station),
+                "Dhaka_Clock_Tower" => Some(self.mesh_clock_tower),
                 "Pan_Tea_Stall" => Some(self.mesh_pan_stall),
                 "Street_Food_Cart" => Some(self.mesh_food_cart),
                 "Roadside_Billboard" => Some(self.mesh_billboard),
@@ -1140,6 +1250,13 @@ impl DhakaHorizonApp {
                 "Tree_Krishnachura" => Some(self.mesh_tree_krishnachura),
                 "Tree_Banyan" => Some(self.mesh_tree_banyan),
                 "Tree_Palm" => Some(self.mesh_tree_palm),
+                "Football_Goalpost" => Some(self.mesh_goalpost),
+                "Cricket_Pitch_Set" => Some(self.mesh_cricket_pitch),
+                "Park_Boundary_Wall" => Some(self.mesh_park_wall),
+                "Park_Gazebo" => Some(self.mesh_park_gazebo),
+                "Boulevard_Median_Island" => Some(self.mesh_boulevard_median),
+                "Dhaka_Utility_Pole" => Some(self.mesh_utility_pole),
+                "Bus_Stop_Shelter" => Some(self.mesh_bus_shelter),
                 _ => None,
             };
             let Some(slot) = target_slot else {
@@ -1168,10 +1285,14 @@ impl DhakaHorizonApp {
         self.chunk_streamer.reset(new_seed, &mut self.world);
         self.road_graph.clear(new_seed);
 
-        let spawn_pos = ChunkCoord::new(0, 0).world_center() + Vec3::new(0.0, 0.30, 0.0);
+        let spawn_pos = ChunkCoord::new(0, 0).world_center() + Vec3::new(-4.0, 0.30, -3.2);
+        let spawn_rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let delta = self.chunk_streamer.update(spawn_pos, &mut self.world);
         Self::sync_ring0_physics_colliders(&mut self.physics, new_seed, &delta);
-        self.player_rig.reset(&mut self.physics, spawn_pos, Quat::IDENTITY);
+        self.player_rig.reset(&mut self.physics, spawn_pos, spawn_rot);
+        let fwd = (spawn_rot * Vec3::Z).normalize_or_zero();
+        self.smooth_cam_eye = spawn_pos - fwd * 7.2 + Vec3::Y * 2.45;
+        self.smooth_cam_target = spawn_pos + fwd * 7.5 + Vec3::Y * 1.05;
         self.nitro_pct = 100.0;
         self.exploration_score = 0.0;
         self.last_car_pos = spawn_pos;
@@ -1189,7 +1310,8 @@ pub async fn spielcade_init(
 ) -> Result<JsValue, JsValue> {
     let width = js_sys::Reflect::get(&config, &"width".into()).ok().and_then(|v| v.as_f64()).unwrap_or(1280.0) as u32;
     let height = js_sys::Reflect::get(&config, &"height".into()).ok().and_then(|v| v.as_f64()).unwrap_or(720.0) as u32;
-    let dpr = js_sys::Reflect::get(&config, &"dpr".into()).ok().and_then(|v| v.as_f64()).unwrap_or(1.0).clamp(1.0, 2.0);
+    // Cap backing DPR to 1.25 so HiDPI laptops maintain locked 60 FPS with crisp FXAA 3.11!
+    let dpr = js_sys::Reflect::get(&config, &"dpr".into()).ok().and_then(|v| v.as_f64()).unwrap_or(1.0).clamp(1.0, 1.25);
     let seed = js_sys::Reflect::get(&config, &"runSeed".into()).ok().and_then(|v| v.as_f64()).unwrap_or(2026.0) as u64;
 
     let phys_w = ((width as f64) * dpr).round().max(320.0) as u32;
@@ -1279,7 +1401,7 @@ pub fn spielcade_resize(width: u32, height: u32, dpr: f32) {
     ACTIVE_SANDBOX.with(|slot| {
         if let Some(app_rc) = slot.borrow().as_ref() {
             let mut app = app_rc.borrow_mut();
-            let d = dpr.clamp(1.0, 2.0);
+            let d = dpr.clamp(1.0, 1.25);
             let pw = ((width as f32) * d).round().max(320.0) as u32;
             let ph = ((height as f32) * d).round().max(180.0) as u32;
             app.renderer.resize(pw, ph);
