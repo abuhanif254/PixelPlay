@@ -834,7 +834,7 @@ pub fn populate_chunk_ecs(
                 InteractableComp {
                     kind: InteractableKind::PanTeaStall,
                     cost_bdt: 20,
-                    radius_m: 3.5,
+                    radius_m: 4.2,
                 },
             ),
         );
@@ -851,7 +851,7 @@ pub fn populate_chunk_ecs(
                 InteractableComp {
                     kind: InteractableKind::StreetFoodCart,
                     cost_bdt: 30,
-                    radius_m: 3.5,
+                    radius_m: 4.2,
                 },
             ),
         );
@@ -879,7 +879,26 @@ pub fn populate_chunk_ecs(
                     InteractableComp {
                         kind: InteractableKind::ParkBench,
                         cost_bdt: 0,
-                        radius_m: 2.8,
+                        radius_m: 3.2,
+                    },
+                ),
+            );
+        }
+    }
+
+    // Footpath Playground Overlook Viewpoint in Park blocks so players can pause and admire the field!
+    if district == DhakaDistrict::RoadsideParkField {
+        let overlook_pos = Vec3::new(center.x + 15.5, 0.16, center.z + 24.0);
+        if !road_layout.corridor_contains_point(overlook_pos, 0.3) {
+            world.spawn_in_chunk(
+                coord,
+                lod,
+                (
+                    Transform::from_pos_yaw(overlook_pos, std::f32::consts::FRAC_PI_2),
+                    InteractableComp {
+                        kind: InteractableKind::PlaygroundViewpoint,
+                        cost_bdt: 0,
+                        radius_m: 5.0,
                     },
                 ),
             );

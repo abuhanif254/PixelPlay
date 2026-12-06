@@ -141,6 +141,8 @@ export interface TelemetryFrame {
   playerMode?: string;
   engineRunning?: boolean;
   contextPrompt?: string;
+  staminaPct?: number;
+  interactionCount?: number;
   wantedStars?: number;
   radioStation?: string;
   weather?: string;

@@ -318,6 +318,7 @@ pub enum InteractableKind {
     PanTeaStall,
     StreetFoodCart,
     ParkBench,
+    PlaygroundViewpoint,
     ShoppingMall,
     PoliceStation,
     ParkedVehicle,

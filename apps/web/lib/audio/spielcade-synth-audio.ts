@@ -74,6 +74,7 @@ export class SpielcadeSynthAudio {
   private muted = false;
   private started = false;
   private lastCheckpoints = 0;
+  private lastInteractionCount = 0;
   private lastGear = 1;
   private wasBoosting = false;
   private lastState: string | null = null;
@@ -475,7 +476,10 @@ export class SpielcadeSynthAudio {
     }
 
     const now = this.ctx.currentTime;
-    const isOnFoot = frame.playerMode === 'ON FOOT' || frame.playerMode === 'EXITING';
+    const isOnFoot =
+      frame.playerMode === 'ON FOOT' ||
+      frame.playerMode === 'EXITING' ||
+      frame.playerMode === 'RESTING';
     const engineActive = frame.engineRunning !== false && !isOnFoot;
     const speed = isOnFoot ? 0 : Math.max(0, Math.min(360, frame.speedKmh ?? 0));
     const speedNorm = speed / 300;
@@ -582,6 +586,15 @@ export class SpielcadeSynthAudio {
       this.playRhodesNote(chord.notesHz[4] * 2.0, now + 0.06, 1.3, 0.06);
     }
     this.lastCheckpoints = cp;
+
+    // 7b. Warm Rhodes Street-Life Interaction Chime (Pan/Tea Stall, Fuchka Cart, Bench Rest, Maidan Vista!)
+    const ic = frame.interactionCount ?? 0;
+    if (ic > this.lastInteractionCount && isPlaying) {
+      this.playRhodesNote(523.25, now, 0.55, 0.085); // C5
+      this.playRhodesNote(659.25, now + 0.08, 0.85, 0.08); // E5
+      this.playRhodesNote(783.99, now + 0.16, 1.05, 0.07); // G5
+    }
+    this.lastInteractionCount = ic;
 
     if (frame.state === 'finished' && this.lastState !== 'finished') {
       const finale = [261.63, 329.63, 392.0, 493.88, 587.33, 783.99];

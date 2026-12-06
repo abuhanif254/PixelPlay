@@ -21,11 +21,11 @@ use spielcade_physics::{
     VehicleRig, PHYSICS_FIXED_DT,
 };
 use spielcade_world::{
-    build_chunk_road_physics, build_chunk_road_visuals, chunk_building_colliders, BirdComp,
-    CameraRigInput, ChunkCoord, ChunkStreamer, ChunkStreamingDelta, CinemaCameraRig,
-    DhakaDistrict, InstancedMeshRef, MeshClass, OpenWorldEcs, PlayerMode, RoadGraph,
-    RoadSurfaceKind, Transform, VehicleComp, CHUNK_SIZE_M, ENTER_VEHICLE_RADIUS_M, FOOTPATH_TOP_Y,
-    ROAD_ASPHALT_Y,
+    build_chunk_road_physics, build_chunk_road_visuals, chunk_building_colliders,
+    execute_interaction, find_nearest_interactable, BirdComp, CameraRigInput, ChunkCoord,
+    ChunkStreamer, ChunkStreamingDelta, CinemaCameraRig, DhakaDistrict, InstancedMeshRef,
+    MeshClass, OpenWorldEcs, PlayerMode, RoadGraph, RoadSurfaceKind, Transform, VehicleComp,
+    CHUNK_SIZE_M, ENTER_VEHICLE_RADIUS_M, FOOTPATH_TOP_Y, ROAD_ASPHALT_Y,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -129,6 +129,9 @@ struct DhakaHorizonApp {
     trans_target_yaw: f32,
     hint_msg: &'static str,
     hint_timer: f32,
+    nearby_prompt: &'static str,
+    interact_cooldown_sec: f32,
+    interactions_done: u32,
     nitro_pct: f32,
     exploration_score: f32,
     wing_pitch_rad: f32,
@@ -861,6 +864,9 @@ impl DhakaHorizonApp {
             trans_target_yaw: std::f32::consts::FRAC_PI_2,
             hint_msg: "",
             hint_timer: 0.0,
+            nearby_prompt: "",
+            interact_cooldown_sec: 0.0,
+            interactions_done: 0,
             nitro_pct: 100.0,
             exploration_score: 0.0,
             wing_pitch_rad: 0.0,
@@ -1111,6 +1117,9 @@ impl DhakaHorizonApp {
                 self.hint_msg = "";
             }
         }
+        if self.interact_cooldown_sec > 0.0 {
+            self.interact_cooldown_sec = (self.interact_cooldown_sec - dt).max(0.0);
+        }
 
         let (car_pos_pre, car_rot_pre) = self.player_rig.current_pose(&self.physics);
 
@@ -1126,11 +1135,35 @@ impl DhakaHorizonApp {
             }
         }
 
-        // 2. Enter / Exit Vehicle (`F` or `E`) — Full 4-State Machine (`Driving <-> Exiting <-> OnFoot <-> Entering`)!
-        let pressed_vehicle_toggle =
-            self.input.take_just_pressed(InputState::KEY_EXIT_ENTER)
-                || self.input.take_just_pressed(InputState::KEY_ACTION);
-        if pressed_vehicle_toggle {
+        // 2. Enter / Exit Vehicle (`F`) & Dhaka Street-Life Proximity Interactions (`E`)!
+        let pressed_f = self.input.take_just_pressed(InputState::KEY_EXIT_ENTER);
+        let pressed_e = self.input.take_just_pressed(InputState::KEY_ACTION);
+        let near_street_prop = if self.world.player.mode == PlayerMode::OnFoot {
+            find_nearest_interactable(&self.world, self.on_foot_pos)
+        } else {
+            None
+        };
+        let dist_to_car_pre = Vec3::new(
+            self.on_foot_pos.x - car_pos_pre.x,
+            0.0,
+            self.on_foot_pos.z - car_pos_pre.z,
+        )
+        .length();
+        self.nearby_prompt = match self.world.player.mode {
+            PlayerMode::Sitting { .. } => "RESTING ON BENCH — Press E or Move to Stand Up",
+            PlayerMode::OnFoot => {
+                if let Some(prop) = near_street_prop {
+                    prop.prompt_text()
+                } else if dist_to_car_pre <= ENTER_VEHICLE_RADIUS_M {
+                    "Press F — Enter VX-09 Supercar"
+                } else {
+                    ""
+                }
+            }
+            _ => "",
+        };
+
+        if pressed_f || pressed_e {
             match self.world.player.mode {
                 PlayerMode::Driving { .. } => {
                     let speed_kmh = self.player_rig.telemetry.speed_kmh;
@@ -1163,14 +1196,50 @@ impl DhakaHorizonApp {
                         }
                     }
                 }
+                PlayerMode::Sitting { .. } => {
+                    if let Some((seat_pos, seat_yaw)) = self.world.player.stand_up() {
+                        let stand_dir = Vec3::new(seat_yaw.sin(), 0.0, seat_yaw.cos());
+                        let cand = seat_pos + stand_dir * 0.90;
+                        let gy = self.physics.sample_ground_height(cand, Some(self.player_rig.body));
+                        let stand_pos = Vec3::new(cand.x, gy, cand.z);
+                        self.on_foot_pos = stand_pos;
+                        self.on_foot_visual_y = gy;
+                        self.on_foot_yaw = seat_yaw;
+                        self.character_rig.teleport(stand_pos, seat_yaw);
+                        self.hint_msg = "STANDING UP";
+                        self.hint_timer = 0.9;
+                    }
+                }
                 PlayerMode::OnFoot => {
-                    let dist = Vec3::new(
-                        self.on_foot_pos.x - car_pos_pre.x,
-                        0.0,
-                        self.on_foot_pos.z - car_pos_pre.z,
-                    )
-                    .length();
-                    if self.world.player.try_begin_enter(self.player_car_entity, dist) {
+                    // `F` always prioritizes re-entering the parked VX-09 supercar;
+                    // `E` prioritizes Dhaka street-life stalls/carts/benches/viewpoints, falling back to car entry!
+                    let mut handled_street = false;
+                    if pressed_e && self.interact_cooldown_sec <= 0.0 {
+                        if let Some(target) = near_street_prop {
+                            let outcome = execute_interaction(&mut self.world, &target);
+                            self.exploration_score += outcome.score_bonus;
+                            self.nitro_pct = (self.nitro_pct + outcome.nitro_bonus).min(100.0);
+                            self.hint_msg = outcome.message;
+                            self.hint_timer = 2.6;
+                            self.interact_cooldown_sec = 0.75;
+                            if outcome.succeeded {
+                                self.interactions_done = self.interactions_done.saturating_add(1);
+                            }
+                            if let Some((seat_pos, seat_yaw)) = outcome.sat_on_bench {
+                                self.on_foot_pos = seat_pos;
+                                self.on_foot_visual_y = seat_pos.y;
+                                self.on_foot_yaw = seat_yaw;
+                                self.on_foot_speed_ms = 0.0;
+                                self.on_foot_air_blend = 0.0;
+                                self.camera_rig.align_on_foot_yaw(seat_yaw);
+                            } else if let Some(look_yaw) = outcome.look_toward_yaw {
+                                self.on_foot_yaw = look_yaw;
+                                self.camera_rig.align_on_foot_yaw(look_yaw);
+                            }
+                            handled_street = true;
+                        }
+                    }
+                    if !handled_street && self.world.player.try_begin_enter(self.player_car_entity, dist_to_car_pre) {
                         self.trans_start_pos = self.on_foot_pos;
                         self.trans_target_pos = car_pos_pre + car_rot_pre * Vec3::new(-0.45, 0.25, -0.15);
                         self.hint_msg = "ENTERING VX-09 SUPERCAR";
@@ -1283,6 +1352,30 @@ impl DhakaHorizonApp {
                 self.on_foot_walk_phase = (self.on_foot_walk_phase + dt * 7.5) % std::f32::consts::TAU;
                 self.on_foot_air_blend = 0.0;
             }
+            PlayerMode::Sitting { seat_pos, seat_yaw, .. } => {
+                // Allow standing up smoothly via WASD or Space while resting on a Dhaka park bench!
+                let wants_move = self.input.throttle().abs() > 0.2 || self.input.steer().abs() > 0.2;
+                let pressed_jump = self.input.take_just_pressed(InputState::KEY_DRIFT);
+                if wants_move || pressed_jump {
+                    let _ = self.world.player.stand_up();
+                    let stand_dir = Vec3::new(seat_yaw.sin(), 0.0, seat_yaw.cos());
+                    let cand = seat_pos + stand_dir * 0.90;
+                    let gy = self.physics.sample_ground_height(cand, Some(self.player_rig.body));
+                    let stand_pos = Vec3::new(cand.x, gy, cand.z);
+                    self.on_foot_pos = stand_pos;
+                    self.on_foot_visual_y = gy;
+                    self.on_foot_yaw = seat_yaw;
+                    self.character_rig.teleport(stand_pos, seat_yaw);
+                } else {
+                    self.on_foot_pos = seat_pos;
+                    self.on_foot_visual_y = seat_pos.y;
+                    self.on_foot_yaw = seat_yaw;
+                    self.on_foot_speed_ms = 0.0;
+                    self.on_foot_air_blend = 0.0;
+                    self.world.player.tick_stamina(false, dt);
+                    self.exploration_score += dt * 4.0;
+                }
+            }
             PlayerMode::OnFoot => {
                 // Move relative to CinemaCameraRig's live 360-degree mouse-look / Q-G orbit yaw!
                 let move_fwd = self.input.throttle();
@@ -1291,8 +1384,9 @@ impl DhakaHorizonApp {
                 let cam_fwd = Vec3::new(cam_yaw.sin(), 0.0, cam_yaw.cos());
                 let cam_right = Vec3::new(-cam_fwd.z, 0.0, cam_fwd.x);
                 let wish = cam_fwd * move_fwd + cam_right * move_right;
-                let sprinting = self.input.is_down(InputState::KEY_BOOST);
+                let sprinting = self.input.is_down(InputState::KEY_BOOST) && self.world.player.stamina > 2.5;
                 let jump_pressed = self.input.take_just_pressed(InputState::KEY_DRIFT);
+                self.world.player.tick_stamina(sprinting && wish.length_squared() > 0.01, dt);
 
                 let step = self.character_rig.step(&self.physics, wish, sprinting, jump_pressed, dt);
                 self.on_foot_pos = step.feet_pos;
@@ -1442,43 +1536,76 @@ impl DhakaHorizonApp {
             let root_pos = Vec3::new(self.on_foot_pos.x, self.on_foot_visual_y, self.on_foot_pos.z);
             let root_m = Mat4::from_rotation_translation(Quat::from_rotation_y(self.on_foot_yaw), root_pos);
 
-            // Athletic forward sprint lean (+X rot tilts +Y torso toward +Z forward!) + natural shoulder counter-twist
-            let lean_x = move_ratio * 0.19 + self.on_foot_air_blend * 0.10;
-            let twist_y = -stride * 0.14;
-            let torso_m = root_m
-                * Mat4::from_rotation_translation(
-                    Quat::from_rotation_y(twist_y) * Quat::from_rotation_x(lean_x),
-                    Vec3::new(0.0, HIP_Y + stride_bob + idle_breath, 0.0),
-                );
+            let (torso_m, leg_l_m, leg_r_m, arm_l_m, arm_r_m) = if self.world.player.mode.is_sitting() {
+                // Relaxed seated posture resting cleanly on wooden Dhaka Park Bench slats!
+                let calm_breath = (self.world.elapsed_sec * 1.45).sin() * 0.008;
+                let seat_hip_y = 0.56;
+                let torso = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(-0.14),
+                        Vec3::new(0.0, seat_hip_y + calm_breath, 0.04),
+                    );
+                let leg_l = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(-1.30),
+                        Vec3::new(HIP_X + 0.02, seat_hip_y - 0.02, 0.08),
+                    );
+                let leg_r = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(-1.24),
+                        Vec3::new(-HIP_X - 0.02, seat_hip_y - 0.02, 0.08),
+                    );
+                let arm_l = torso
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(-0.54) * Quat::from_rotation_z(0.08),
+                        Vec3::new(SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
+                    );
+                let arm_r = torso
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(-0.50) * Quat::from_rotation_z(-0.08),
+                        Vec3::new(-SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
+                    );
+                (torso, leg_l, leg_r, arm_l, arm_r)
+            } else {
+                // Athletic forward sprint lean (+X rot tilts +Y torso toward +Z forward!) + natural shoulder counter-twist
+                let lean_x = move_ratio * 0.19 + self.on_foot_air_blend * 0.10;
+                let twist_y = -stride * 0.14;
+                let torso = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_y(twist_y) * Quat::from_rotation_x(lean_x),
+                        Vec3::new(0.0, HIP_Y + stride_bob + idle_breath, 0.0),
+                    );
 
-            // Opposite-phase arm & leg swings (`-X` rot swings downward `-Y` limb toward `+Z` forward!)
-            let leg_l_pitch = -stride * (1.0 - self.on_foot_air_blend) + (-0.36) * self.on_foot_air_blend;
-            let leg_r_pitch = stride * (1.0 - self.on_foot_air_blend) + 0.24 * self.on_foot_air_blend;
-            let arm_l_pitch = stride * 0.84 * (1.0 - self.on_foot_air_blend) + (-0.42) * self.on_foot_air_blend;
-            let arm_r_pitch = -stride * 0.84 * (1.0 - self.on_foot_air_blend) + (-0.28) * self.on_foot_air_blend;
-            let arm_idle_roll = 0.045 + idle_breath * 1.4 + self.on_foot_air_blend * 0.14;
+                // Opposite-phase arm & leg swings (`-X` rot swings downward `-Y` limb toward `+Z` forward!)
+                let leg_l_pitch = -stride * (1.0 - self.on_foot_air_blend) + (-0.36) * self.on_foot_air_blend;
+                let leg_r_pitch = stride * (1.0 - self.on_foot_air_blend) + 0.24 * self.on_foot_air_blend;
+                let arm_l_pitch = stride * 0.84 * (1.0 - self.on_foot_air_blend) + (-0.42) * self.on_foot_air_blend;
+                let arm_r_pitch = -stride * 0.84 * (1.0 - self.on_foot_air_blend) + (-0.28) * self.on_foot_air_blend;
+                let arm_idle_roll = 0.045 + idle_breath * 1.4 + self.on_foot_air_blend * 0.14;
 
-            let leg_l_m = root_m
-                * Mat4::from_rotation_translation(
-                    Quat::from_rotation_x(leg_l_pitch),
-                    Vec3::new(HIP_X, HIP_Y + stride_bob * 0.45, 0.0),
-                );
-            let leg_r_m = root_m
-                * Mat4::from_rotation_translation(
-                    Quat::from_rotation_x(leg_r_pitch),
-                    Vec3::new(-HIP_X, HIP_Y + stride_bob * 0.45, 0.0),
-                );
-            // Mount both arms hierarchically on `torso_m` so they stay locked in the bomber shoulder sockets!
-            let arm_l_m = torso_m
-                * Mat4::from_rotation_translation(
-                    Quat::from_rotation_x(arm_l_pitch) * Quat::from_rotation_z(arm_idle_roll),
-                    Vec3::new(SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
-                );
-            let arm_r_m = torso_m
-                * Mat4::from_rotation_translation(
-                    Quat::from_rotation_x(arm_r_pitch) * Quat::from_rotation_z(-arm_idle_roll),
-                    Vec3::new(-SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
-                );
+                let leg_l = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(leg_l_pitch),
+                        Vec3::new(HIP_X, HIP_Y + stride_bob * 0.45, 0.0),
+                    );
+                let leg_r = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(leg_r_pitch),
+                        Vec3::new(-HIP_X, HIP_Y + stride_bob * 0.45, 0.0),
+                    );
+                // Mount both arms hierarchically on `torso` so they stay locked in the bomber shoulder sockets!
+                let arm_l = torso
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(arm_l_pitch) * Quat::from_rotation_z(arm_idle_roll),
+                        Vec3::new(SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
+                    );
+                let arm_r = torso
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(arm_r_pitch) * Quat::from_rotation_z(-arm_idle_roll),
+                        Vec3::new(-SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
+                    );
+                (torso, leg_l, leg_r, arm_l, arm_r)
+            };
 
             self.renderer.update_object_transform(self.player_torso_obj, torso_m);
             self.renderer.update_object_transform(self.player_arm_l_obj, arm_l_m);
@@ -1707,25 +1834,15 @@ impl DhakaHorizonApp {
                     PlayerMode::Driving { engine_running: false, .. } => {
                         "ENGINE OFF — Press I to Start Ignition • Press F to Exit Car"
                     }
-                    PlayerMode::OnFoot => {
-                        let dist_car = Vec3::new(
-                            self.on_foot_pos.x - car_pos.x,
-                            0.0,
-                            self.on_foot_pos.z - car_pos.z,
-                        )
-                        .length();
-                        if dist_car <= ENTER_VEHICLE_RADIUS_M {
-                            "Press F — Enter VX-09 Supercar"
-                        } else {
-                            ""
-                        }
-                    }
+                    PlayerMode::OnFoot | PlayerMode::Sitting { .. } => self.nearby_prompt,
                     _ => "",
                 }
             };
             if !prompt.is_empty() {
                 let _ = js_sys::Reflect::set(&obj, &"contextPrompt".into(), &JsValue::from_str(prompt));
             }
+            let _ = js_sys::Reflect::set(&obj, &"staminaPct".into(), &JsValue::from(self.world.player.stamina.round() as u32));
+            let _ = js_sys::Reflect::set(&obj, &"interactionCount".into(), &JsValue::from(self.interactions_done));
             let _ = js_sys::Reflect::set(&obj, &"wantedStars".into(), &JsValue::from(self.world.player.wanted.stars as u32));
             let _ = js_sys::Reflect::set(&obj, &"radioStation".into(), &JsValue::from_str(self.world.player.radio.display_name()));
             let _ = js_sys::Reflect::set(&obj, &"weather".into(), &JsValue::from_str(self.world.weather.current.label()));
@@ -1888,6 +2005,11 @@ impl DhakaHorizonApp {
         self.character_rig.teleport(spawn_pos, std::f32::consts::FRAC_PI_2);
         self.hint_msg = "";
         self.hint_timer = 0.0;
+        self.nearby_prompt = "";
+        self.interact_cooldown_sec = 0.0;
+        self.interactions_done = 0;
+        self.world.player.wallet_bdt = 5_000;
+        self.world.player.stamina = 100.0;
         self.world.player.mode = PlayerMode::Driving {
             vehicle: self.player_car_entity,
             engine_running: true,

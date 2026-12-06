@@ -67,7 +67,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
       "Space": "Handbrake / Drift (Car) • Jump (On Foot)",
       "Shift": "Nitro Overdrive (Car) • Sprint (On Foot)",
       "C": "Switch Camera (Chase / Wide / Hood / Cockpit / Drone • Shoulder / Orbit)",
-      "F / E": "Enter / Exit Vehicle (When Stopped)",
+      "F / E": "Enter / Exit Vehicle • Interact (Pan Stall, Food Cart & Bench)",
       "I": "Toggle Engine Ignition (Lights & Exhaust)",
       "Mouse Drag / Q / G": "360° Cinema Camera Look & Orbit",
       "L": "Cycle Time of Day (Golden Hour / Neon Night / Noon)",
@@ -93,7 +93,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "3.6.0",
+      "wasmVersion": "3.7.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -125,6 +125,16 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
       ],
       "changelog": [
+        {
+          "version": "3.7.0",
+          "date": "2026-12-06",
+          "notes": [
+            "Phase 2, Day 15 Exit Gate — Dhaka Roadside Street-Life Interactions, Bench Resting & Stamina Energy System.",
+            "Added ECS proximity interaction triggers (`spielcade-world::interact`) across Ring-0 Dhaka footpaths: order hot Tong Cha & Misti Pan (`Press E — Order Cha & Pan ৳20`), grab spicy Dhaka Fuchka & Chotpoti (`Press E — Order Fuchka & Chotpoti ৳30`), admire Roadside Playground football/cricket fields (`Press E — Watch Dhaka Maidan Field`), and re-enter your parked VX-09 supercar seamlessly (`Press F`).",
+            "Added `PlayerMode::Sitting` with a relaxed 5-limb seated protagonist pose on Dhaka wooden park benches (`Press E — Rest on Bench`, `Press E` or move `WASD` to stand back up) with rapid Energy recovery and unobstructed 360-degree camera orbit.",
+            "Added live On-Foot `ENERGY` / `RESTING` stamina bar in `WasmGameHost` (`Shift` sprint drains energy; benches, Cha & Fuchka restore it to 100%) and warm Rhodes harmonic street-life chimes in `SpielcadeSynthAudio`."
+          ]
+        },
         {
           "version": "3.6.0",
           "date": "2026-12-06",

@@ -1,8 +1,9 @@
 //! Third-Person Player Mode State Machine, Police Wanted Heat & In-Car Radio Controller.
 
+use glam::Vec3;
 use hecs::Entity;
 
-/// Seamless Driving <-> On-Foot <-> Arrested state machine for the player character.
+/// Seamless Driving <-> On-Foot <-> Sitting <-> Arrested state machine for the player character.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum PlayerMode {
     Driving {
@@ -14,6 +15,11 @@ pub enum PlayerMode {
         progress: f32,
     },
     OnFoot,
+    Sitting {
+        seat_pos: Vec3,
+        seat_yaw: f32,
+        rest_sec: f32,
+    },
     EnteringVehicle {
         vehicle: Entity,
         progress: f32,
@@ -32,6 +38,7 @@ impl PlayerMode {
             Self::Driving { engine_running: false, .. } => "PARKED",
             Self::ExitingVehicle { .. } => "EXITING",
             Self::OnFoot => "ON FOOT",
+            Self::Sitting { .. } => "RESTING",
             Self::EnteringVehicle { .. } => "ENTERING",
             Self::Arrested { .. } => "BUSTED",
         }
@@ -40,6 +47,11 @@ impl PlayerMode {
     #[inline]
     pub fn is_in_vehicle(&self) -> bool {
         matches!(self, Self::Driving { .. })
+    }
+
+    #[inline]
+    pub fn is_sitting(&self) -> bool {
+        matches!(self, Self::Sitting { .. })
     }
 
     #[inline]
@@ -240,6 +252,56 @@ impl PlayerProfile {
             true
         } else {
             false
+        }
+    }
+
+    /// Transitions an on-foot player cleanly into a relaxed seated rest pose on a Dhaka roadside bench.
+    pub fn begin_sitting(&mut self, seat_pos: Vec3, seat_yaw: f32) -> bool {
+        if self.mode == PlayerMode::OnFoot {
+            self.mode = PlayerMode::Sitting {
+                seat_pos,
+                seat_yaw,
+                rest_sec: 0.0,
+            };
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Stands back up from a roadside bench into `PlayerMode::OnFoot`, returning the bench's world
+    /// seat position & yaw so the character steps smoothly onto the footpath directly in front.
+    pub fn stand_up(&mut self) -> Option<(Vec3, f32)> {
+        if let PlayerMode::Sitting { seat_pos, seat_yaw, .. } = self.mode {
+            self.mode = PlayerMode::OnFoot;
+            Some((seat_pos, seat_yaw))
+        } else {
+            None
+        }
+    }
+
+    /// Attempts to spend Bangladeshi Taka (`৳`) from the player's pocket wallet.
+    pub fn spend_bdt(&mut self, amount: u32) -> bool {
+        if self.wallet_bdt >= amount {
+            self.wallet_bdt -= amount;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Updates on-foot stamina (`0.0..=100.0`): sprinting drains stamina, walking/standing recovers
+    /// gently, and resting on a Dhaka park bench restores energy rapidly!
+    pub fn tick_stamina(&mut self, sprinting: bool, dt: f32) {
+        let delta = match self.mode {
+            PlayerMode::Sitting { .. } => dt * 28.0,
+            PlayerMode::OnFoot if sprinting => -dt * 14.0,
+            PlayerMode::OnFoot => dt * 9.0,
+            _ => dt * 16.0,
+        };
+        self.stamina = (self.stamina + delta).clamp(0.0, 100.0);
+        if let PlayerMode::Sitting { ref mut rest_sec, .. } = self.mode {
+            *rest_sec += dt;
         }
     }
 

@@ -564,9 +564,11 @@ export default function WasmGameHost({
                         className={`font-bold uppercase ${
                           telemetry.playerMode === 'ON FOOT'
                             ? 'text-cyan-300'
-                            : telemetry.playerMode === 'PARKED'
-                              ? 'text-amber-400'
-                              : 'text-emerald-400'
+                            : telemetry.playerMode === 'RESTING'
+                              ? 'text-violet-300'
+                              : telemetry.playerMode === 'PARKED'
+                                ? 'text-amber-400'
+                                : 'text-emerald-400'
                         }`}
                       >
                         {telemetry.playerMode}
@@ -667,13 +669,14 @@ export default function WasmGameHost({
             </div>
           </div>
 
-          {/* Active Drift Chain, GTA Context Prompt & Nitro Overdrive Telemetry Pill */}
+          {/* Active Drift Chain, GTA Context Prompt, On-Foot Energy & Nitro Overdrive Pill */}
           {(typeof telemetry.nitroPct === 'number' ||
+            typeof telemetry.staminaPct === 'number' ||
             (telemetry.driftScore ?? 0) > 0 ||
             Boolean(telemetry.contextPrompt)) && (
             <div className="absolute bottom-14 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none">
               {telemetry.contextPrompt && (
-                <div className="px-4 py-1.5 rounded-full bg-[#06070B]/90 border border-cyan-400/45 backdrop-blur-md font-mono text-xs font-bold text-white tracking-wide shadow-[0_0_24px_rgba(0,229,255,0.28)]">
+                <div className="px-4 py-1.5 rounded-full bg-[#06070B]/92 border border-cyan-400/50 backdrop-blur-md font-mono text-xs font-bold text-white tracking-wide shadow-[0_0_24px_rgba(0,229,255,0.32)]">
                   {telemetry.contextPrompt}
                 </div>
               )}
@@ -684,24 +687,47 @@ export default function WasmGameHost({
                   {safeLocaleInt(telemetry.driftScore)}
                 </div>
               )}
-              {typeof telemetry.nitroPct === 'number' && telemetry.playerMode !== 'ON FOOT' && (
+              {(telemetry.playerMode === 'ON FOOT' || telemetry.playerMode === 'RESTING') &&
+              typeof telemetry.staminaPct === 'number' ? (
                 <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-[#06070B]/80 border border-white/10 backdrop-blur-md">
-                  <span className="text-[10px] font-mono font-bold tracking-wider uppercase text-zinc-400">
-                    {telemetry.isBoosting ? 'OVERDRIVE' : 'NITRO'}
+                  <span className="text-[10px] font-mono font-bold tracking-wider uppercase text-emerald-300">
+                    {telemetry.playerMode === 'RESTING' ? 'RESTING' : 'ENERGY'}
                   </span>
                   <div className="w-28 h-1.5 rounded-full bg-white/10 overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all duration-100"
                       style={{
-                        width: `${Math.min(100, Math.max(0, telemetry.nitroPct))}%`,
-                        backgroundColor: telemetry.isBoosting ? '#C8FF00' : accent,
+                        width: `${Math.min(100, Math.max(0, telemetry.staminaPct))}%`,
+                        backgroundColor: telemetry.staminaPct < 25 ? '#FFB020' : '#34D399',
                       }}
                     />
                   </div>
                   <span className="text-[10px] font-mono tabular-nums text-zinc-300 w-7 text-right">
-                    {telemetry.nitroPct}%
+                    {telemetry.staminaPct}%
                   </span>
                 </div>
+              ) : (
+                typeof telemetry.nitroPct === 'number' &&
+                telemetry.playerMode !== 'ON FOOT' &&
+                telemetry.playerMode !== 'RESTING' && (
+                  <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-[#06070B]/80 border border-white/10 backdrop-blur-md">
+                    <span className="text-[10px] font-mono font-bold tracking-wider uppercase text-zinc-400">
+                      {telemetry.isBoosting ? 'OVERDRIVE' : 'NITRO'}
+                    </span>
+                    <div className="w-28 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-100"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, telemetry.nitroPct))}%`,
+                          backgroundColor: telemetry.isBoosting ? '#C8FF00' : accent,
+                        }}
+                      />
+                    </div>
+                    <span className="text-[10px] font-mono tabular-nums text-zinc-300 w-7 text-right">
+                      {telemetry.nitroPct}%
+                    </span>
+                  </div>
+                )
               )}
             </div>
           )}

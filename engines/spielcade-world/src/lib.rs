@@ -7,6 +7,7 @@
 pub mod camera;
 pub mod chunk;
 pub mod components;
+pub mod interact;
 pub mod player;
 pub mod road_geometry;
 pub mod road_graph;
@@ -26,6 +27,9 @@ pub use components::{
     BirdComp, ChunkCoord, ChunkOwner, InteractableComp, InteractableKind, InstancedMeshRef,
     MeshClass, NpcBehaviorState, NpcComp, NpcRole, PoliceComp, PoliceState, SignalPhase,
     TrafficSignalComp, Transform, VehicleComp, VehicleKind, Velocity, CHUNK_SIZE_M,
+};
+pub use interact::{
+    execute_interaction, find_nearest_interactable, InteractionOutcome, NearbyInteractable,
 };
 pub use player::{
     PlayerMode, PlayerProfile, RadioStation, WantedState, ENTER_ANIM_DURATION_SEC,
