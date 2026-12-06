@@ -1,8 +1,9 @@
-//! Dhaka Horizon — Spielcade Engine v3.0 Open-World Sandbox (Phase 0, Day 2: Infinite 3-Ring Chunk Streaming)
+//! Dhaka Horizon — Spielcade Engine v3.0 Open-World Sandbox (Phase 0, Day 4: Renderer v3.0)
 //!
 //! Wires `spielcade-world` (`hecs` ECS + `128m × 128m` 3-Ring `ChunkStreamer` + Dhaka District Zoning
 //! + 24h Celestial Clock & Weather) + `spielcade-physics` (Dynamic Ring-0 Rapier3D Chunk Colliders +
-//! 120 Hz `VehicleRig`) + `spielcade-engine` (Growable GPU Hardware Instancing, 2-Cascade CSM, IBL).
+//! 120 Hz `VehicleRig`) + `spielcade-engine` (Growable GPU Hardware Instancing, Alpha-Blended
+//! Fresnel Cabin & Mall Glass, GPU Wind Sway, 24h Environment Uniforms, 2-Cascade CSM, IBL).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,7 +13,8 @@ use spielcade_abi::InputState;
 use spielcade_engine::{
     load_glb_scene,
     mesh::{build_cylinder, build_monolith_box, MeshData, PbrVertex},
-    Camera, FramePacer, InstanceRaw, MaterialTextureSlot, MaterialUniforms, PbrRenderer,
+    Camera, EnvironmentState, FramePacer, InstanceRaw, MaterialTextureSlot, MaterialUniforms,
+    PbrRenderer,
 };
 use spielcade_physics::{PhysicsWorld, SurfaceMaterial, VehicleConfig, VehicleRig, PHYSICS_FIXED_DT};
 use spielcade_world::{
@@ -34,15 +36,18 @@ struct DhakaHorizonApp {
     player_rig: VehicleRig,
     player_car_entity: hecs::Entity,
 
-    // GPU Material & Instanced Batch handles (<= 8 draw calls for an infinite 49-chunk Dhaka city!)
+    // GPU Material & Instanced Batch handles (<= 10 draw calls for an infinite 49-chunk Dhaka city!)
     mat_asphalt: usize,
     mat_building: usize,
     mat_foliage: usize,
     mat_car_paint: usize,
     player_car_obj: usize,
+    player_driver_obj: usize,
+    player_car_glass_obj: usize,
     ground_tile_batch: usize,
     road_cross_batch: usize,
     building_batch: usize,
+    mall_glass_batch: usize,
     tree_batch: usize,
     stall_batch: usize,
     bird_batch: usize,
@@ -189,6 +194,8 @@ impl DhakaHorizonApp {
         let ground_tile_batch = renderer.add_instanced_batch(ground_m, 0, 0.05, 0.88, 0.0, false, &[]);
         let road_cross_batch = renderer.add_instanced_batch(road_m, mat_asphalt, 0.08, 0.62, 0.12, false, &[]);
         let building_batch = renderer.add_instanced_batch(bldg_m, mat_building, 1.0, 1.0, 0.2, true, &[]);
+        let mall_glass_m = renderer.upload_mesh(&build_monolith_box(7.15, 4.2, 8.65));
+        let mall_glass_batch = renderer.add_instanced_glass_batch(mall_glass_m, 0, 0.07, &[]);
         let tree_batch = renderer.add_instanced_batch(tree_m, mat_foliage, 1.0, 1.0, 0.0, false, &[]);
         let stall_batch = renderer.add_instanced_batch(stall_m, 0, 0.2, 0.6, 0.0, true, &[]);
         let bird_batch = renderer.add_instanced_batch(bird_m, 0, 0.1, 0.7, 0.0, false, &[]);
@@ -225,15 +232,35 @@ impl DhakaHorizonApp {
             engine_running: true,
         };
 
-        let car_mesh = renderer.upload_mesh(&build_monolith_box(1.0, 0.55, 2.25));
+        let car_mesh = renderer.upload_mesh(&build_monolith_box(1.0, 0.36, 2.25));
         let player_car_obj = renderer.add_object_with_material(
             car_mesh,
             mat_car_paint,
-            Mat4::from_rotation_translation(car_rot, car_pos + Vec3::Y * 0.55),
+            Mat4::from_rotation_translation(car_rot, car_pos + Vec3::Y * 0.42),
             [0.86, 0.05, 0.06, 0.0],
             1.0,
             1.0,
             1.0,
+        );
+        // Visible seated driver silhouette inside the cockpit (revealed through alpha cabin glass!)
+        let driver_mesh = renderer.upload_mesh(&build_cylinder(0.22, 0.62, 8, false));
+        let player_driver_obj = renderer.add_object_with_material(
+            driver_mesh,
+            0,
+            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(-0.34, 0.96, 0.05)),
+            [0.18, 0.26, 0.42, 0.0],
+            0.08,
+            0.72,
+            0.0,
+        );
+        // Alpha-blended Fresnel laminated cabin glass canopy (depth-tested, depth-write OFF)
+        let canopy_mesh = renderer.upload_mesh(&build_monolith_box(0.84, 0.30, 1.10));
+        let player_car_glass_obj = renderer.add_glass_object(
+            canopy_mesh,
+            0,
+            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(0.0, 1.02, -0.05)),
+            [0.62, 0.80, 0.92, 0.24],
+            0.06,
         );
 
         let mut camera = Camera::new(width as f32 / height.max(1) as f32);
@@ -259,9 +286,12 @@ impl DhakaHorizonApp {
             mat_foliage,
             mat_car_paint,
             player_car_obj,
+            player_driver_obj,
+            player_car_glass_obj,
             ground_tile_batch,
             road_cross_batch,
             building_batch,
+            mall_glass_batch,
             tree_batch,
             stall_batch,
             bird_batch,
@@ -344,6 +374,18 @@ impl DhakaHorizonApp {
         }
         self.renderer.update_instanced_batch(self.building_batch, &bldg_insts);
 
+        // GPU-instanced translucent Fresnel atrium glass fronts for all Dhaka Shopping Malls
+        let mall_glass_insts: Vec<InstanceRaw> = buckets
+            .get(&MeshClass::ShoppingMall)
+            .map(|l| {
+                l.iter()
+                    .map(|d| InstanceRaw::from_matrix(d.model, [0.58, 0.82, 0.96, 0.32]))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.renderer
+            .update_instanced_batch(self.mall_glass_batch, &mall_glass_insts);
+
         let mut tree_insts = Vec::with_capacity(256);
         for class in [MeshClass::TreeKrishnachura, MeshClass::TreeBanyan, MeshClass::TreePalm] {
             if let Some(list) = buckets.get(&class) {
@@ -381,6 +423,16 @@ impl DhakaHorizonApp {
 
         self.world.tick_ambient_systems(dt);
 
+        // Stream live 24h Dhaka sun/moon direction, cloud cover, monsoon wetness & wind into Renderer v3.0
+        self.renderer.set_environment(EnvironmentState::from_world_cycle(
+            self.world.clock.time_of_day_hours,
+            self.world.clock.sun_direction(),
+            self.world.weather.road_wetness,
+            self.world.weather.cloud_cover,
+            self.world.weather.wind_xz,
+            self.world.clock.night_lights_factor(),
+        ));
+
         let engine_on = matches!(self.world.player.mode, PlayerMode::Driving { engine_running: true, .. });
         let boosting = engine_on && self.input.is_down(InputState::KEY_BOOST);
         for _ in 0..2 {
@@ -409,7 +461,15 @@ impl DhakaHorizonApp {
 
         self.renderer.update_object_transform(
             self.player_car_obj,
-            Mat4::from_rotation_translation(car_rot, car_pos + Vec3::Y * 0.55),
+            Mat4::from_rotation_translation(car_rot, car_pos + Vec3::Y * 0.42),
+        );
+        self.renderer.update_object_transform(
+            self.player_driver_obj,
+            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(-0.34, 0.96, 0.05)),
+        );
+        self.renderer.update_object_transform(
+            self.player_car_glass_obj,
+            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(0.0, 1.02, -0.05)),
         );
         let fwd = (car_rot * Vec3::Z).normalize_or_zero();
         self.renderer.set_car_shadow(car_pos, fwd.x.atan2(fwd.z));
@@ -467,6 +527,7 @@ impl DhakaHorizonApp {
             let _ = js_sys::Reflect::set(&obj, &"wantedStars".into(), &JsValue::from(self.world.player.wanted.stars as u32));
             let _ = js_sys::Reflect::set(&obj, &"radioStation".into(), &JsValue::from_str(self.world.player.radio.display_name()));
             let _ = js_sys::Reflect::set(&obj, &"weather".into(), &JsValue::from_str(self.world.weather.current.label()));
+            let _ = js_sys::Reflect::set(&obj, &"timeOfDay".into(), &JsValue::from((self.world.clock.time_of_day_hours * 100.0).round() / 100.0));
             let _ = js_sys::Reflect::set(&obj, &"walletBdt".into(), &JsValue::from(self.world.player.wallet_bdt));
             let _ = js_sys::Reflect::set(&obj, &"backend".into(), &JsValue::from_str(self.renderer.backend_label));
             let _ = js_sys::Reflect::set(&obj, &"state".into(), &JsValue::from_str(if self.paused { "paused" } else { "playing" }));

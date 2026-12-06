@@ -231,6 +231,16 @@ mod tests {
             assert!(!wgsl.contains("smoothstep(0.068, 0.042"), "{name} inverted smoothstep");
             assert!(!wgsl.contains("smoothstep(0.994, 0.978"), "{name} inverted smoothstep");
             assert!(!wgsl.contains("pow((u - 0.30)"), "{name} negative pow base");
+            assert_eq!(
+                wgsl.matches('{').count(),
+                wgsl.matches('}').count(),
+                "{name} must have balanced curly braces"
+            );
+            assert_eq!(
+                wgsl.matches('(').count(),
+                wgsl.matches(')').count(),
+                "{name} must have balanced parentheses"
+            );
         }
         // Milestone 1 & 3 performance + lighting guards
         let pbr = include_str!("../../spielcade-engine/src/pbr_shader.wgsl");
@@ -251,5 +261,18 @@ mod tests {
         let particle = include_str!("../../spielcade-engine/src/particle_shader.wgsl");
         assert!(particle.contains("fn fs_skidmark("), "particle_shader.wgsl must expose fs_skidmark");
         assert!(particle.contains("fn fs_smoke("), "particle_shader.wgsl must expose fs_smoke");
+        // Engine v3.0 Phase 0 Day 4 — Alpha-Blended Fresnel Glass & Global Environment Uniform guards
+        assert!(pbr.contains("fn fs_alpha_glass("), "pbr_shader.wgsl must expose fs_alpha_glass");
+        assert!(pbr.contains("fn apply_wind_sway("), "pbr_shader.wgsl must expose apply_wind_sway");
+        let sky = include_str!("../../spielcade-engine/src/sky_shader.wgsl");
+        for (name, wgsl) in [
+            ("pbr_shader.wgsl", pbr),
+            ("sky_shader.wgsl", sky),
+            ("particle_shader.wgsl", particle),
+        ] {
+            assert!(wgsl.contains("wind_env: vec4<f32>"), "{name} FrameUniforms must declare wind_env");
+            assert!(wgsl.contains("sun_dir_cloud: vec4<f32>"), "{name} FrameUniforms must declare sun_dir_cloud");
+            assert!(wgsl.contains("sun_color_night: vec4<f32>"), "{name} FrameUniforms must declare sun_color_night");
+        }
     }
 }

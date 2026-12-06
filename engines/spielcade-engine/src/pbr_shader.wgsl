@@ -18,6 +18,9 @@ struct FrameUniforms {
     secondary_light: vec4<f32>, // xyz = tail / drift plasma glow, w = intensity
     secondary_color: vec4<f32>, // rgb = secondary light color, w = nitro_intensity (0..1)
     car_shadow: vec4<f32>,      // xyz = player car pos, w = car yaw_rad
+    wind_env: vec4<f32>,        // xy = world wind_xz (m/s), z = time_of_day_hours (0..24), w = weather_wetness (0..1)
+    sun_dir_cloud: vec4<f32>,   // xyz = normalized sun/moon key light dir, w = cloud_cover (0..1)
+    sun_color_night: vec4<f32>, // rgb = linear HDR sun/moon radiance, w = night_lights_factor (0..1)
 };
 
 struct ObjectUniforms {
@@ -120,10 +123,40 @@ struct VertexOutput {
 
 const PI: f32 = 3.14159265359;
 
+/// Zero-CPU-cost GPU vertex wind sway for Dhaka trees (mode 9.0) and roadside banners (mode 11.0).
+/// Early-outs in 1 instruction when global wind is zero (e.g. Cyber-Canyon Drift).
+fn apply_wind_sway(world_pos: vec3<f32>, local_y: f32, uv_y: f32) -> vec3<f32> {
+    let wind = frame.wind_env.xy;
+    let wind_speed2 = dot(wind, wind);
+    if (wind_speed2 <= 0.0001) {
+        return world_pos;
+    }
+    let mode = mat.emissive_flags.w;
+    let is_foliage = mode > 8.5 && mode < 9.5;
+    let is_banner = mode > 10.5 && mode < 11.5;
+    if (!is_foliage && !is_banner) {
+        return world_pos;
+    }
+    let t = frame.accent_color.w;
+    let wind_speed = sqrt(wind_speed2);
+    let phase = world_pos.x * 0.27 + world_pos.z * 0.31 + t * (1.8 + wind_speed * 0.35);
+    let bend = select(
+        clamp(uv_y, 0.0, 1.0) * 0.14,
+        clamp(max(local_y - 1.2, 0.0) * 0.085, 0.0, 0.72),
+        is_foliage
+    );
+    let gust = 0.65 + 0.35 * sin(phase);
+    let flutter = sin(phase * 2.3 + local_y * 1.4) * 0.18;
+    let disp = wind * (bend * gust * 0.12) + vec2<f32>(-wind.y, wind.x) * (bend * flutter * 0.05);
+    return vec3<f32>(world_pos.x + disp.x, world_pos.y, world_pos.z + disp.y);
+}
+
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    let world_position = obj.model * vec4<f32>(in.position, 1.0);
+    let raw_world = obj.model * vec4<f32>(in.position, 1.0);
+    let swayed = apply_wind_sway(raw_world.xyz, in.position.y, in.uv.y);
+    let world_position = vec4<f32>(swayed, 1.0);
     out.world_pos = world_position.xyz;
     out.world_normal = normalize((obj.model * vec4<f32>(in.normal, 0.0)).xyz);
     let wt = (obj.model * vec4<f32>(in.tangent.xyz, 0.0)).xyz;
@@ -140,7 +173,9 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 fn vs_instanced(in: VertexInput, inst: InstanceInput) -> VertexOutput {
     var out: VertexOutput;
     let inst_model = mat4x4<f32>(inst.m0, inst.m1, inst.m2, inst.m3);
-    let world_position = inst_model * vec4<f32>(in.position, 1.0);
+    let raw_world = inst_model * vec4<f32>(in.position, 1.0);
+    let swayed = apply_wind_sway(raw_world.xyz, in.position.y, in.uv.y);
+    let world_position = vec4<f32>(swayed, 1.0);
     out.world_pos = world_position.xyz;
     out.world_normal = normalize((inst_model * vec4<f32>(in.normal, 0.0)).xyz);
     let wt = (inst_model * vec4<f32>(in.tangent.xyz, 0.0)).xyz;
@@ -432,11 +467,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
         let concrete_col = albedo * vec3<f32>(0.96, 0.93, 0.88);
         let glass_col = vec3<f32>(0.05, 0.10, 0.16);
+        let night_boost = mix(1.0, 2.25, clamp(frame.sun_color_night.w, 0.0, 1.0));
         albedo = mix(concrete_col, glass_col, is_window);
         metallic = mix(0.06, 0.72, is_window);
         roughness = mix(clamp(roughness, 0.46, 0.85), 0.07, is_window);
         clearcoat = mix(0.05, 0.95, is_window);
-        emissive = vec3<f32>(1.0, 0.72, 0.36) * room_lit * (0.55 + 0.45 * fract(room_hash * 7.3));
+        emissive = vec3<f32>(1.0, 0.72, 0.36) * room_lit * (0.55 + 0.45 * fract(room_hash * 7.3)) * night_boost;
     }
 
     // Mode 8.0: Scenic Layered Alpine Mountains (Sunlit Grass Foothills -> Photographed Granite Cliff -> High Alpine Ridge!)
@@ -468,16 +504,27 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         emissive = vec3<f32>(0.0);
     }
 
-    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+    // Global dynamic monsoon rain surface wetness (0.0 on Cyber-Canyon Drift => 0 change!)
+    let global_wet = clamp(frame.wind_env.w, 0.0, 1.0);
+    if (global_wet > 0.001) {
+        let env_wet = global_wet * smoothstep(0.55, 0.92, n_geo.y);
+        albedo = albedo * (1.0 - env_wet * 0.22);
+        roughness = mix(roughness, 0.10, env_wet * 0.65);
+        clearcoat = max(clearcoat, env_wet * 0.88);
+    }
 
-    // 1. Radiant Golden-Hour Sun Directional Light — modulated by 2-Cascade PCF Shadow Map!
-    let key_dir = normalize(vec3<f32>(0.52, 0.56, 0.64));
-    let key_rad = vec3<f32>(2.85, 2.18, 1.48) * shadow_vis;
+    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+    let night_fac = clamp(frame.sun_color_night.w, 0.0, 1.0);
+
+    // 1. Dynamic 24h Sun/Moon Directional Light — modulated by 2-Cascade PCF Shadow Map!
+    // (Defaults to exact v2.5.0 golden-hour sun_dir & sun_rad when EnvironmentState::default() is used)
+    let key_dir = normalize(frame.sun_dir_cloud.xyz);
+    let key_rad = frame.sun_color_night.rgb * shadow_vis;
     var lo = eval_light(n, v, key_dir, key_rad, albedo, metallic, roughness, f0, clearcoat);
 
-    // 2. Crisp Coastal Azure Sky Fill Light opposite the sun (natural warm-sun vs cool-shadow contrast!)
+    // 2. Crisp Sky Fill Light opposite the key light (dims smoothly into moonlit twilight at night)
     let rim_dir = normalize(vec3<f32>(-0.58, 0.45, -0.68));
-    let rim_rad = vec3<f32>(0.55, 0.78, 1.18) * (0.95 + 0.22 * nitro);
+    let rim_rad = vec3<f32>(0.55, 0.78, 1.18) * (0.95 + 0.22 * nitro) * mix(1.0, 0.28, night_fac);
     lo = lo + eval_light(n, v, rim_dir, rim_rad, albedo, metallic, roughness, f0, clearcoat);
 
     // 3. Up to 32 Dynamic Point & Spotlight Sources (Dual Headlight Cones + Streetlamps + Brake Glow)
@@ -541,17 +588,108 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Slightly ground-shadow IBL ambient in deeply shadowed regions for crisp sunlit depth
     let shadow_ao = mix(0.64, 1.0, shadow_vis);
-    let ambient = (kd_ibl * irradiance * albedo * 0.72 + spec_ibl * 0.94) * contact_ao * shadow_ao;
+    let ibl_day_scale = mix(1.0, 0.34, night_fac);
+    let ambient = (kd_ibl * irradiance * albedo * 0.72 + spec_ibl * 0.94) * contact_ao * shadow_ao * ibl_day_scale;
 
-    // 5. Painterly Golden-Hour Alpine Atmospheric Perspective blending into Radiant Skybox
+    // 5. Atmospheric Perspective blending smoothly between Daylight Haze & Dhaka Night Mist
     let fog_density = max(frame.camera_pos.w, 0.001);
     let height_mist = exp(-max(in.world_pos.y + 8.0, 0.0) * 0.018);
     let fog_factor = clamp(1.0 - exp(-cam_dist * fog_density * (0.68 + 0.42 * height_mist)), 0.0, 0.78);
     let sun_scatter_fog = pow(max(dot(-v, key_dir), 0.0), 2.8);
-    let fog_color = mix(vec3<f32>(0.30, 0.42, 0.60), vec3<f32>(0.78, 0.52, 0.32), sun_scatter_fog * 0.68);
+    let day_fog = mix(vec3<f32>(0.30, 0.42, 0.60), vec3<f32>(0.78, 0.52, 0.32), sun_scatter_fog * 0.68);
+    let fog_color = mix(day_fog, vec3<f32>(0.035, 0.055, 0.105), night_fac);
 
     var hdr = ambient + lo + emissive;
     hdr = mix(hdr, fog_color, fog_factor);
 
     return vec4<f32>(max(hdr, vec3<f32>(0.0)), 1.0);
+}
+
+/// Dedicated Alpha-Blended Fresnel Glass Pass (`alpha_glass_pipeline` & `alpha_glass_instanced_pipeline`).
+/// Renders crystal-clear automotive windshields (revealing cockpit interiors & seated drivers)
+/// and Dhaka shopping mall glass storefronts with Schlick Fresnel sky reflections, sun glints,
+/// rainwater micro-beads, and atmospheric haze.
+@fragment
+fn fs_alpha_glass(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
+    // Sample all material textures unconditionally in uniform control flow (strict WebGPU compliance!)
+    let tiled_uv = in.uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
+    let albedo_sample = textureSample(t_albedo, s_material, tiled_uv);
+    let normal_sample = textureSample(t_normal, s_material, tiled_uv).xyz;
+    let orm_sample = textureSample(t_orm, s_material, tiled_uv);
+    let emissive_sample = textureSample(t_emissive, s_material, tiled_uv).rgb;
+
+    let n_raw = normalize(in.world_normal);
+    let n_geo = select(-n_raw, n_raw, is_front);
+    let cam_vec = frame.camera_pos.xyz - in.world_pos;
+    let cam_dist = length(cam_vec);
+    let v = cam_vec / max(cam_dist, 0.0001);
+    let time = frame.accent_color.w;
+    let global_wet = clamp(frame.wind_env.w, 0.0, 1.0);
+    let night_fac = clamp(frame.sun_color_night.w, 0.0, 1.0);
+
+    // Subtle tangent normal + monsoon rainwater micro-bead ripple on windshield/storefront glass
+    let t_raw = in.world_tangent.xyz - n_geo * dot(n_geo, in.world_tangent.xyz);
+    let t_len = length(t_raw);
+    var t_vec = vec3<f32>(1.0, 0.0, 0.0);
+    if (t_len > 0.0001) {
+        t_vec = t_raw / t_len;
+    }
+    let b_vec = cross(n_geo, t_vec) * in.world_tangent.w;
+    let map_n = normal_sample * 2.0 - vec3<f32>(1.0);
+    let n_strength = mat.factors.x * 0.35;
+    let ts_n = normalize(vec3<f32>(map_n.x * n_strength, map_n.y * n_strength, max(map_n.z, 0.001)));
+    var n = normalize(t_vec * ts_n.x + b_vec * ts_n.y + n_geo * ts_n.z);
+
+    if (global_wet > 0.05) {
+        let bead = sin(in.world_pos.x * 28.0 + time * 4.0) * cos(in.world_pos.y * 34.0 - time * 7.5);
+        n = normalize(n + vec3<f32>(bead, 0.0, -bead) * (global_wet * 0.022));
+    }
+
+    let n_dot_v = max(dot(n, v), 0.001);
+    let roughness = clamp(obj.pbr_params.y * orm_sample.g * mat.factors.y, 0.035, 0.28);
+    let f0 = vec3<f32>(0.045); // Physical laminated automotive & architectural glass (IOR ~1.52)
+    let fresnel_rgb = fresnel_schlick_roughness(n_dot_v, f0, roughness);
+    let fresnel = clamp(fresnel_rgb.x, 0.04, 0.94);
+
+    // Split-Sum HDR environment cubemap reflection across the glass curvature
+    let r = reflect(-v, n);
+    let prefiltered = textureSampleLevel(t_prefilter, s_ibl, r, roughness * 3.5).rgb * mix(1.0, 0.34, night_fac);
+    let brdf = textureSampleLevel(t_brdf_lut, s_ibl, vec2<f32>(n_dot_v, roughness), 0.0).rg;
+    let env_spec = prefiltered * (fresnel_rgb * brdf.x + vec3<f32>(brdf.y));
+
+    // Crisp directional sun/moon specular highlight glint
+    let key_dir = normalize(frame.sun_dir_cloud.xyz);
+    let key_rad = frame.sun_color_night.rgb;
+    let n_dot_l = max(dot(n, key_dir), 0.0);
+    var sun_spec = vec3<f32>(0.0);
+    if (n_dot_l > 0.0) {
+        let h = normalize(v + key_dir);
+        let n_dot_h = max(dot(n, h), 0.0);
+        let h_dot_v = max(dot(h, v), 0.0);
+        let ndf = distribution_ggx(n_dot_h, max(roughness, 0.045));
+        let g = geometry_smith(n_dot_v, n_dot_l, max(roughness, 0.045));
+        let f = fresnel_schlick(h_dot_v, f0);
+        sun_spec = ((ndf * g * f) / max(4.0 * n_dot_v * n_dot_l, 0.001)) * key_rad * n_dot_l;
+    }
+
+    // Glass tint RGB + requested opacity (defaults to 0.24 crystal-clear cabin tint if alpha <= 0.01)
+    let tint_rgb = in.inst_tint.rgb * srgb_to_linear(albedo_sample.rgb);
+    let requested_alpha = select(0.24, clamp(in.inst_tint.a, 0.08, 0.86), in.inst_tint.a > 0.01);
+    let view_alpha_mul = select(0.72, 1.0, is_front);
+    let final_alpha = clamp((requested_alpha + fresnel * 0.56) * view_alpha_mul, 0.08, 0.92);
+
+    let glass_emissive = srgb_to_linear(emissive_sample) * mat.emissive_flags.rgb;
+    let ambient_tint = tint_rgb * mix(vec3<f32>(0.42, 0.50, 0.58), vec3<f32>(0.10, 0.14, 0.22), night_fac);
+    var hdr = mix(ambient_tint, env_spec * 1.15, clamp(fresnel * 1.35 + 0.18, 0.0, 1.0)) + sun_spec + glass_emissive;
+
+    // Match opaque scene atmospheric perspective
+    let fog_density = max(frame.camera_pos.w, 0.001);
+    let height_mist = exp(-max(in.world_pos.y + 8.0, 0.0) * 0.018);
+    let fog_factor = clamp(1.0 - exp(-cam_dist * fog_density * (0.68 + 0.42 * height_mist)), 0.0, 0.78);
+    let sun_scatter_fog = pow(max(dot(-v, key_dir), 0.0), 2.8);
+    let day_fog = mix(vec3<f32>(0.30, 0.42, 0.60), vec3<f32>(0.78, 0.52, 0.32), sun_scatter_fog * 0.68);
+    let fog_color = mix(day_fog, vec3<f32>(0.035, 0.055, 0.105), night_fac);
+    hdr = mix(hdr, fog_color, fog_factor);
+
+    return vec4<f32>(max(hdr, vec3<f32>(0.0)), final_alpha);
 }

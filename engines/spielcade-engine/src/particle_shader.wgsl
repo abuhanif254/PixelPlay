@@ -16,6 +16,9 @@ struct FrameUniforms {
     secondary_light: vec4<f32>,
     secondary_color: vec4<f32>,
     car_shadow: vec4<f32>,
+    wind_env: vec4<f32>,
+    sun_dir_cloud: vec4<f32>,
+    sun_color_night: vec4<f32>,
 };
 
 @group(0) @binding(0)

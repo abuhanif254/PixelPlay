@@ -25,6 +25,107 @@ pub struct FrameUniforms {
     pub secondary_light: [f32; 4], // xyz = secondary light pos, w = intensity
     pub secondary_color: [f32; 4], // rgb = secondary light color, w = nitro_intensity
     pub car_shadow: [f32; 4],      // xyz = player car pos, w = car yaw_rad
+    // Spielcade Engine v3.0 — Global Environment & Weather Uniforms
+    pub wind_env: [f32; 4],        // xy = world wind_xz (m/s), z = time_of_day_hours (0..24), w = weather_wetness (0..1)
+    pub sun_dir_cloud: [f32; 4],   // xyz = normalized sun/moon key dir, w = cloud_cover (0..1)
+    pub sun_color_night: [f32; 4], // rgb = linear HDR sun/moon radiance, w = night_lights_factor (0..1)
+}
+
+/// Global open-world environment state streamed into `FrameUniforms` every frame.
+/// Default matches exact `Cyber-Canyon Drift v2.5.0` golden-hour parameters (zero visual regression!).
+#[derive(Copy, Clone, Debug)]
+pub struct EnvironmentState {
+    pub wind_xz: [f32; 2],
+    pub time_of_day_hours: f32,
+    pub weather_wetness: f32,
+    pub sun_dir: Vec3,
+    pub sun_radiance: [f32; 3],
+    pub cloud_cover: f32,
+    pub night_lights_factor: f32,
+}
+
+impl Default for EnvironmentState {
+    fn default() -> Self {
+        Self {
+            wind_xz: [0.0, 0.0],
+            time_of_day_hours: 16.8,
+            weather_wetness: 0.0,
+            sun_dir: Vec3::new(0.52, 0.56, 0.64).normalize(),
+            sun_radiance: [2.85, 2.18, 1.48],
+            cloud_cover: 0.36,
+            night_lights_factor: 0.0,
+        }
+    }
+}
+
+impl EnvironmentState {
+    /// Computes physically smooth 24-hour Dhaka sun/moon direction & linear HDR radiance
+    /// from `WorldClock` and `WeatherSystem` parameters.
+    pub fn from_world_cycle(
+        time_of_day_hours: f32,
+        raw_sun_dir: Vec3,
+        weather_wetness: f32,
+        cloud_cover: f32,
+        wind_xz: [f32; 2],
+        night_lights_factor: f32,
+    ) -> Self {
+        let night = night_lights_factor.clamp(0.0, 1.0);
+        let clouds = cloud_cover.clamp(0.0, 1.0);
+        let wet = weather_wetness.clamp(0.0, 1.0);
+        let sun_norm = raw_sun_dir.normalize_or_zero();
+        let sun_elev = sun_norm.y;
+
+        // Smoothly pivot key light to elevated cool moonlight when the sun sets below horizon
+        let moon_dir = Vec3::new(-0.42, 0.52, -0.66).normalize();
+        let effective_dir = if sun_elev >= 0.08 {
+            sun_norm
+        } else {
+            let t = ((0.08 - sun_elev) / 0.24).clamp(0.0, 1.0);
+            sun_norm.lerp(moon_dir, t).normalize_or_zero()
+        };
+
+        // Golden dawn/sunset warmth vs crisp tropical midday sun vs cool Dhaka moonlight
+        let high_sun = ((sun_elev - 0.14) / 0.56).clamp(0.0, 1.0);
+        let golden = [2.95_f32, 2.02_f32, 1.24_f32];
+        let midday = [3.15_f32, 2.98_f32, 2.68_f32];
+        let moon = [0.42_f32, 0.56_f32, 0.88_f32];
+        let cloud_dim = 1.0 - clouds * 0.42;
+
+        let day_rad = [
+            (golden[0] + (midday[0] - golden[0]) * high_sun) * cloud_dim,
+            (golden[1] + (midday[1] - golden[1]) * high_sun) * cloud_dim,
+            (golden[2] + (midday[2] - golden[2]) * high_sun) * cloud_dim,
+        ];
+        let sun_radiance = [
+            day_rad[0] + (moon[0] - day_rad[0]) * night,
+            day_rad[1] + (moon[1] - day_rad[1]) * night,
+            day_rad[2] + (moon[2] - day_rad[2]) * night,
+        ];
+
+        Self {
+            wind_xz,
+            time_of_day_hours: time_of_day_hours.rem_euclid(24.0),
+            weather_wetness: wet,
+            sun_dir: effective_dir,
+            sun_radiance,
+            cloud_cover: clouds,
+            night_lights_factor: night,
+        }
+    }
+
+    /// Returns a guaranteed above-horizon directional light vector (`y >= 0.28`) for 2-Cascade CSM
+    /// so shadow projection matrices remain numerically well-conditioned across all 24 hours.
+    pub fn shadow_light_dir(&self) -> Vec3 {
+        let mut d = self.sun_dir.normalize_or_zero();
+        if d.length_squared() < 0.1 {
+            return Vec3::new(0.52, 0.56, 0.64).normalize();
+        }
+        if d.y < 0.28 {
+            d.y = 0.28;
+            d = d.normalize();
+        }
+        d
+    }
 }
 
 #[repr(C)]
@@ -81,6 +182,7 @@ pub struct DrawableObject {
     pub world_aabb: Aabb,
     pub visible: bool,
     pub casts_shadow: bool,
+    pub alpha_blend: bool,
 }
 
 /// GPU-instanced prop batch (renders dozens or hundreds of props in 1 draw call!).
@@ -95,6 +197,7 @@ pub struct InstancedBatch {
     pub world_aabb: Aabb,
     pub visible: bool,
     pub casts_shadow: bool,
+    pub alpha_blend: bool,
 }
 
 struct PostTargets {
@@ -120,6 +223,7 @@ pub struct PbrRenderer {
     render_scale: f32,
     car_shadow_pos: Vec3,
     car_shadow_yaw: f32,
+    environment: EnvironmentState,
 
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -139,6 +243,8 @@ pub struct PbrRenderer {
     sky_pipeline: wgpu::RenderPipeline,
     pbr_pipeline: wgpu::RenderPipeline,
     pbr_instanced_pipeline: wgpu::RenderPipeline,
+    alpha_glass_pipeline: wgpu::RenderPipeline,
+    alpha_glass_instanced_pipeline: wgpu::RenderPipeline,
     decal_pipeline: wgpu::RenderPipeline,
     smoke_pipeline: wgpu::RenderPipeline,
     particle_pipeline: wgpu::RenderPipeline,
@@ -173,6 +279,7 @@ pub struct PbrRenderer {
     meshes: Vec<GpuMesh>,
     objects: Vec<DrawableObject>,
     instanced_batches: Vec<InstancedBatch>,
+    glass_draw_order: Vec<(usize, f32)>,
     pub last_culled_objects: u32,
 }
 
@@ -539,6 +646,7 @@ impl PbrRenderer {
             }],
         });
 
+        let default_env = EnvironmentState::default();
         let init_frame = FrameUniforms {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
             inv_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
@@ -548,6 +656,24 @@ impl PbrRenderer {
             secondary_light: [0.0, 1.0, 0.0, 0.0],
             secondary_color: [1.0, 0.18, 0.34, 0.0],
             car_shadow: [0.0, -999.0, 0.0, 0.0],
+            wind_env: [
+                default_env.wind_xz[0],
+                default_env.wind_xz[1],
+                default_env.time_of_day_hours,
+                default_env.weather_wetness,
+            ],
+            sun_dir_cloud: [
+                default_env.sun_dir.x,
+                default_env.sun_dir.y,
+                default_env.sun_dir.z,
+                default_env.cloud_cover,
+            ],
+            sun_color_night: [
+                default_env.sun_radiance[0],
+                default_env.sun_radiance[1],
+                default_env.sun_radiance[2],
+                default_env.night_lights_factor,
+            ],
         };
 
         let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -684,6 +810,83 @@ impl PbrRenderer {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::Less,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+
+        // 2b. Spielcade Engine v3.0 Alpha-Blended Fresnel Glass Pipelines
+        //     (depth-test ON, depth-write OFF, two-sided for interior cabin & storefront visibility!)
+        let alpha_glass_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Spielcade v3 Alpha Cabin Glass Pipeline"),
+            layout: Some(&pbr_layout),
+            vertex: wgpu::VertexState {
+                module: &pbr_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[PbrVertex::layout()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &pbr_shader,
+                entry_point: Some("fs_alpha_glass"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: hdr_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
+        let alpha_glass_instanced_pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Spielcade v3 GPU-Instanced Alpha Glass Pipeline"),
+                layout: Some(&pbr_layout),
+                vertex: wgpu::VertexState {
+                    module: &pbr_shader,
+                    entry_point: Some("vs_instanced"),
+                    buffers: &[PbrVertex::layout(), InstanceRaw::pbr_layout()],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &pbr_shader,
+                    entry_point: Some("fs_alpha_glass"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: hdr_format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: false,
                     depth_compare: wgpu::CompareFunction::Less,
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState::default(),
@@ -966,6 +1169,7 @@ impl PbrRenderer {
             render_scale: 1.0,
             car_shadow_pos: Vec3::new(0.0, -999.0, 0.0),
             car_shadow_yaw: 0.0,
+            environment: default_env,
             surface,
             device,
             queue,
@@ -981,6 +1185,8 @@ impl PbrRenderer {
             sky_pipeline,
             pbr_pipeline,
             pbr_instanced_pipeline,
+            alpha_glass_pipeline,
+            alpha_glass_instanced_pipeline,
             decal_pipeline,
             smoke_pipeline,
             particle_pipeline,
@@ -1011,6 +1217,7 @@ impl PbrRenderer {
             meshes: Vec::new(),
             objects: Vec::new(),
             instanced_batches: Vec::new(),
+            glass_draw_order: Vec::with_capacity(32),
             last_culled_objects: 0,
         })
     }
@@ -1192,6 +1399,35 @@ impl PbrRenderer {
     pub fn set_car_shadow(&mut self, pos: Vec3, yaw_rad: f32) {
         self.car_shadow_pos = pos;
         self.car_shadow_yaw = yaw_rad;
+    }
+
+    /// Updates global v3.0 wind, 24h sun/moon direction & radiance, cloud cover, and monsoon wetness.
+    pub fn set_environment(&mut self, env: EnvironmentState) {
+        self.environment = env;
+    }
+
+    pub fn environment(&self) -> EnvironmentState {
+        self.environment
+    }
+
+    /// Toggles alpha-blended Fresnel glass rendering for a single drawable object (e.g. car canopy).
+    pub fn set_object_alpha_blend(&mut self, obj_idx: usize, alpha_blend: bool) {
+        if let Some(obj) = self.objects.get_mut(obj_idx) {
+            obj.alpha_blend = alpha_blend;
+            if alpha_blend {
+                obj.casts_shadow = false;
+            }
+        }
+    }
+
+    /// Toggles alpha-blended Fresnel glass rendering for a GPU-instanced batch (e.g. mall fronts).
+    pub fn set_instanced_batch_alpha_blend(&mut self, batch_idx: usize, alpha_blend: bool) {
+        if let Some(batch) = self.instanced_batches.get_mut(batch_idx) {
+            batch.alpha_blend = alpha_blend;
+            if alpha_blend {
+                batch.casts_shadow = false;
+            }
+        }
     }
 
     /// Streams up to 32 active dynamic point & spotlight sources into the Forward+ light buffer.
@@ -1497,7 +1733,29 @@ impl PbrRenderer {
             world_aabb,
             visible: true,
             casts_shadow,
+            alpha_blend: false,
         });
+        idx
+    }
+
+    /// Registers a GPU-instanced alpha-blended Fresnel glass batch (shopping mall fronts, NPC windows).
+    pub fn add_instanced_glass_batch(
+        &mut self,
+        mesh_idx: usize,
+        material_idx: usize,
+        roughness: f32,
+        instances: &[InstanceRaw],
+    ) -> usize {
+        let idx = self.add_instanced_batch(
+            mesh_idx,
+            material_idx,
+            0.04,
+            roughness.clamp(0.035, 0.28),
+            0.0,
+            false,
+            instances,
+        );
+        self.set_instanced_batch_alpha_blend(idx, true);
         idx
     }
 
@@ -1640,7 +1898,31 @@ impl PbrRenderer {
             world_aabb,
             visible: true,
             casts_shadow: safe_mat != 1 && safe_mat != 2 && safe_mat != 3,
+            alpha_blend: false,
         });
+        idx
+    }
+
+    /// Adds a single transparent Fresnel glass mesh (e.g. player vehicle windshield revealing driver).
+    /// `tint_opacity.a` specifies glass base opacity (`0.14..0.85`; e.g. `0.24` for crystal-clear cabin glass).
+    pub fn add_glass_object(
+        &mut self,
+        mesh_idx: usize,
+        material_idx: usize,
+        model: Mat4,
+        tint_opacity: [f32; 4],
+        roughness: f32,
+    ) -> usize {
+        let idx = self.add_object_with_material(
+            mesh_idx,
+            material_idx,
+            model,
+            tint_opacity,
+            0.04,
+            roughness.clamp(0.035, 0.28),
+            0.0,
+        );
+        self.set_object_alpha_blend(idx, true);
         idx
     }
 
@@ -1741,6 +2023,8 @@ impl PbrRenderer {
         let vp = camera.view_projection();
         let inv_vp = vp.inverse();
 
+        let env = self.environment;
+        let sun_dir = env.sun_dir.normalize_or_zero();
         let frame_uniform = FrameUniforms {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: inv_vp.to_cols_array_2d(),
@@ -1770,6 +2054,19 @@ impl PbrRenderer {
                 self.car_shadow_pos.z,
                 self.car_shadow_yaw,
             ],
+            wind_env: [
+                env.wind_xz[0],
+                env.wind_xz[1],
+                env.time_of_day_hours,
+                env.weather_wetness,
+            ],
+            sun_dir_cloud: [sun_dir.x, sun_dir.y, sun_dir.z, env.cloud_cover],
+            sun_color_night: [
+                env.sun_radiance[0],
+                env.sun_radiance[1],
+                env.sun_radiance[2],
+                env.night_lights_factor,
+            ],
         };
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniform));
@@ -1781,7 +2078,7 @@ impl PbrRenderer {
         } else {
             camera.target
         };
-        let key_dir = Vec3::new(0.52, 0.56, 0.64).normalize();
+        let key_dir = env.shadow_light_dir();
         self.shadow_system
             .update_cascades(&self.queue, focus, cam_fwd, key_dir);
         self.lighting_uniforms.shadow_vp_near = self.shadow_system.light_vp[0].to_cols_array_2d();
@@ -1844,7 +2141,11 @@ impl PbrRenderer {
                 pass.set_bind_group(0, &self.shadow_system.cascade_bgs[cascade], &[]);
                 pass.set_pipeline(&self.shadow_system.pipeline);
                 for obj in &self.objects {
-                    if !obj.visible || !obj.casts_shadow || !cascade_frustum.intersects_aabb(&obj.world_aabb) {
+                    if !obj.visible
+                        || !obj.casts_shadow
+                        || obj.alpha_blend
+                        || !cascade_frustum.intersects_aabb(&obj.world_aabb)
+                    {
                         continue;
                     }
                     let mesh = &self.meshes[obj.mesh_idx];
@@ -1858,6 +2159,7 @@ impl PbrRenderer {
                 for batch in &self.instanced_batches {
                     if !batch.visible
                         || !batch.casts_shadow
+                        || batch.alpha_blend
                         || batch.instance_count == 0
                         || (batch.world_aabb.is_valid()
                             && !cascade_frustum.intersects_aabb(&batch.world_aabb))
@@ -1905,16 +2207,22 @@ impl PbrRenderer {
                 occlusion_query_set: None,
             });
 
-            // 1a. Frustum-culled opaque textured PBR meshes
+            // 1a. Frustum-culled opaque textured PBR meshes (transparent glass deferred to 1b-glass)
+            self.glass_draw_order.clear();
             pass.set_pipeline(&self.pbr_pipeline);
             pass.set_bind_group(0, &self.frame_bind_group, &[]);
             pass.set_bind_group(3, &self.lighting_bind_group, &[]);
-            for obj in &self.objects {
+            for (obj_idx, obj) in self.objects.iter().enumerate() {
                 if !obj.visible {
                     continue;
                 }
                 if !frustum.intersects_aabb(&obj.world_aabb) {
                     culled_count += 1;
+                    continue;
+                }
+                if obj.alpha_blend {
+                    let center = (obj.world_aabb.min + obj.world_aabb.max) * 0.5;
+                    self.glass_draw_order.push((obj_idx, eye.distance_squared(center)));
                     continue;
                 }
                 let mesh = &self.meshes[obj.mesh_idx];
@@ -1926,13 +2234,18 @@ impl PbrRenderer {
                 pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
 
-            // 1a-instanced. GPU-Instanced prop batches (1 draw call per prop class!)
+            // 1a-instanced. GPU-Instanced opaque prop batches (1 draw call per prop class!)
+            let mut has_instanced_glass = false;
             if !self.instanced_batches.is_empty() {
                 pass.set_pipeline(&self.pbr_instanced_pipeline);
                 pass.set_bind_group(0, &self.frame_bind_group, &[]);
                 pass.set_bind_group(3, &self.lighting_bind_group, &[]);
                 for batch in &self.instanced_batches {
                     if !batch.visible || batch.instance_count == 0 {
+                        continue;
+                    }
+                    if batch.alpha_blend {
+                        has_instanced_glass = true;
                         continue;
                     }
                     if batch.world_aabb.is_valid() && !frustum.intersects_aabb(&batch.world_aabb) {
@@ -1963,6 +2276,47 @@ impl PbrRenderer {
                 pass.set_pipeline(&self.sky_pipeline);
                 pass.set_bind_group(0, &self.frame_bind_group, &[]);
                 pass.draw(0..3, 0..1);
+            }
+
+            // 1b-glass. Alpha-Blended Fresnel Glass Pass (after skybox & opaque interior/driver!)
+            //           Sorted back-to-front so car windshields & shopping mall storefronts layer cleanly.
+            if !self.glass_draw_order.is_empty() {
+                self.glass_draw_order.sort_by(|a, b| b.1.total_cmp(&a.1));
+                pass.set_pipeline(&self.alpha_glass_pipeline);
+                pass.set_bind_group(0, &self.frame_bind_group, &[]);
+                pass.set_bind_group(3, &self.lighting_bind_group, &[]);
+                for &(obj_idx, _) in &self.glass_draw_order {
+                    let obj = &self.objects[obj_idx];
+                    let mesh = &self.meshes[obj.mesh_idx];
+                    let mat = &self.materials[obj.material_idx];
+                    pass.set_bind_group(1, &obj.bind_group, &[]);
+                    pass.set_bind_group(2, &mat.bind_group, &[]);
+                    pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                    pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                }
+            }
+            if has_instanced_glass {
+                pass.set_pipeline(&self.alpha_glass_instanced_pipeline);
+                pass.set_bind_group(0, &self.frame_bind_group, &[]);
+                pass.set_bind_group(3, &self.lighting_bind_group, &[]);
+                for batch in &self.instanced_batches {
+                    if !batch.visible || !batch.alpha_blend || batch.instance_count == 0 {
+                        continue;
+                    }
+                    if batch.world_aabb.is_valid() && !frustum.intersects_aabb(&batch.world_aabb) {
+                        culled_count += 1;
+                        continue;
+                    }
+                    let mesh = &self.meshes[batch.mesh_idx];
+                    let mat = &self.materials[batch.material_idx];
+                    pass.set_bind_group(1, &batch.bind_group, &[]);
+                    pass.set_bind_group(2, &mat.bind_group, &[]);
+                    pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                    pass.set_vertex_buffer(1, batch.instance_buffer.slice(..));
+                    pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.index_count, 0, 0..batch.instance_count);
+                }
             }
 
             // 1c. Alpha-Blended Volumetric Tire Smoke & Rain Rooster Spray Plumes (1 draw call!)
@@ -2091,5 +2445,56 @@ impl PbrRenderer {
         self.last_culled_objects = culled_count;
         self.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_uniforms_are_16_byte_aligned_and_preserve_v2_golden_hour_defaults() {
+        assert_eq!(std::mem::size_of::<FrameUniforms>(), 272);
+        assert_eq!(std::mem::size_of::<FrameUniforms>() % 16, 0);
+
+        let def = EnvironmentState::default();
+        assert_eq!(def.wind_xz, [0.0, 0.0]);
+        assert_eq!(def.weather_wetness, 0.0);
+        assert_eq!(def.night_lights_factor, 0.0);
+        assert_eq!(def.sun_radiance, [2.85, 2.18, 1.48]);
+        assert!((def.sun_dir - Vec3::new(0.52, 0.56, 0.64).normalize()).length() < 1e-5);
+    }
+
+    #[test]
+    fn world_cycle_environment_keeps_valid_csm_shadow_direction_across_all_24_hours() {
+        for hour_step in 0..24 {
+            let h = hour_step as f32 + 0.5;
+            let angle = ((h - 6.0) / 24.0) * std::f32::consts::TAU;
+            let raw_sun = Vec3::new(angle.cos() * 0.86, angle.sin(), 0.48).normalize();
+            let night = if !(5.5..=18.8).contains(&h) { 1.0 } else { 0.0 };
+            let env = EnvironmentState::from_world_cycle(
+                h,
+                raw_sun,
+                0.65,
+                0.50,
+                [2.4, 1.1],
+                night,
+            );
+            let sdir = env.shadow_light_dir();
+            assert!((sdir.length() - 1.0).abs() < 1e-4, "shadow_light_dir must stay unit length at hour {h}");
+            assert!(sdir.y >= 0.279, "shadow_light_dir must stay above horizon at hour {h}, got {}", sdir.y);
+            assert!(env.sun_radiance[0] > 0.1 && env.sun_radiance[2] > 0.1);
+        }
+        // Midnight must smoothly shift from golden sunlight to cool blue moonlight
+        let midnight = EnvironmentState::from_world_cycle(
+            23.5,
+            Vec3::new(0.0, -0.9, 0.4).normalize(),
+            0.9,
+            0.8,
+            [4.5, 2.0],
+            1.0,
+        );
+        assert!(midnight.sun_radiance[2] > midnight.sun_radiance[0]);
+        assert_eq!(midnight.night_lights_factor, 1.0);
     }
 }
