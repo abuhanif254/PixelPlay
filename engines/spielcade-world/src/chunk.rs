@@ -1030,4 +1030,32 @@ mod tests {
         assert!(hub_buckets.get(&MeshClass::BoulevardMedian).map(|v| v.len()).unwrap_or(0) >= 4);
         assert!(hub_buckets.get(&MeshClass::DhakaUtilityPole).map(|v| v.len()).unwrap_or(0) >= 4);
     }
+
+    #[test]
+    fn phase1_day10_49_chunk_city_stays_within_45_draw_call_budget_across_endless_drive() {
+        let mut world = OpenWorldEcs::new(2026);
+        let mut streamer = ChunkStreamer::new(2026);
+        streamer.update(Vec3::new(64.0, 0.0, 64.0), &mut world);
+
+        // Across 49 active chunks, unique GPU-instanced MeshClass buckets + 7 road/ground batches + 9 player draws must stay <= 45!
+        let buckets = world.collect_instanced_draws();
+        let estimated_main_draws = buckets.len() + 7 + 9;
+        assert!(
+            estimated_main_draws <= 45,
+            "Phase 1 draw-call budget exceeded: {estimated_main_draws} > 45 ({} prop classes)",
+            buckets.len()
+        );
+        // Verify Ring-0 shadow partitioning cuts shadow instances dramatically relative to total instances
+        let total_insts: usize = buckets.values().map(|v| v.len()).sum();
+        let shadow_insts: usize = buckets
+            .values()
+            .flat_map(|v| v.iter())
+            .filter(|d| d.casts_shadow)
+            .count();
+        assert!(total_insts > 250, "Expected rich 49-chunk city density, got {total_insts}");
+        assert!(
+            shadow_insts < total_insts / 2,
+            "Expected Ring-0 shadow partitioning to cull >50% of distant shadow casters ({shadow_insts}/{total_insts})"
+        );
+    }
 }

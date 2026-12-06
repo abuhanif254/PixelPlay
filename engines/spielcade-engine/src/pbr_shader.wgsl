@@ -505,6 +505,42 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         emissive = vec3<f32>(0.0);
     }
 
+    // Mode 10.0: Dhaka Illuminated Shop Signage, Dusk-Reactive Windows & Animated LED Billboards
+    if (mode > 9.5 && mode < 10.5) {
+        let night_t = clamp(frame.sun_color_night.w, 0.0, 1.0);
+        let em_luma = dot(emissive, vec3<f32>(0.299, 0.587, 0.114));
+        if (em_luma > 0.015) {
+            // Deterministic spatial block & floor hash so neighboring signs & windows vary naturally!
+            let bx = floor(in.world_pos.x * 0.085);
+            let bz = floor(in.world_pos.z * 0.085);
+            let fl = floor(in.world_pos.y * 0.31);
+            let blk_hash = fract(sin(bx * 127.1 + bz * 311.7) * 43758.5453);
+            let room_hash = fract(sin(bx * 41.3 + bz * 73.9 + fl * 19.7) * 29413.173);
+
+            // Detect warm residential windows vs cool/saturated backlit shop signs, billboards & clock dials
+            let is_cool_or_sign = smoothstep(0.10, 0.42, max(emissive.b, emissive.g) - emissive.r * 0.45)
+                + smoothstep(0.45, 0.85, em_luma);
+            let sign_weight = clamp(is_cool_or_sign, 0.0, 1.0);
+
+            // Subtle authentic Dhaka commercial neon tint variety (teal-cyan / golden-amber / emerald / coral)
+            let neon_a = vec3<f32>(0.86, 1.08, 1.12);
+            let neon_b = vec3<f32>(1.14, 0.96, 0.78);
+            let neon_tint = mix(neon_a, neon_b, smoothstep(0.25, 0.75, blk_hash));
+
+            // Animated LED billboard micro-scanline + gentle sweeping commercial sheen
+            let led_scan = 0.90 + 0.10 * sin(in.uv.y * 240.0 - time * 2.2);
+            let sweep = 0.94 + 0.14 * pow(0.5 + 0.5 * sin(in.world_pos.x * 0.16 + in.world_pos.z * 0.16 - time * 1.15), 4.0);
+            let sign_boost = mix(1.05, 3.05, night_t) * led_scan * sweep;
+
+            // Apartment & shop interior rooms stagger on smoothly at dusk (70% lit at night!)
+            let room_lit = mix(0.28, 1.0, step(0.28, room_hash));
+            let window_boost = mix(0.45, 2.55 * room_lit, night_t);
+
+            let final_boost = mix(window_boost, sign_boost, sign_weight);
+            emissive = emissive * mix(vec3<f32>(1.0), neon_tint, sign_weight * 0.55) * final_boost;
+        }
+    }
+
     // Mode 12.0: Dhaka Urban Avenue Asphalt (uv1_ao.y: 0=2-lane Street, 1=4-lane Arterial, 2=Intersection Hub)
     if (mode > 11.5 && mode < 12.5) {
         let u = in.uv.x;

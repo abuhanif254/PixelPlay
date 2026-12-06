@@ -239,6 +239,14 @@ export default function LiveCompetitiveRail({
                     {liveTelemetry.activeChunks ?? 0} ({liveTelemetry.physicsChunks ?? 0} phys)
                   </span>
                 </div>
+                {typeof liveTelemetry.drawCalls === 'number' && (
+                  <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex justify-between">
+                    <span className="text-zinc-400">GPU Draw Calls</span>
+                    <span className="text-emerald-400 font-bold">
+                      {liveTelemetry.drawCalls} / 45
+                    </span>
+                  </div>
+                )}
                 <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex justify-between">
                   <span className="text-zinc-400">Wallet</span>
                   <span className="text-lime-300 font-bold">

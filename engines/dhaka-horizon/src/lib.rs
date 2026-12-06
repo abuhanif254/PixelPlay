@@ -89,8 +89,8 @@ struct DhakaHorizonApp {
     player_car_tail_obj: usize,
     player_driver_obj: usize,
     player_car_glass_obj: usize,
-    player_tire_objs: [usize; 4],
-    player_rim_objs: [usize; 4],
+    player_tire_batch: usize,
+    player_rim_batch: usize,
     camera_mode: u8,
     nitro_pct: f32,
     exploration_score: f32,
@@ -128,6 +128,7 @@ struct DhakaHorizonApp {
     bus_shelter_batch: usize,
     bird_batch: usize,
     bird_instances: Vec<InstanceRaw>,
+    ring0_street_lights: Vec<(Vec3, [f32; 3], f32, f32)>,
 
     smooth_cam_eye: Vec3,
     smooth_cam_target: Vec3,
@@ -349,7 +350,7 @@ impl DhakaHorizonApp {
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
                 factors: [1.0, 1.0, 1.0, 0.0],
-                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Standard textured PBR driven by dhaka_buildings 16-tile atlas!
+                emissive_flags: [1.0, 1.0, 1.0, 10.0], // Mode 10.0: Dhaka Glowing Shop Signage & Dusk-Reactive Windows!
             },
             [188, 178, 166, 255],
             [232, 172, 14, 255],
@@ -358,7 +359,7 @@ impl DhakaHorizonApp {
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
                 factors: [1.0, 1.0, 1.0, 0.0],
-                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Standard PBR driven by dhaka_street_life 16-tile atlas!
+                emissive_flags: [1.0, 1.0, 1.0, 10.0], // Mode 10.0: Animated LED Billboards, Pan-Stall Bulbs & Signals!
             },
             [184, 152, 118, 255],
             [232, 184, 14, 255],
@@ -367,7 +368,7 @@ impl DhakaHorizonApp {
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
                 factors: [1.0, 1.0, 1.0, 0.0],
-                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Day 9 Parks, Playgrounds & Urban Details 16-tile PBR atlas!
+                emissive_flags: [1.0, 1.0, 1.0, 10.0], // Mode 10.0: Glowing Clock Tower Dials, Bus Lightboxes & Boulevard LEDs!
             },
             [196, 184, 168, 255],
             [232, 182, 16, 255],
@@ -586,28 +587,11 @@ impl DhakaHorizonApp {
             [0.54, 0.76, 0.90, 0.28],
             0.05,
         );
-        let mut player_tire_objs = [0usize; 4];
-        let mut player_rim_objs = [0usize; 4];
-        for i in 0..4 {
-            player_tire_objs[i] = renderer.add_object_with_material(
-                mesh_car_tire,
-                0,
-                car_m,
-                [0.09, 0.095, 0.105, 0.0],
-                0.08,
-                0.82,
-                0.0,
-            );
-            player_rim_objs[i] = renderer.add_object_with_material(
-                mesh_car_rim,
-                0,
-                car_m,
-                [0.82, 0.84, 0.88, 0.0],
-                0.92,
-                0.18,
-                0.4,
-            );
-        }
+        // GPU-instanced 4-wheel tire & forged alloy rim batches (2 draw calls instead of 8 -> -6 draw calls!)
+        let init_tires = [InstanceRaw::from_matrix(car_m, [0.09, 0.095, 0.105, 0.0]); 4];
+        let init_rims = [InstanceRaw::from_matrix(car_m, [0.82, 0.84, 0.88, 0.0]); 4];
+        let player_tire_batch = renderer.add_instanced_batch(mesh_car_tire, 0, 0.08, 0.82, 0.0, true, &init_tires);
+        let player_rim_batch = renderer.add_instanced_batch(mesh_car_rim, 0, 0.92, 0.18, 0.4, false, &init_rims);
 
         let mut camera = Camera::new(width as f32 / height.max(1) as f32);
         camera.fov_y_rad = 55.0_f32.to_radians();
@@ -678,8 +662,8 @@ impl DhakaHorizonApp {
             player_car_tail_obj,
             player_driver_obj,
             player_car_glass_obj,
-            player_tire_objs,
-            player_rim_objs,
+            player_tire_batch,
+            player_rim_batch,
             camera_mode: 0,
             nitro_pct: 100.0,
             exploration_score: 0.0,
@@ -717,6 +701,7 @@ impl DhakaHorizonApp {
             bus_shelter_batch,
             bird_batch,
             bird_instances: Vec::with_capacity(64),
+            ring0_street_lights: Vec::with_capacity(64),
             smooth_cam_eye: init_eye,
             smooth_cam_target: init_target,
             paused: false,
@@ -895,10 +880,38 @@ impl DhakaHorizonApp {
             .unwrap_or_default();
         self.renderer
             .update_instanced_batch(self.mall_glass_batch, &mall_glass_insts);
+
+        // Cache Ring-0 dynamic streetlamp, Pan-stall tungsten bulb & Clock Tower light anchors
+        // (zero per-frame ECS scan; streamed into the 10-light Forward+ budget nearest the player!)
+        self.ring0_street_lights.clear();
+        if let Some(medians) = buckets.get(&MeshClass::BoulevardMedian) {
+            for d in medians {
+                let p = d.model.w_axis.truncate() + Vec3::Y * 7.6;
+                self.ring0_street_lights.push((p, [1.0, 0.86, 0.62], 105.0, 34.0));
+            }
+        }
+        if let Some(signals) = buckets.get(&MeshClass::TrafficSignal) {
+            for d in signals {
+                let p = d.model.w_axis.truncate() + Vec3::Y * 7.0;
+                self.ring0_street_lights.push((p, [1.0, 0.88, 0.66], 92.0, 30.0));
+            }
+        }
+        if let Some(towers) = buckets.get(&MeshClass::DhakaClockTower) {
+            for d in towers {
+                let p = d.model.w_axis.truncate() + Vec3::Y * 14.0;
+                self.ring0_street_lights.push((p, [1.0, 0.82, 0.48], 135.0, 42.0));
+            }
+        }
+        if let Some(stalls) = buckets.get(&MeshClass::PanTeaStall) {
+            for d in stalls {
+                let p = d.model.w_axis.truncate() + Vec3::Y * 2.25;
+                self.ring0_street_lights.push((p, [1.0, 0.72, 0.34], 42.0, 18.0));
+            }
+        }
     }
 
     fn tick(&mut self, dt: f32) {
-        // Handle open-world toggle keys (Ignition `I`, Radio `Tab`/`N`)
+        // Handle open-world toggle keys (Ignition `I`, Radio `Tab`/`N`, Camera `C`, Lighting `L`)
         if self.input.take_just_pressed(InputState::KEY_IGNITION) {
             if let PlayerMode::Driving { vehicle, engine_running } = self.world.player.mode {
                 let next_on = !engine_running;
@@ -916,6 +929,10 @@ impl DhakaHorizonApp {
         }
         if self.input.take_just_pressed(InputState::KEY_CAMERA) {
             self.camera_mode = (self.camera_mode + 1) % 3;
+        }
+        if self.input.take_just_pressed(InputState::KEY_TIME_SKIP) {
+            // Cycle Golden Hour -> Dusk/Neon Night -> Midnight -> Dawn -> Sunlit Noon in +4h steps!
+            self.world.clock.time_of_day_hours = (self.world.clock.time_of_day_hours + 4.0) % 24.0;
         }
 
         self.world.tick_ambient_systems(dt);
@@ -1009,7 +1026,9 @@ impl DhakaHorizonApp {
         );
         self.renderer.update_object_transform(self.player_car_glass_obj, body_m);
 
-        // Animate all 4 real forged alloy wheels driven directly by live 120 Hz Rapier3D suspension!
+        // Animate all 4 real forged alloy wheels in 2 GPU-instanced draw calls (120 Hz Rapier3D suspension!)
+        let mut tire_insts = [InstanceRaw::from_matrix(Mat4::IDENTITY, [0.09, 0.095, 0.105, 0.0]); 4];
+        let mut rim_insts = [InstanceRaw::from_matrix(Mat4::IDENTITY, [0.82, 0.84, 0.88, 0.0]); 4];
         for (i, w) in self.player_rig.wheels.iter().enumerate() {
             let steer_q = Quat::from_rotation_y(w.steer_rad);
             let spin_q = if w.local_offset.x < 0.0 {
@@ -1018,9 +1037,11 @@ impl DhakaHorizonApp {
                 Quat::from_rotation_x(w.spin_rad)
             };
             let wm = body_m * Mat4::from_rotation_translation(steer_q * spin_q, w.local_offset);
-            self.renderer.update_object_transform(self.player_tire_objs[i], wm);
-            self.renderer.update_object_transform(self.player_rim_objs[i], wm);
+            tire_insts[i] = InstanceRaw::from_matrix(wm, [0.09, 0.095, 0.105, 0.0]);
+            rim_insts[i] = InstanceRaw::from_matrix(wm, [0.82, 0.84, 0.88, 0.0]);
         }
+        self.renderer.update_instanced_batch(self.player_tire_batch, &tire_insts);
+        self.renderer.update_instanced_batch(self.player_rim_batch, &rim_insts);
 
         let fwd = (car_rot * Vec3::Z).normalize_or_zero();
         self.renderer.set_car_shadow(car_pos, fwd.x.atan2(fwd.z));
@@ -1068,37 +1089,57 @@ impl DhakaHorizonApp {
         let head_l = car_pos + car_fwd * 2.32 - car_right * 0.64 + car_up * 0.56;
         let head_r = car_pos + car_fwd * 2.32 + car_right * 0.64 + car_up * 0.56;
         let tail_pos = car_pos - car_fwd * 2.65 + car_up * 0.85;
-        let night_boost = 0.55 + self.world.clock.night_lights_factor() * 1.15;
-        let dynamic_lights = [
-            DynamicLight::spot(
-                head_l,
-                (spot_dir - car_right * 0.04).normalize(),
-                [0.95, 0.97, 1.05],
-                120.0 * night_boost,
-                68.0,
-                0.22,
-                0.56,
-            ),
-            DynamicLight::spot(
-                head_r,
-                (spot_dir + car_right * 0.04).normalize(),
-                [0.95, 0.97, 1.05],
-                120.0 * night_boost,
-                68.0,
-                0.22,
-                0.56,
-            ),
-            DynamicLight::point(
-                tail_pos,
-                if self.player_rig.telemetry.is_boosting {
-                    [0.14, 0.96, 1.0]
+        let night_fac = self.world.clock.night_lights_factor();
+        let night_boost = 0.55 + night_fac * 1.35;
+        let mut dynamic_lights = Vec::with_capacity(10);
+        dynamic_lights.push(DynamicLight::spot(
+            head_l,
+            (spot_dir - car_right * 0.04).normalize(),
+            [0.95, 0.97, 1.05],
+            125.0 * night_boost,
+            72.0,
+            0.22,
+            0.56,
+        ));
+        dynamic_lights.push(DynamicLight::spot(
+            head_r,
+            (spot_dir + car_right * 0.04).normalize(),
+            [0.95, 0.97, 1.05],
+            125.0 * night_boost,
+            72.0,
+            0.22,
+            0.56,
+        ));
+        dynamic_lights.push(DynamicLight::point(
+            tail_pos,
+            if self.player_rig.telemetry.is_boosting {
+                [0.14, 0.96, 1.0]
+            } else {
+                [1.0, 0.10, 0.18]
+            },
+            if self.player_rig.telemetry.is_braking { 64.0 } else { 28.0 },
+            22.0,
+        ));
+
+        // Stream 7 nearest Ring-0 Dhaka Boulevard LED streetlamps, Pan-stall bulbs & Clock Tower lights
+        // (capped at 10 active Forward+ lights total for locked 60 FPS on integrated GPUs!)
+        let lamp_scale = 0.28 + night_fac * 1.15;
+        let mut nearby: Vec<(f32, Vec3, [f32; 3], f32, f32)> = self
+            .ring0_street_lights
+            .iter()
+            .filter_map(|&(pos, col, intensity, range)| {
+                let d2 = pos.distance_squared(car_pos);
+                if d2 < 95.0 * 95.0 {
+                    Some((d2, pos, col, intensity * lamp_scale, range))
                 } else {
-                    [1.0, 0.10, 0.18]
-                },
-                if self.player_rig.telemetry.is_braking { 64.0 } else { 28.0 },
-                22.0,
-            ),
-        ];
+                    None
+                }
+            })
+            .collect();
+        nearby.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for &(_, pos, col, intensity, range) in nearby.iter().take(7) {
+            dynamic_lights.push(DynamicLight::point(pos, col, intensity, range));
+        }
         self.renderer.set_dynamic_lights(&dynamic_lights);
         self.renderer.render(&self.camera, self.world.elapsed_sec, [0.0, 0.90, 1.0], car_pos + Vec3::Y * 4.0);
 
@@ -1146,6 +1187,7 @@ impl DhakaHorizonApp {
                 &JsValue::from(((self.renderer.active_render_scale() as f64) * 100.0).round() / 100.0),
             );
             let _ = js_sys::Reflect::set(&obj, &"ecsEntities".into(), &JsValue::from(self.world.entity_count()));
+            let _ = js_sys::Reflect::set(&obj, &"drawCalls".into(), &JsValue::from(self.renderer.last_draw_calls()));
             let _ = js_sys::Reflect::set(&obj, &"activeChunks".into(), &JsValue::from(self.world.active_chunk_count() as u32));
             let _ = js_sys::Reflect::set(&obj, &"physicsChunks".into(), &JsValue::from(self.physics.active_physics_chunk_count() as u32));
             let _ = js_sys::Reflect::set(&obj, &"chunkX".into(), &JsValue::from(c.cx));

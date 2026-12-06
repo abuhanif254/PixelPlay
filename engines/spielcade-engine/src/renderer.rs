@@ -282,6 +282,7 @@ pub struct PbrRenderer {
     instanced_batches: Vec<InstancedBatch>,
     glass_draw_order: Vec<(usize, f32)>,
     pub last_culled_objects: u32,
+    pub last_draw_calls: u32,
 }
 
 impl PbrRenderer {
@@ -1220,6 +1221,7 @@ impl PbrRenderer {
             instanced_batches: Vec::new(),
             glass_draw_order: Vec::with_capacity(32),
             last_culled_objects: 0,
+            last_draw_calls: 0,
         })
     }
 
@@ -1452,6 +1454,10 @@ impl PbrRenderer {
 
     pub fn last_culled_objects(&self) -> u32 {
         self.last_culled_objects
+    }
+
+    pub fn last_draw_calls(&self) -> u32 {
+        self.last_draw_calls
     }
 
     /// Dynamically scales internal HDR scene resolution (0.70..1.0) without touching
@@ -2193,6 +2199,7 @@ impl PbrRenderer {
 
         let frustum = Frustum::from_view_proj(vp);
         let mut culled_count = 0u32;
+        let mut draw_calls = 0u32;
 
         // PASS 1: Opaque Textured PBR (Frustum-Culled + GPU-Instanced) -> Early-Z Skybox -> VFX
         {
@@ -2248,6 +2255,7 @@ impl PbrRenderer {
                 pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                 pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                draw_calls += 1;
             }
 
             // 1a-instanced. GPU-Instanced opaque prop batches (1 draw call per prop class!)
@@ -2276,6 +2284,7 @@ impl PbrRenderer {
                     pass.set_vertex_buffer(1, batch.instance_buffer.slice(..));
                     pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..mesh.index_count, 0, 0..batch.instance_count);
+                    draw_calls += 1;
                 }
             }
 
@@ -2285,6 +2294,7 @@ impl PbrRenderer {
                 pass.set_bind_group(0, &self.frame_bind_group, &[]);
                 pass.set_vertex_buffer(0, self.decal_vb.slice(..));
                 pass.draw(0..self.decal_vertex_count, 0..1);
+                draw_calls += 1;
             }
 
             // 1b. Early-Z Skybox (only shades visible sky pixels — ~80% pixels rejected by GPU depth!)
@@ -2292,6 +2302,7 @@ impl PbrRenderer {
                 pass.set_pipeline(&self.sky_pipeline);
                 pass.set_bind_group(0, &self.frame_bind_group, &[]);
                 pass.draw(0..3, 0..1);
+                draw_calls += 1;
             }
 
             // 1b-glass. Alpha-Blended Fresnel Glass Pass (after skybox & opaque interior/driver!)
@@ -2310,6 +2321,7 @@ impl PbrRenderer {
                     pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                     pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                    draw_calls += 1;
                 }
             }
             if has_instanced_glass {
@@ -2332,6 +2344,7 @@ impl PbrRenderer {
                     pass.set_vertex_buffer(1, batch.instance_buffer.slice(..));
                     pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..mesh.index_count, 0, 0..batch.instance_count);
+                    draw_calls += 1;
                 }
             }
 
@@ -2341,6 +2354,7 @@ impl PbrRenderer {
                 pass.set_bind_group(0, &self.frame_bind_group, &[]);
                 pass.set_vertex_buffer(0, self.smoke_vb.slice(..));
                 pass.draw(0..self.smoke_vertex_count, 0..1);
+                draw_calls += 1;
             }
 
             // 1d. Additive HDR 3D Particles (Sparks, Tail Laser Trails, Monsoon Rain)
@@ -2349,6 +2363,7 @@ impl PbrRenderer {
                 pass.set_bind_group(0, &self.frame_bind_group, &[]);
                 pass.set_vertex_buffer(0, self.particle_vb.slice(..));
                 pass.draw(0..self.particle_vertex_count, 0..1);
+                draw_calls += 1;
             }
         }
 
@@ -2459,6 +2474,7 @@ impl PbrRenderer {
         }
 
         self.last_culled_objects = culled_count;
+        self.last_draw_calls = draw_calls;
         self.queue.submit(std::iter::once(encoder.finish()));
         frame.present();
     }

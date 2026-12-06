@@ -147,6 +147,7 @@ export interface TelemetryFrame {
   activeChunks?: number;
   physicsChunks?: number;
   ecsEntities?: number;
+  drawCalls?: number;
   chunkX?: number;
   chunkZ?: number;
 }

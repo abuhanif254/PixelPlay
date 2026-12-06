@@ -32,6 +32,7 @@ impl InputState {
     pub const KEY_MAP: u32 = 1 << 12;        // KeyM (toggle city minimap)
     pub const KEY_ORBIT_LEFT: u32 = 1 << 13; // KeyQ (on-foot orbit camera left)
     pub const KEY_ORBIT_RIGHT: u32 = 1 << 14;// KeyG / BracketRight (orbit camera right)
+    pub const KEY_TIME_SKIP: u32 = 1 << 15;  // KeyL (cycle 24h Dhaka lighting: Day/Dusk/Night)
 
     pub fn set_key_code(&mut self, code: &str, pressed: bool) {
         let mask = match code {
@@ -50,6 +51,7 @@ impl InputState {
             "KeyM" => Self::KEY_MAP,
             "KeyQ" => Self::KEY_ORBIT_LEFT,
             "KeyG" => Self::KEY_ORBIT_RIGHT,
+            "KeyL" => Self::KEY_TIME_SKIP,
             _ => 0,
         };
         if mask != 0 {

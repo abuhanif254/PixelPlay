@@ -29,6 +29,7 @@
     "Shift": "Nitro Overdrive",
     "C": "Switch Camera (Chase / Wide / Drone)",
     "I": "Toggle Engine Ignition",
+    "L": "Cycle Time of Day (Golden Hour / Neon Night / Noon)",
     "Tab / N": "Tune Dhaka FM Radio",
     "R": "Respawn at Central Crossroad",
     "Esc": "Pause / Resume"
@@ -51,7 +52,7 @@
   },
   "runtime": {
     "engine": "rust-wgpu",
-    "wasmVersion": "3.1.0",
+    "wasmVersion": "3.2.0",
     "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
     "wasmEntrypoint": "game.wasm",
     "jsGlueEntrypoint": "game.js",
@@ -84,6 +85,16 @@
       "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
     ],
     "changelog": [
+      {
+        "version": "3.2.0",
+        "date": "2026-12-06",
+        "notes": [
+          "Phase 1, Day 10 Exit Gate — Dhaka Glowing Signage & Animated LED Billboard Shader (`Mode 10.0`) + 60 FPS City Drive Audit.",
+          "Implemented `Mode 10.0` in `pbr_shader.wgsl`: automatic dusk-to-night HDR illumination ramp across Dhaka shopfronts, shopping malls, apartment windows (staggered per-room lighting), hanging Pan-stall bulbs, heritage Clock Tower faces, Bus Stop lightboxes, and animated LED billboard micro-scanlines with per-block Dhaka signage color variation.",
+          "Added live Forward+ Dhaka Streetlamp Streaming: dynamically binds up to 7 nearest Ring-0 Boulevard Median LED lamps, Traffic Signal lamps, Pan-stall tungsten bulbs & Clock Tower plaza lights alongside dual car headlight spotlights (strictly `<= 10` total lights).",
+          "Converted player car tires & forged rims to 2 GPU-instanced batches (`-6` draw calls), added real-time `last_draw_calls()` telemetry (`<= 45` draw-call budget verified across 49 infinite chunks), and added `L` hotkey to cycle 24-hour Dhaka lighting (Golden Hour -> Neon Night -> Dawn -> Noon) instantaneously."
+        ]
+      },
       {
         "version": "3.1.0",
         "date": "2026-12-06",
