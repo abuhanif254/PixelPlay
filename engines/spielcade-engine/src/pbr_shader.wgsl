@@ -132,7 +132,8 @@ fn apply_wind_sway(world_pos: vec3<f32>, local_y: f32, uv_y: f32) -> vec3<f32> {
         return world_pos;
     }
     let mode = mat.emissive_flags.w;
-    let is_foliage = mode > 8.5 && mode < 9.5;
+    // Mode 9.0 = Alpine Pines, Mode 14.0 = Dhaka Textured Foliage (Krishnachura/Banyan/Palm), Mode 11.0 = Banners
+    let is_foliage = (mode > 8.5 && mode < 9.5) || (mode > 13.5 && mode < 14.5);
     let is_banner = mode > 10.5 && mode < 11.5;
     if (!is_foliage && !is_banner) {
         return world_pos;

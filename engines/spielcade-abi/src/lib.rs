@@ -264,9 +264,10 @@ mod tests {
         // Engine v3.0 Phase 0 Day 4 — Alpha-Blended Fresnel Glass & Global Environment Uniform guards
         assert!(pbr.contains("fn fs_alpha_glass("), "pbr_shader.wgsl must expose fs_alpha_glass");
         assert!(pbr.contains("fn apply_wind_sway("), "pbr_shader.wgsl must expose apply_wind_sway");
-        // Phase 1 Day 6 — Dhaka Urban Road Markings (Mode 12.0) & Striped Footpath Curb (Mode 13.0) guards
+        // Phase 1 Day 6 & Day 8 — Dhaka Urban Road Markings (12), Striped Footpath Curb (13), Textured Wind Foliage (14)
         assert!(pbr.contains("mode > 11.5 && mode < 12.5"), "pbr_shader.wgsl must expose Dhaka Road Mode 12.0");
         assert!(pbr.contains("mode > 12.5 && mode < 13.5"), "pbr_shader.wgsl must expose Dhaka Footpath Mode 13.0");
+        assert!(pbr.contains("mode > 13.5 && mode < 14.5"), "pbr_shader.wgsl must expose Dhaka Wind Foliage Mode 14.0");
         let sky = include_str!("../../spielcade-engine/src/sky_shader.wgsl");
         for (name, wgsl) in [
             ("pbr_shader.wgsl", pbr),

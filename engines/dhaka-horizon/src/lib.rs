@@ -38,19 +38,30 @@ struct DhakaHorizonApp {
     player_rig: VehicleRig,
     player_car_entity: hecs::Entity,
 
-    // GPU Material & Instanced Batch handles (<= 18 draw calls for an infinite 49-chunk Dhaka city!)
+    // GPU Material & Instanced Batch handles (<= 28 draw calls for an infinite 49-chunk Dhaka city!)
     mat_asphalt: usize,
     mat_footpath: usize,
     mat_building: usize,
+    mat_street_life: usize,
     mat_foliage: usize,
+    mat_banner: usize,
     mat_car_paint: usize,
-    // Hot-swappable Blender 5.3 `.glb` mesh slots
+    // Hot-swappable Blender 5.3 `.glb` mesh slots (Buildings + Street-Life + Iconic Dhaka Trees)
     mesh_apartment: usize,
     mesh_mall: usize,
     mesh_mall_glass: usize,
     mesh_shop_large: usize,
     mesh_shop_small: usize,
     mesh_police_station: usize,
+    mesh_pan_stall: usize,
+    mesh_food_cart: usize,
+    mesh_billboard: usize,
+    mesh_banner: usize,
+    mesh_bench: usize,
+    mesh_signal_pole: usize,
+    mesh_tree_krishnachura: usize,
+    mesh_tree_banyan: usize,
+    mesh_tree_palm: usize,
     player_car_obj: usize,
     player_driver_obj: usize,
     player_car_glass_obj: usize,
@@ -66,8 +77,15 @@ struct DhakaHorizonApp {
     shop_large_batch: usize,
     shop_small_batch: usize,
     police_station_batch: usize,
-    tree_batch: usize,
+    tree_krishnachura_batch: usize,
+    tree_banyan_batch: usize,
+    tree_palm_batch: usize,
     stall_batch: usize,
+    food_cart_batch: usize,
+    billboard_batch: usize,
+    banner_batch: usize,
+    bench_batch: usize,
+    signal_pole_batch: usize,
     bird_batch: usize,
     bird_instances: Vec<InstanceRaw>,
 
@@ -278,14 +296,32 @@ impl DhakaHorizonApp {
             [188, 178, 166, 255],
             [232, 168, 18, 255],
         );
+        let mat_street_life = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [1.0, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Standard PBR driven by dhaka_street_life 16-tile atlas!
+            },
+            [184, 152, 118, 255],
+            [232, 178, 16, 255],
+        );
         let mat_foliage = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
                 factors: [0.8, 1.0, 1.0, 0.0],
-                emissive_flags: [1.0, 1.0, 1.0, 9.0],
+                emissive_flags: [1.0, 1.0, 1.0, 14.0], // Mode 14.0: GPU wind-swaying textured Dhaka foliage!
             },
             [86, 134, 62, 255],
-            [220, 205, 4, 255],
+            [224, 238, 0, 255],
+        );
+        let mat_banner = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [0.8, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 11.0], // Mode 11.0: GPU wind-fluttering Dhaka roadside banners!
+            },
+            [210, 62, 54, 255],
+            [232, 160, 8, 255],
         );
         let mat_car_paint = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -313,8 +349,15 @@ impl DhakaHorizonApp {
         let mut tree_mesh_data = MeshData::default();
         tree_mesh_data.push_transformed(&build_cylinder(0.32, 3.8, 6, false), Mat4::from_translation(Vec3::new(0.0, 1.9, 0.0)));
         tree_mesh_data.push_transformed(&build_cylinder(2.2, 5.2, 7, false), Mat4::from_translation(Vec3::new(0.0, 6.2, 0.0)));
-        let tree_m = renderer.upload_mesh(&tree_mesh_data);
-        let stall_m = renderer.upload_mesh(&build_monolith_box(1.8, 1.4, 1.4));
+        let mesh_tree_krishnachura = renderer.upload_mesh(&tree_mesh_data);
+        let mesh_tree_banyan = renderer.upload_mesh(&tree_mesh_data);
+        let mesh_tree_palm = renderer.upload_mesh(&tree_mesh_data);
+        let mesh_pan_stall = renderer.upload_mesh(&build_grounded_box(1.3, 1.25, 1.0));
+        let mesh_food_cart = renderer.upload_mesh(&build_grounded_box(1.0, 1.2, 0.65));
+        let mesh_billboard = renderer.upload_mesh(&build_grounded_box(4.2, 4.8, 0.35));
+        let mesh_banner = renderer.upload_mesh(&build_grounded_box(0.6, 2.6, 0.15));
+        let mesh_bench = renderer.upload_mesh(&build_grounded_box(1.0, 0.44, 0.35));
+        let mesh_signal_pole = renderer.upload_mesh(&build_grounded_box(0.35, 3.2, 0.35));
         let bird_m = renderer.upload_mesh(&build_monolith_box(0.55, 0.08, 0.24));
 
         let ground_tile_batch = renderer.add_instanced_batch(ground_m, 0, 0.05, 0.88, 0.0, false, &[]);
@@ -329,8 +372,15 @@ impl DhakaHorizonApp {
         let shop_large_batch = renderer.add_instanced_batch(mesh_shop_large, mat_building, 1.0, 1.0, 0.06, true, &[]);
         let shop_small_batch = renderer.add_instanced_batch(mesh_shop_small, mat_building, 1.0, 1.0, 0.05, true, &[]);
         let police_station_batch = renderer.add_instanced_batch(mesh_police_station, mat_building, 1.0, 1.0, 0.12, true, &[]);
-        let tree_batch = renderer.add_instanced_batch(tree_m, mat_foliage, 1.0, 1.0, 0.0, false, &[]);
-        let stall_batch = renderer.add_instanced_batch(stall_m, 0, 0.2, 0.6, 0.0, true, &[]);
+        let tree_krishnachura_batch = renderer.add_instanced_batch(mesh_tree_krishnachura, mat_foliage, 1.0, 1.0, 0.0, true, &[]);
+        let tree_banyan_batch = renderer.add_instanced_batch(mesh_tree_banyan, mat_foliage, 1.0, 1.0, 0.0, true, &[]);
+        let tree_palm_batch = renderer.add_instanced_batch(mesh_tree_palm, mat_foliage, 1.0, 1.0, 0.0, false, &[]);
+        let stall_batch = renderer.add_instanced_batch(mesh_pan_stall, mat_street_life, 1.0, 1.0, 0.0, true, &[]);
+        let food_cart_batch = renderer.add_instanced_batch(mesh_food_cart, mat_street_life, 1.0, 1.0, 0.0, true, &[]);
+        let billboard_batch = renderer.add_instanced_batch(mesh_billboard, mat_street_life, 1.0, 1.0, 0.0, true, &[]);
+        let banner_batch = renderer.add_instanced_batch(mesh_banner, mat_banner, 1.0, 1.0, 0.0, false, &[]);
+        let bench_batch = renderer.add_instanced_batch(mesh_bench, mat_street_life, 1.0, 1.0, 0.0, false, &[]);
+        let signal_pole_batch = renderer.add_instanced_batch(mesh_signal_pole, mat_street_life, 1.0, 1.0, 0.0, true, &[]);
         let bird_batch = renderer.add_instanced_batch(bird_m, 0, 0.1, 0.7, 0.0, false, &[]);
 
         // 3. Boot `OpenWorldEcs` + `ChunkStreamer` around Chunk (0, 0) center `(64, 0, 64)`!
@@ -419,7 +469,9 @@ impl DhakaHorizonApp {
             mat_asphalt,
             mat_footpath,
             mat_building,
+            mat_street_life,
             mat_foliage,
+            mat_banner,
             mat_car_paint,
             mesh_apartment,
             mesh_mall,
@@ -427,6 +479,15 @@ impl DhakaHorizonApp {
             mesh_shop_large,
             mesh_shop_small,
             mesh_police_station,
+            mesh_pan_stall,
+            mesh_food_cart,
+            mesh_billboard,
+            mesh_banner,
+            mesh_bench,
+            mesh_signal_pole,
+            mesh_tree_krishnachura,
+            mesh_tree_banyan,
+            mesh_tree_palm,
             player_car_obj,
             player_driver_obj,
             player_car_glass_obj,
@@ -442,8 +503,15 @@ impl DhakaHorizonApp {
             shop_large_batch,
             shop_small_batch,
             police_station_batch,
-            tree_batch,
+            tree_krishnachura_batch,
+            tree_banyan_batch,
+            tree_palm_batch,
             stall_batch,
+            food_cart_batch,
+            billboard_batch,
+            banner_batch,
+            bench_batch,
+            signal_pole_batch,
             bird_batch,
             bird_instances: Vec::with_capacity(64),
             smooth_cam_eye: init_eye,
@@ -575,21 +643,26 @@ impl DhakaHorizonApp {
         self.renderer
             .update_instanced_batch(self.mall_glass_batch, &mall_glass_insts);
 
-        let mut tree_insts = Vec::with_capacity(256);
-        for class in [MeshClass::TreeKrishnachura, MeshClass::TreeBanyan, MeshClass::TreePalm] {
-            if let Some(list) = buckets.get(&class) {
-                for d in list {
-                    tree_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
-                }
-            }
-        }
-        self.renderer.update_instanced_batch(self.tree_batch, &tree_insts);
-
-        let stall_insts: Vec<InstanceRaw> = buckets
-            .get(&MeshClass::PanTeaStall)
-            .map(|l| l.iter().map(|d| InstanceRaw::from_matrix(d.model, d.tint_emissive)).collect())
-            .unwrap_or_default();
-        self.renderer.update_instanced_batch(self.stall_batch, &stall_insts);
+        self.renderer.update_instanced_batch(
+            self.tree_krishnachura_batch,
+            &collect_class(MeshClass::TreeKrishnachura),
+        );
+        self.renderer
+            .update_instanced_batch(self.tree_banyan_batch, &collect_class(MeshClass::TreeBanyan));
+        self.renderer
+            .update_instanced_batch(self.tree_palm_batch, &collect_class(MeshClass::TreePalm));
+        self.renderer
+            .update_instanced_batch(self.stall_batch, &collect_class(MeshClass::PanTeaStall));
+        self.renderer
+            .update_instanced_batch(self.food_cart_batch, &collect_class(MeshClass::StreetFoodCart));
+        self.renderer
+            .update_instanced_batch(self.billboard_batch, &collect_class(MeshClass::OverheadBillboard));
+        self.renderer
+            .update_instanced_batch(self.banner_batch, &collect_class(MeshClass::RoadsideBanner));
+        self.renderer
+            .update_instanced_batch(self.bench_batch, &collect_class(MeshClass::RoadsideBench));
+        self.renderer
+            .update_instanced_batch(self.signal_pole_batch, &collect_class(MeshClass::TrafficSignal));
     }
 
     fn tick(&mut self, dt: f32) {
@@ -740,21 +813,30 @@ impl DhakaHorizonApp {
             "emissive" => MaterialTextureSlot::Emissive,
             _ => return,
         };
-        let target = match mat_name {
-            "asphalt_wet" => Some(self.mat_asphalt),
-            "dhaka_buildings" => Some(self.mat_building),
-            "concrete_gantry" => Some(self.mat_footpath),
-            "meadow_grass" => Some(self.mat_foliage),
-            "car_paint" => Some(self.mat_car_paint),
-            _ => None,
-        };
-        if let Some(m) = target {
-            let _ = self.renderer.upload_material_texture(m, slot, w, h, rgba);
+        match mat_name {
+            "asphalt_wet" => {
+                let _ = self.renderer.upload_material_texture(self.mat_asphalt, slot, w, h, rgba);
+            }
+            "dhaka_buildings" => {
+                let _ = self.renderer.upload_material_texture(self.mat_building, slot, w, h, rgba);
+            }
+            "dhaka_street_life" => {
+                let _ = self.renderer.upload_material_texture(self.mat_street_life, slot, w, h, rgba);
+                let _ = self.renderer.upload_material_texture(self.mat_foliage, slot, w, h, rgba);
+                let _ = self.renderer.upload_material_texture(self.mat_banner, slot, w, h, rgba);
+            }
+            "concrete_gantry" => {
+                let _ = self.renderer.upload_material_texture(self.mat_footpath, slot, w, h, rgba);
+            }
+            "car_paint" => {
+                let _ = self.renderer.upload_material_texture(self.mat_car_paint, slot, w, h, rgba);
+            }
+            _ => {}
         }
     }
 
-    /// Decodes a streamed Blender 5.3 `.glb` pack (`dhaka_buildings.glb`, etc.) and hot-swaps
-    /// every matching modular Dhaka architectural mesh slot with zero frame drops!
+    /// Decodes a streamed Blender 5.3 `.glb` pack (`dhaka_buildings.glb`, `dhaka_street_life.glb`, etc.)
+    /// and hot-swaps every matching modular Dhaka mesh slot with zero frame drops!
     fn load_glb_pack(&mut self, _asset_name: &str, bytes: &[u8]) -> u32 {
         let Ok(scene) = load_glb_scene(bytes) else {
             return 0;
@@ -777,6 +859,15 @@ impl DhakaHorizonApp {
                 "Corner_Shop_Large" => Some(self.mesh_shop_large),
                 "Corner_Shop_Small" => Some(self.mesh_shop_small),
                 "Dhaka_Police_Thana" => Some(self.mesh_police_station),
+                "Pan_Tea_Stall" => Some(self.mesh_pan_stall),
+                "Street_Food_Cart" => Some(self.mesh_food_cart),
+                "Roadside_Billboard" => Some(self.mesh_billboard),
+                "Roadside_Banner" => Some(self.mesh_banner),
+                "Park_Bench" => Some(self.mesh_bench),
+                "Traffic_Signal_Pole" => Some(self.mesh_signal_pole),
+                "Tree_Krishnachura" => Some(self.mesh_tree_krishnachura),
+                "Tree_Banyan" => Some(self.mesh_tree_banyan),
+                "Tree_Palm" => Some(self.mesh_tree_palm),
                 _ => None,
             };
             let Some(slot) = target_slot else {

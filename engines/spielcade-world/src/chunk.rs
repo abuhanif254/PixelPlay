@@ -520,14 +520,14 @@ pub fn populate_chunk_ecs(
         return;
     }
 
-    // Pan (Betel Leaf) & Tong Tea Stall near footpath corner
-    let stall_pos = Vec3::new(center.x + 15.5, 1.4, center.z + 18.0);
+    // Pan (Betel Leaf) & Tong Tea Stall grounded cleanly on footpath corner (y = 0.16)
+    let stall_pos = Vec3::new(center.x + 15.8, 0.16, center.z + 18.0);
     world.spawn_in_chunk(
         coord,
         lod,
         (
-            Transform::from_pos(stall_pos),
-            InstancedMeshRef::static_prop(MeshClass::PanTeaStall, [0.98, 0.56, 0.24, 0.25], true),
+            Transform::from_pos_yaw(stall_pos, -std::f32::consts::FRAC_PI_2),
+            InstancedMeshRef::static_prop(MeshClass::PanTeaStall, [1.0, 1.0, 1.0, 0.0], true),
             InteractableComp {
                 kind: InteractableKind::PanTeaStall,
                 cost_bdt: 20,
@@ -536,15 +536,64 @@ pub fn populate_chunk_ecs(
         ),
     );
 
-    // Intersection Traffic Signal Controller (only at signalized 3-way T-junctions & 4-way crossroads!)
-    if road_layout.has_traffic_signal {
-        let inter_id = ((coord.cx as u32).wrapping_mul(73856093)) ^ ((coord.cz as u32).wrapping_mul(19349663));
-        let sig_offset = road_layout.hub_half_extent + 2.2;
+    // Mobile Fuchka / Chotpoti Street Food Cart + Roadside Seating Bench + Overhead Billboard & Banner!
+    let cart_pos = Vec3::new(center.x - 15.8, 0.16, center.z + 22.0);
+    world.spawn_in_chunk(
+        coord,
+        lod,
+        (
+            Transform::from_pos_yaw(cart_pos, std::f32::consts::FRAC_PI_2),
+            InstancedMeshRef::static_prop(MeshClass::StreetFoodCart, [1.0, 1.0, 1.0, 0.0], true),
+            InteractableComp {
+                kind: InteractableKind::StreetFoodCart,
+                cost_bdt: 30,
+                radius_m: 3.5,
+            },
+        ),
+    );
+    let bench_pos = Vec3::new(center.x + 16.0, 0.16, center.z - 22.0);
+    world.spawn_in_chunk(
+        coord,
+        lod,
+        (
+            Transform::from_pos_yaw(bench_pos, -std::f32::consts::FRAC_PI_2),
+            InstancedMeshRef::static_prop(MeshClass::RoadsideBench, [1.0, 1.0, 1.0, 0.0], false),
+            InteractableComp {
+                kind: InteractableKind::ParkBench,
+                cost_bdt: 0,
+                radius_m: 2.8,
+            },
+        ),
+    );
+    if district == DhakaDistrict::CommercialHub || district == DhakaDistrict::OldTownBazaar {
         world.spawn_in_chunk(
             coord,
             lod,
             (
-                Transform::from_pos(Vec3::new(center.x + sig_offset, 4.5, center.z + sig_offset)),
+                Transform::from_pos_yaw(Vec3::new(center.x - 18.0, 0.0, center.z - 26.0), 0.35),
+                InstancedMeshRef::static_prop(MeshClass::OverheadBillboard, [1.0, 1.0, 1.0, 0.0], true),
+            ),
+        );
+    }
+    world.spawn_in_chunk(
+        coord,
+        lod,
+        (
+            Transform::from_pos_yaw(Vec3::new(center.x + 13.8, 0.16, center.z + 36.0), 0.0),
+            InstancedMeshRef::static_prop(MeshClass::RoadsideBanner, [1.0, 1.0, 1.0, 0.0], false),
+        ),
+    );
+
+    // Intersection Traffic Signal Controller & Cantilevered Signal Pole (only at 3-way & 4-way junctions!)
+    if road_layout.has_traffic_signal {
+        let inter_id = ((coord.cx as u32).wrapping_mul(73856093)) ^ ((coord.cz as u32).wrapping_mul(19349663));
+        let sig_offset = road_layout.hub_half_extent + 1.8;
+        world.spawn_in_chunk(
+            coord,
+            lod,
+            (
+                Transform::from_pos_yaw(Vec3::new(center.x + sig_offset, 0.16, center.z + sig_offset), std::f32::consts::PI),
+                InstancedMeshRef::static_prop(MeshClass::TrafficSignal, [1.0, 1.0, 1.0, 0.0], true),
                 TrafficSignalComp {
                     intersection_id: inter_id,
                     phase: if (coord.cx + coord.cz) % 2 == 0 {

@@ -189,4 +189,47 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn real_baked_dhaka_street_life_glb_decodes_all_9_props_and_colliders() {
+        let street_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets-raw/dhaka-horizon/models/dhaka_street_life.glb");
+        if !street_path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(&street_path).expect("read dhaka_street_life.glb");
+        let scene = load_glb_scene(&bytes).expect("dhaka_street_life.glb must decode cleanly");
+
+        for expected_node in [
+            "Pan_Tea_Stall",
+            "Street_Food_Cart",
+            "Roadside_Billboard",
+            "Roadside_Banner",
+            "Park_Bench",
+            "Traffic_Signal_Pole",
+            "Tree_Krishnachura",
+            "Tree_Banyan",
+            "Tree_Palm",
+        ] {
+            let mesh = scene
+                .mesh_by_node_name(expected_node)
+                .unwrap_or_else(|| panic!("dhaka_street_life.glb missing node {expected_node}"));
+            assert!(
+                !mesh.primitives.is_empty() && !mesh.primitives[0].vertices.is_empty(),
+                "Node {expected_node} must contain triangulated mesh geometry"
+            );
+        }
+        for expected_col in [
+            "Pan_Tea_Stall_COL",
+            "Street_Food_Cart_COL",
+            "Roadside_Billboard_COL",
+            "Park_Bench_COL",
+            "Traffic_Signal_Pole_COL",
+        ] {
+            assert!(
+                scene.colliders.iter().any(|c| c.name == expected_col),
+                "dhaka_street_life.glb missing collider {expected_col}"
+            );
+        }
+    }
 }
