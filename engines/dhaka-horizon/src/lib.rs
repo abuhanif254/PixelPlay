@@ -46,11 +46,12 @@ struct DhakaHorizonApp {
     mat_building: usize,
     mat_street_life: usize,
     mat_parks: usize,
+    mat_cockpit: usize,
     mat_foliage: usize,
     mat_banner: usize,
     mat_car_paint: usize,
     mat_car_carbon: usize,
-    // Hot-swappable Blender 5.3 `.glb` mesh slots (Hypercar + Buildings + Street-Life + Parks & Details)
+    // Hot-swappable Blender 5.3 `.glb` mesh slots (Hypercar + Cockpit/Driver + Buildings + Street-Life + Parks)
     mesh_car_chassis: usize,
     mesh_car_glass: usize,
     mesh_car_carbon: usize,
@@ -59,6 +60,10 @@ struct DhakaHorizonApp {
     mesh_car_taillights: usize,
     mesh_car_tire: usize,
     mesh_car_rim: usize,
+    mesh_cockpit: usize,
+    mesh_steering_wheel: usize,
+    mesh_driver_body: usize,
+    mesh_driver_hands: usize,
     mesh_apartment: usize,
     mesh_mall: usize,
     mesh_mall_glass: usize,
@@ -87,11 +92,15 @@ struct DhakaHorizonApp {
     player_car_wing_obj: usize,
     player_car_head_obj: usize,
     player_car_tail_obj: usize,
+    player_cockpit_obj: usize,
+    player_wheel_obj: usize,
     player_driver_obj: usize,
+    player_hands_obj: usize,
     player_car_glass_obj: usize,
     player_tire_batch: usize,
     player_rim_batch: usize,
     camera_mode: u8,
+    wheel_visual_steer_rad: f32,
     nitro_pct: f32,
     exploration_score: f32,
     wing_pitch_rad: f32,
@@ -373,6 +382,15 @@ impl DhakaHorizonApp {
             [196, 184, 168, 255],
             [232, 182, 16, 255],
         );
+        let mat_cockpit = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [1.0, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 10.0], // Mode 10.0: Glowing Digital Tachometer, Dhaka GPS Screen & Shift LEDs!
+            },
+            [42, 44, 50, 255],
+            [234, 152, 24, 255],
+        );
         let mat_foliage = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
@@ -522,6 +540,10 @@ impl DhakaHorizonApp {
         let mesh_car_glass = renderer.upload_mesh(&build_monolith_box(0.82, 0.28, 1.08));
         let mesh_car_tire = renderer.upload_mesh(&build_cylinder(0.36, 0.26, 12, false));
         let mesh_car_rim = renderer.upload_mesh(&build_cylinder(0.24, 0.28, 10, false));
+        let mesh_cockpit = renderer.upload_mesh(&build_monolith_box(0.62, 0.22, 0.72));
+        let mesh_steering_wheel = renderer.upload_mesh(&build_cylinder(0.15, 0.04, 12, false));
+        let mesh_driver_body = renderer.upload_mesh(&build_cylinder(0.18, 0.50, 8, false));
+        let mesh_driver_hands = renderer.upload_mesh(&build_monolith_box(0.16, 0.04, 0.08));
 
         let player_car_obj = renderer.add_object_with_material(
             mesh_car_chassis,
@@ -568,24 +590,55 @@ impl DhakaHorizonApp {
             0.14,
             0.0,
         );
-        // Visible seated driver inside the cockpit (revealed through alpha-blended Canopy_Glass!)
-        let driver_mesh = renderer.upload_mesh(&build_cylinder(0.20, 0.56, 8, false));
-        let player_driver_obj = renderer.add_object_with_material(
-            driver_mesh,
-            0,
-            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(-0.34, 0.78, -0.08)),
-            [0.16, 0.24, 0.38, 0.0],
-            0.08,
-            0.72,
+        // Real 3D Interior Cockpit, Articulated Steering Wheel & Seated Dhaka Driver (hot-swapped by `dhaka_cockpit.glb`!)
+        let steer_hub_m = car_m
+            * Mat4::from_rotation_translation(
+                Quat::from_rotation_x(18.0_f32.to_radians()),
+                Vec3::new(-0.35, 0.685, 0.24),
+            );
+        let player_cockpit_obj = renderer.add_object_with_material(
+            mesh_cockpit,
+            mat_cockpit,
+            car_m,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
             0.0,
         );
-        // Alpha-blended Fresnel laminated cabin glass canopy (depth-tested, depth-write OFF)
+        let player_wheel_obj = renderer.add_object_with_material(
+            mesh_steering_wheel,
+            mat_cockpit,
+            steer_hub_m,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+        );
+        let player_driver_obj = renderer.add_object_with_material(
+            mesh_driver_body,
+            mat_cockpit,
+            car_m,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+        );
+        let player_hands_obj = renderer.add_object_with_material(
+            mesh_driver_hands,
+            mat_cockpit,
+            steer_hub_m,
+            [1.0, 1.0, 1.0, 0.0],
+            1.0,
+            1.0,
+            0.0,
+        );
+        // Crystal-clear Alpha-Blended Fresnel laminated cabin glass canopy revealing cockpit & driver!
         let player_car_glass_obj = renderer.add_glass_object(
             mesh_car_glass,
             0,
             car_m,
-            [0.54, 0.76, 0.90, 0.28],
-            0.05,
+            [0.60, 0.80, 0.94, 0.18],
+            0.04,
         );
         // GPU-instanced 4-wheel tire & forged alloy rim batches (2 draw calls instead of 8 -> -6 draw calls!)
         let init_tires = [InstanceRaw::from_matrix(car_m, [0.09, 0.095, 0.105, 0.0]); 4];
@@ -620,6 +673,7 @@ impl DhakaHorizonApp {
             mat_building,
             mat_street_life,
             mat_parks,
+            mat_cockpit,
             mat_foliage,
             mat_banner,
             mat_car_paint,
@@ -632,6 +686,10 @@ impl DhakaHorizonApp {
             mesh_car_taillights,
             mesh_car_tire,
             mesh_car_rim,
+            mesh_cockpit,
+            mesh_steering_wheel,
+            mesh_driver_body,
+            mesh_driver_hands,
             mesh_apartment,
             mesh_mall,
             mesh_mall_glass,
@@ -660,11 +718,15 @@ impl DhakaHorizonApp {
             player_car_wing_obj,
             player_car_head_obj,
             player_car_tail_obj,
+            player_cockpit_obj,
+            player_wheel_obj,
             player_driver_obj,
+            player_hands_obj,
             player_car_glass_obj,
             player_tire_batch,
             player_rim_batch,
             camera_mode: 0,
+            wheel_visual_steer_rad: 0.0,
             nitro_pct: 100.0,
             exploration_score: 0.0,
             wing_pitch_rad: 0.0,
@@ -928,7 +990,7 @@ impl DhakaHorizonApp {
             self.world.player.radio = self.world.player.radio.next();
         }
         if self.input.take_just_pressed(InputState::KEY_CAMERA) {
-            self.camera_mode = (self.camera_mode + 1) % 3;
+            self.camera_mode = (self.camera_mode + 1) % 4;
         }
         if self.input.take_just_pressed(InputState::KEY_TIME_SKIP) {
             // Cycle Golden Hour -> Dusk/Neon Night -> Midnight -> Dawn -> Sunlit Noon in +4h steps!
@@ -1020,10 +1082,22 @@ impl DhakaHorizonApp {
             [1.0, 0.10, 0.18, 3.2]
         };
         self.renderer.update_object_appearance(self.player_car_tail_obj, tail_color, 0.08, 0.14, 0.0);
-        self.renderer.update_object_transform(
-            self.player_driver_obj,
-            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(-0.34, 0.78, -0.08)),
-        );
+
+        // Articulated RHD Supercar Cockpit, Steering Wheel & Seated Driver Hands turning live with steer_rad!
+        let target_wheel_steer = self.player_rig.telemetry.steer_visual;
+        self.wheel_visual_steer_rad += (target_wheel_steer - self.wheel_visual_steer_rad) * (dt * 12.0).min(1.0);
+        let steer_hub_m = body_m
+            * Mat4::from_rotation_translation(
+                Quat::from_rotation_x(18.0_f32.to_radians())
+                    * Quat::from_rotation_z(-self.wheel_visual_steer_rad * 2.4),
+                Vec3::new(-0.35, 0.685, 0.24),
+            );
+        self.renderer.update_object_transform(self.player_cockpit_obj, body_m);
+        self.renderer.update_object_transform(self.player_wheel_obj, steer_hub_m);
+        self.renderer.update_object_transform(self.player_driver_obj, body_m);
+        self.renderer.update_object_transform(self.player_hands_obj, steer_hub_m);
+        // Hide driver head/body mesh only in 1st-person COCKPIT cam so interior view stays 100% unobstructed!
+        self.renderer.set_object_visible(self.player_driver_obj, self.camera_mode != 2);
         self.renderer.update_object_transform(self.player_car_glass_obj, body_m);
 
         // Animate all 4 real forged alloy wheels in 2 GPU-instanced draw calls (120 Hz Rapier3D suspension!)
@@ -1053,14 +1127,30 @@ impl DhakaHorizonApp {
         }
         self.renderer.update_instanced_batch(self.bird_batch, &self.bird_instances);
 
+        let cam_up = if self.camera_mode == 2 {
+            (car_rot * Vec3::Y).normalize_or_zero()
+        } else {
+            Vec3::Y
+        };
         let (desired_eye, desired_target) = match self.camera_mode {
             1 => (car_pos - fwd * 11.5 + Vec3::Y * 4.4, car_pos + fwd * 10.0 + Vec3::Y * 1.4),
-            2 => (car_pos - fwd * 19.0 + Vec3::Y * 11.5, car_pos + fwd * 14.0 + Vec3::Y * 1.0),
+            2 => (
+                // First-Person RHD Cockpit Cam: seated behind live rotating steering wheel & glowing gauges!
+                car_pos + car_rot * Vec3::new(-0.35, 0.90, -0.25),
+                car_pos + car_rot * Vec3::new(-0.35, 0.78, 12.0),
+            ),
+            3 => (car_pos - fwd * 19.0 + Vec3::Y * 11.5, car_pos + fwd * 14.0 + Vec3::Y * 1.0),
             _ => (car_pos - fwd * 7.2 + Vec3::Y * 2.45, car_pos + fwd * 7.5 + Vec3::Y * 1.05),
         };
-        self.smooth_cam_eye = self.smooth_cam_eye.lerp(desired_eye, (dt * 7.5).min(1.0));
-        self.smooth_cam_target = self.smooth_cam_target.lerp(desired_target, (dt * 9.5).min(1.0));
-        self.camera.set_look_at(self.smooth_cam_eye, self.smooth_cam_target, Vec3::Y);
+        if self.camera_mode == 2 {
+            // Rigid zero-lag cockpit mount so the steering wheel & dashboard never wobble away from camera!
+            self.smooth_cam_eye = desired_eye;
+            self.smooth_cam_target = desired_target;
+        } else {
+            self.smooth_cam_eye = self.smooth_cam_eye.lerp(desired_eye, (dt * 7.5).min(1.0));
+            self.smooth_cam_target = self.smooth_cam_target.lerp(desired_target, (dt * 9.5).min(1.0));
+        }
+        self.camera.set_look_at(self.smooth_cam_eye, self.smooth_cam_target, cam_up);
     }
 
     fn frame(&mut self, ts_ms: f64) {
@@ -1151,7 +1241,8 @@ impl DhakaHorizonApp {
             let frame_ms = ((self.pacer.rolling_frame_ms() as f64) * 10.0).round() / 10.0;
             let cam_label = match self.camera_mode {
                 1 => "WIDE",
-                2 => "DRONE",
+                2 => "COCKPIT",
+                3 => "DRONE",
                 _ => "CHASE",
             };
             let _ = js_sys::Reflect::set(&obj, &"fps".into(), &JsValue::from(fps));
@@ -1236,6 +1327,9 @@ impl DhakaHorizonApp {
             "dhaka_parks" => {
                 let _ = self.renderer.upload_material_texture(self.mat_parks, slot, w, h, rgba);
             }
+            "dhaka_cockpit" => {
+                let _ = self.renderer.upload_material_texture(self.mat_cockpit, slot, w, h, rgba);
+            }
             "concrete_gantry" => {
                 let _ = self.renderer.upload_material_texture(self.mat_footpath, slot, w, h, rgba);
                 let _ = self.renderer.upload_material_texture(self.mat_urban_ground, slot, w, h, rgba);
@@ -1276,6 +1370,10 @@ impl DhakaHorizonApp {
                 "Taillights" => Some(self.mesh_car_taillights),
                 "Tire" => Some(self.mesh_car_tire),
                 "Rim" => Some(self.mesh_car_rim),
+                "Car_Interior_Cockpit" => Some(self.mesh_cockpit),
+                "Steering_Wheel" => Some(self.mesh_steering_wheel),
+                "Seated_Driver_Body" => Some(self.mesh_driver_body),
+                "Seated_Driver_Hands" => Some(self.mesh_driver_hands),
                 "Dhaka_Apartment" => Some(self.mesh_apartment),
                 "Shopping_Mall" => Some(self.mesh_mall),
                 "Mall_Atrium_Glass" => Some(self.mesh_mall_glass),

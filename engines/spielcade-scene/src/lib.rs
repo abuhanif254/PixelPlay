@@ -275,4 +275,30 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn real_baked_dhaka_cockpit_glb_decodes_interior_wheel_and_driver() {
+        let cockpit_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets-raw/dhaka-horizon/models/dhaka_cockpit.glb");
+        if !cockpit_path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(&cockpit_path).expect("read dhaka_cockpit.glb");
+        let scene = load_glb_scene(&bytes).expect("dhaka_cockpit.glb must decode cleanly");
+
+        for expected_node in [
+            "Car_Interior_Cockpit",
+            "Steering_Wheel",
+            "Seated_Driver_Body",
+            "Seated_Driver_Hands",
+        ] {
+            let mesh = scene
+                .mesh_by_node_name(expected_node)
+                .unwrap_or_else(|| panic!("dhaka_cockpit.glb missing node {expected_node}"));
+            assert!(
+                !mesh.primitives.is_empty() && !mesh.primitives[0].vertices.is_empty(),
+                "Node {expected_node} must contain triangulated mesh geometry"
+            );
+        }
+    }
 }

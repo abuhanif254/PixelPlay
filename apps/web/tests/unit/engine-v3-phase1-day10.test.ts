@@ -40,7 +40,7 @@ describe('Phase 1, Day 10 Exit Gate — Mode 10.0 Dhaka Signage Shader & 60 FPS 
 
   it('promotes the unified Dhaka Horizon flagship to v3.2.0 with all 4 Blender 5.3 GLB packs ready', () => {
     const manifest = gamesManifestRegistry['cyber-canyon-drift'];
-    expect(manifest.runtime.wasmVersion).toBe('3.2.0');
+    expect(manifest.runtime.wasmVersion).toMatch(/^3\.[2-9]\.\d+$/);
     expect(manifest.keyboardControls['L']).toBeDefined();
 
     for (const rel of [

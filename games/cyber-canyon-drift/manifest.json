@@ -27,7 +27,7 @@
     "A / D or ← / →": "Precision Steer",
     "Space": "Handbrake / Drift",
     "Shift": "Nitro Overdrive",
-    "C": "Switch Camera (Chase / Wide / Drone)",
+    "C": "Switch Camera (Chase / Wide / Cockpit / Drone)",
     "I": "Toggle Engine Ignition",
     "L": "Cycle Time of Day (Golden Hour / Neon Night / Noon)",
     "Tab / N": "Tune Dhaka FM Radio",
@@ -52,7 +52,7 @@
   },
   "runtime": {
     "engine": "rust-wgpu",
-    "wasmVersion": "3.2.0",
+    "wasmVersion": "3.3.0",
     "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
     "wasmEntrypoint": "game.wasm",
     "jsGlueEntrypoint": "game.js",
@@ -85,6 +85,16 @@
       "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
     ],
     "changelog": [
+      {
+        "version": "3.3.0",
+        "date": "2026-12-06",
+        "notes": [
+          "Phase 2, Day 11 — Visible Supercar Cockpit Interior, Articulated Steering Wheel & Seated Dhaka Driver (`dhaka_cockpit.glb`).",
+          "Built a millimeter-fitted Blender 5.3 Right-Hand-Drive Dhaka supercar interior (`Car_Interior_Cockpit`) with crimson-stitched FIA GT bucket seats, Alcantara dashboard, glowing digital tachometer binnacle, center console Dhaka GPS map screen, push-start button, aluminum pedals & rearview mirror.",
+          "Added an articulated flat-bottom GT carbon `Steering_Wheel` with glowing RPM shift LEDs & shift paddles, plus `Seated_Driver_Body` and `Seated_Driver_Hands` visibly gripping the wheel through crystal-clear alpha-blended Fresnel `Canopy_Glass` and turning live with `steer_rad`.",
+          "Added First-Person `COCKPIT` driving camera mode (`C` cycles `CHASE → WIDE → COCKPIT → DRONE`) looking straight past the live rotating steering wheel, driver hands & glowing instrument gauges onto Dhaka's avenues."
+        ]
+      },
       {
         "version": "3.2.0",
         "date": "2026-12-06",
