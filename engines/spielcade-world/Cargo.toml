@@ -1,0 +1,10 @@
+[package]
+name = "spielcade-world"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Spielcade Engine v3.0 — Open-World hecs ECS, Spatial Chunking, Road Graph, Traffic/Police/Crowd AI & Weather Core"
+
+[dependencies]
+glam = { workspace = true }
+hecs = { workspace = true }

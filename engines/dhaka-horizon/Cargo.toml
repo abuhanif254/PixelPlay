@@ -1,0 +1,30 @@
+[package]
+name = "dhaka-horizon"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "Spielcade Engine v3.0 Flagship Open-World Sandbox — Dhaka Horizon (Rust + hecs ECS + Rapier3D + wgpu -> WASM)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["webgpu"]
+webgpu = ["spielcade-engine/webgpu"]
+webgl-fallback = ["spielcade-engine/webgl-fallback"]
+
+[dependencies]
+glam = { workspace = true }
+hecs = { workspace = true }
+spielcade-abi = { path = "../spielcade-abi" }
+spielcade-engine = { path = "../spielcade-engine", default-features = false }
+spielcade-physics = { path = "../spielcade-physics" }
+spielcade-world = { path = "../spielcade-world" }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = [
+  "OffscreenCanvas",
+  "HtmlCanvasElement",
+  "Performance",
+] }

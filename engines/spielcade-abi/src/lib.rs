@@ -8,6 +8,7 @@
 #[derive(Debug, Default, Clone, Copy)]
 pub struct InputState {
     pub bits: u32,
+    pub just_pressed_bits: u32,
     pub steer_axis: f32,
     pub throttle_axis: f32,
     pub pointer_dx: f32,
@@ -22,6 +23,15 @@ impl InputState {
     pub const KEY_BOOST: u32 = 1 << 4;
     pub const KEY_DRIFT: u32 = 1 << 5;
     pub const KEY_ACTION: u32 = 1 << 6;
+    // Spielcade Engine v3.0 — Open-World Sandbox Controls (Dhaka Horizon)
+    pub const KEY_EXIT_ENTER: u32 = 1 << 7;  // KeyF (enter/exit vehicle)
+    pub const KEY_IGNITION: u32 = 1 << 8;    // KeyI (engine start/stop)
+    pub const KEY_HORN: u32 = 1 << 9;        // KeyH (car horn / pedestrian alert)
+    pub const KEY_RADIO_NEXT: u32 = 1 << 10; // Tab / KeyN (switch in-car radio)
+    pub const KEY_CAMERA: u32 = 1 << 11;     // KeyC (cycle driving/foot camera)
+    pub const KEY_MAP: u32 = 1 << 12;        // KeyM (toggle city minimap)
+    pub const KEY_ORBIT_LEFT: u32 = 1 << 13; // KeyQ (on-foot orbit camera left)
+    pub const KEY_ORBIT_RIGHT: u32 = 1 << 14;// KeyG / BracketRight (orbit camera right)
 
     pub fn set_key_code(&mut self, code: &str, pressed: bool) {
         let mask = match code {
@@ -32,15 +42,38 @@ impl InputState {
             "ShiftLeft" | "ShiftRight" => Self::KEY_BOOST,
             "Space" => Self::KEY_DRIFT,
             "KeyE" | "Enter" => Self::KEY_ACTION,
+            "KeyF" => Self::KEY_EXIT_ENTER,
+            "KeyI" => Self::KEY_IGNITION,
+            "KeyH" => Self::KEY_HORN,
+            "Tab" | "KeyN" => Self::KEY_RADIO_NEXT,
+            "KeyC" => Self::KEY_CAMERA,
+            "KeyM" => Self::KEY_MAP,
+            "KeyQ" => Self::KEY_ORBIT_LEFT,
+            "KeyG" => Self::KEY_ORBIT_RIGHT,
             _ => 0,
         };
         if mask != 0 {
             if pressed {
+                if (self.bits & mask) == 0 {
+                    self.just_pressed_bits |= mask;
+                }
                 self.bits |= mask;
             } else {
                 self.bits &= !mask;
             }
         }
+    }
+
+    #[inline]
+    pub fn take_just_pressed(&mut self, mask: u32) -> bool {
+        let hit = (self.just_pressed_bits & mask) != 0;
+        self.just_pressed_bits &= !mask;
+        hit
+    }
+
+    #[inline]
+    pub fn clear_just_pressed(&mut self) {
+        self.just_pressed_bits = 0;
     }
 
     #[inline]
@@ -166,6 +199,16 @@ mod tests {
         assert_eq!(input.steer(), 0.0);
         input.set_key_code("KeyD", false);
         assert_eq!(input.steer(), -1.0);
+
+        // Verify v3.0 open-world edge-triggered toggle keys
+        input.set_key_code("KeyF", true);
+        input.set_key_code("KeyF", true); // repeat keydown must not re-fire
+        assert!(input.take_just_pressed(InputState::KEY_EXIT_ENTER));
+        assert!(!input.take_just_pressed(InputState::KEY_EXIT_ENTER));
+        input.set_key_code("KeyI", true);
+        assert!(input.take_just_pressed(InputState::KEY_IGNITION));
+        input.set_key_code("KeyN", true);
+        assert!(input.take_just_pressed(InputState::KEY_RADIO_NEXT));
     }
 
     #[test]

@@ -5,8 +5,10 @@ members = [
   "spielcade-physics",
   "spielcade-scene",
   "spielcade-engine",
+  "spielcade-world",
   "foundry-benchmark",
   "cyber-canyon-drift",
+  "dhaka-horizon",
 ]
 
 [workspace.package]
@@ -17,6 +19,7 @@ authors = ["Spielcade Studio"]
 [workspace.dependencies]
 bytemuck = { version = "1.22", features = ["derive"] }
 glam = "0.29"
+hecs = "0.10"
 rapier3d = { version = "0.22", default-features = false, features = ["dim3", "f32", "enhanced-determinism"] }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
