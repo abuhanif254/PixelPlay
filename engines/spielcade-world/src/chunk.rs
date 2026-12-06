@@ -16,6 +16,7 @@ use crate::components::{
     BirdComp, ChunkCoord, InteractableComp, InteractableKind, InstancedMeshRef, MeshClass,
     SignalPhase, TrafficSignalComp, Transform, Velocity, CHUNK_SIZE_M,
 };
+use crate::road_graph::ChunkRoadLayout;
 use crate::world::OpenWorldEcs;
 
 /// Chebyshev LOD ring radius constants (total active chunks = `(2*3+1)^2 = 49`!).
@@ -310,6 +311,7 @@ pub fn populate_chunk_ecs(
     let center = coord.world_center();
     let mut rng = coord.deterministic_seed(world.world_seed);
     let lod = ring as u8;
+    let road_layout = ChunkRoadLayout::generate(coord, world.world_seed);
 
     // 1. Quadrant Buildings (Ring 0 & Ring 1 get full buildings; Ring 2 gets 1 skyline silhouette tower!)
     if ring == ChunkLodRing::Ring2Horizon {
@@ -420,8 +422,8 @@ pub fn populate_chunk_ecs(
         } else {
             (center.x + t_off, center.z + side * 15.0 + jitter)
         };
-        // Avoid placing trees inside the central crossroad box
-        if (tx - center.x).abs() < 13.5 && (tz - center.z).abs() < 13.5 {
+        // Avoid placing trees inside any active road asphalt or footpath corridor
+        if road_layout.corridor_contains_point(Vec3::new(tx, 0.0, tz), 1.5) {
             continue;
         }
         let scale = 0.8 + next_f32(&mut rng) * 0.55;
@@ -470,24 +472,27 @@ pub fn populate_chunk_ecs(
         ),
     );
 
-    // Intersection Traffic Signal Controller at chunk crossroad center
-    let inter_id = ((coord.cx as u32).wrapping_mul(73856093)) ^ ((coord.cz as u32).wrapping_mul(19349663));
-    world.spawn_in_chunk(
-        coord,
-        lod,
-        (
-            Transform::from_pos(Vec3::new(center.x + 12.2, 4.5, center.z + 12.2)),
-            TrafficSignalComp {
-                intersection_id: inter_id,
-                phase: if (coord.cx + coord.cz) % 2 == 0 {
-                    SignalPhase::NorthSouthGreen
-                } else {
-                    SignalPhase::EastWestGreen
+    // Intersection Traffic Signal Controller (only at signalized 3-way T-junctions & 4-way crossroads!)
+    if road_layout.has_traffic_signal {
+        let inter_id = ((coord.cx as u32).wrapping_mul(73856093)) ^ ((coord.cz as u32).wrapping_mul(19349663));
+        let sig_offset = road_layout.hub_half_extent + 2.2;
+        world.spawn_in_chunk(
+            coord,
+            lod,
+            (
+                Transform::from_pos(Vec3::new(center.x + sig_offset, 4.5, center.z + sig_offset)),
+                TrafficSignalComp {
+                    intersection_id: inter_id,
+                    phase: if (coord.cx + coord.cz) % 2 == 0 {
+                        SignalPhase::NorthSouthGreen
+                    } else {
+                        SignalPhase::EastWestGreen
+                    },
+                    timer_sec: (next_f32(&mut rng) * 8.0),
                 },
-                timer_sec: (next_f32(&mut rng) * 8.0),
-            },
-        ),
-    );
+            ),
+        );
+    }
 
     // 3 circling Dhaka sky birds per Ring-0 chunk (9 chunks × 3 = 27 live birds overhead!)
     for b in 0..3u16 {
