@@ -22,9 +22,10 @@ use spielcade_physics::{
 };
 use spielcade_world::{
     build_chunk_road_physics, build_chunk_road_visuals, chunk_building_colliders, BirdComp,
-    ChunkCoord, ChunkStreamer, ChunkStreamingDelta, DhakaDistrict, InstancedMeshRef, MeshClass,
-    OpenWorldEcs, PlayerMode, RoadGraph, RoadSurfaceKind, Transform, VehicleComp, CHUNK_SIZE_M,
-    ENTER_VEHICLE_RADIUS_M, FOOTPATH_TOP_Y, ROAD_ASPHALT_Y,
+    CameraRigInput, ChunkCoord, ChunkStreamer, ChunkStreamingDelta, CinemaCameraRig,
+    DhakaDistrict, InstancedMeshRef, MeshClass, OpenWorldEcs, PlayerMode, RoadGraph,
+    RoadSurfaceKind, Transform, VehicleComp, CHUNK_SIZE_M, ENTER_VEHICLE_RADIUS_M, FOOTPATH_TOP_Y,
+    ROAD_ASPHALT_Y,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -113,13 +114,13 @@ struct DhakaHorizonApp {
     player_car_glass_obj: usize,
     player_tire_batch: usize,
     player_rim_batch: usize,
-    camera_mode: u8,
+    camera_rig: CinemaCameraRig,
+    cam_mode_label: &'static str,
     wheel_visual_steer_rad: f32,
     car_engine_running: bool,
     on_foot_pos: Vec3,
     on_foot_visual_y: f32,
     on_foot_yaw: f32,
-    on_foot_cam_yaw: f32,
     on_foot_walk_phase: f32,
     on_foot_speed_ms: f32,
     on_foot_air_blend: f32,
@@ -166,8 +167,6 @@ struct DhakaHorizonApp {
     bird_instances: Vec<InstanceRaw>,
     ring0_street_lights: Vec<(Vec3, [f32; 3], f32, f32)>,
 
-    smooth_cam_eye: Vec3,
-    smooth_cam_target: Vec3,
     paused: bool,
     destroyed: bool,
     last_ts_ms: f64,
@@ -762,6 +761,7 @@ impl DhakaHorizonApp {
         let init_fwd = (car_rot * Vec3::Z).normalize_or_zero();
         let init_eye = car_pos - init_fwd * 7.2 + Vec3::Y * 2.45;
         let init_target = car_pos + init_fwd * 7.5 + Vec3::Y * 1.05;
+        let camera_rig = CinemaCameraRig::new(init_eye, init_target, std::f32::consts::FRAC_PI_2);
         camera.set_look_at(init_eye, init_target, Vec3::Y);
 
         let now = now_ms();
@@ -846,13 +846,13 @@ impl DhakaHorizonApp {
             player_car_glass_obj,
             player_tire_batch,
             player_rim_batch,
-            camera_mode: 0,
+            camera_rig,
+            cam_mode_label: "CHASE",
             wheel_visual_steer_rad: 0.0,
             car_engine_running: true,
             on_foot_pos: car_pos,
             on_foot_visual_y: car_pos.y,
             on_foot_yaw: std::f32::consts::FRAC_PI_2,
-            on_foot_cam_yaw: std::f32::consts::FRAC_PI_2,
             on_foot_walk_phase: 0.0,
             on_foot_speed_ms: 0.0,
             on_foot_air_blend: 0.0,
@@ -898,8 +898,6 @@ impl DhakaHorizonApp {
             bird_batch,
             bird_instances: Vec::with_capacity(64),
             ring0_street_lights: Vec::with_capacity(64),
-            smooth_cam_eye: init_eye,
-            smooth_cam_target: init_target,
             paused: false,
             destroyed: false,
             last_ts_ms: now,
@@ -1149,14 +1147,10 @@ impl DhakaHorizonApp {
                             self.on_foot_pos = self.trans_start_pos;
                             self.on_foot_visual_y = self.trans_start_pos.y;
                             self.on_foot_yaw = safe_yaw;
-                            self.on_foot_cam_yaw = safe_yaw;
+                            self.camera_rig.align_on_foot_yaw(safe_yaw);
                             self.on_foot_speed_ms = 2.6;
                             self.on_foot_air_blend = 0.0;
                             self.character_rig.teleport(safe_pos, safe_yaw);
-                            if self.camera_mode == 2 {
-                                // Smoothly pop out of 1st-person cockpit view when stepping onto footpath!
-                                self.camera_mode = 0;
-                            }
                             if let Ok(mut vc) = self.world.ecs.get::<&mut VehicleComp>(self.player_car_entity) {
                                 vc.occupied_by_player = false;
                             }
@@ -1211,9 +1205,7 @@ impl DhakaHorizonApp {
         if self.input.take_just_pressed(InputState::KEY_RADIO_NEXT) {
             self.world.player.radio = self.world.player.radio.next();
         }
-        if self.input.take_just_pressed(InputState::KEY_CAMERA) {
-            self.camera_mode = (self.camera_mode + 1) % 4;
-        }
+        let cycle_cam_pressed = self.input.take_just_pressed(InputState::KEY_CAMERA);
         if self.input.take_just_pressed(InputState::KEY_TIME_SKIP) {
             // Cycle Golden Hour -> Dusk/Neon Night -> Midnight -> Dawn -> Sunlit Noon in +4h steps!
             self.world.clock.time_of_day_hours = (self.world.clock.time_of_day_hours + 4.0) % 24.0;
@@ -1292,14 +1284,11 @@ impl DhakaHorizonApp {
                 self.on_foot_air_blend = 0.0;
             }
             PlayerMode::OnFoot => {
-                // Orbit camera yaw with Q / G keys
-                let orbit_delta = (if self.input.is_down(InputState::KEY_ORBIT_RIGHT) { 1.0 } else { 0.0 })
-                    - (if self.input.is_down(InputState::KEY_ORBIT_LEFT) { 1.0 } else { 0.0 });
-                self.on_foot_cam_yaw += orbit_delta * dt * 2.1;
-
+                // Move relative to CinemaCameraRig's live 360-degree mouse-look / Q-G orbit yaw!
                 let move_fwd = self.input.throttle();
                 let move_right = self.input.steer();
-                let cam_fwd = Vec3::new(self.on_foot_cam_yaw.sin(), 0.0, self.on_foot_cam_yaw.cos());
+                let cam_yaw = self.camera_rig.on_foot_camera_yaw();
+                let cam_fwd = Vec3::new(cam_yaw.sin(), 0.0, cam_yaw.cos());
                 let cam_right = Vec3::new(-cam_fwd.z, 0.0, cam_fwd.x);
                 let wish = cam_fwd * move_fwd + cam_right * move_right;
                 let sprinting = self.input.is_down(InputState::KEY_BOOST);
@@ -1422,7 +1411,8 @@ impl DhakaHorizonApp {
         self.renderer.update_object_transform(self.player_hands_obj, steer_hub_m);
         // Show seated driver & steering hands ONLY while inside the car (and hide head in 1st-person COCKPIT cam!)
         let seated_in_car = self.world.player.mode.is_in_vehicle();
-        self.renderer.set_object_visible(self.player_driver_obj, seated_in_car && self.camera_mode != 2);
+        let in_cockpit_cam = self.camera_rig.is_cockpit_view(seated_in_car);
+        self.renderer.set_object_visible(self.player_driver_obj, seated_in_car && !in_cockpit_cam);
         self.renderer.set_object_visible(self.player_hands_obj, seated_in_car);
         // Show articulated 5-Part Blender 5.3 Dhaka Protagonist outside the car (hierarchical walk/sprint/jump FK!)
         let show_on_foot = !seated_in_car;
@@ -1525,41 +1515,42 @@ impl DhakaHorizonApp {
         }
         self.renderer.update_instanced_batch(self.bird_batch, &self.bird_instances);
 
-        let cam_up = if seated_in_car && self.camera_mode == 2 {
-            (car_rot * Vec3::Y).normalize_or_zero()
-        } else {
-            Vec3::Y
-        };
-        let (desired_eye, desired_target) = if !seated_in_car {
-            // Smooth GTA-style 3rd-Person Over-Shoulder On-Foot Camera (orbitable with Q/G!)
-            let orbit_fwd = Vec3::new(self.on_foot_cam_yaw.sin(), 0.0, self.on_foot_cam_yaw.cos());
-            let orbit_right = Vec3::new(-orbit_fwd.z, 0.0, orbit_fwd.x);
-            let cam_base = Vec3::new(self.on_foot_pos.x, self.on_foot_visual_y, self.on_foot_pos.z);
-            (
-                cam_base - orbit_fwd * 4.2 + orbit_right * 0.55 + Vec3::Y * 2.15,
-                cam_base + orbit_fwd * 5.0 + Vec3::Y * 1.42,
+        // Dual-Mode Cinema Camera Rig (Driving Chase/Wide/Hood/Cockpit/Drone <-> On-Foot Orbit + Rapier3D Wall Pull-In!)
+        let (pointer_dx, pointer_dy) = self.input.consume_pointer_delta();
+        let orbit_key_delta = (if self.input.is_down(InputState::KEY_ORBIT_RIGHT) { 1.0 } else { 0.0 })
+            - (if self.input.is_down(InputState::KEY_ORBIT_LEFT) { 1.0 } else { 0.0 });
+        let cam_out = self.camera_rig.compute_desired(&CameraRigInput {
+            dt,
+            seated_in_car,
+            car_pos,
+            car_rot,
+            car_speed_kmh: self.player_rig.telemetry.speed_kmh,
+            car_is_boosting: wants_boost,
+            car_steer_visual: self.wheel_visual_steer_rad,
+            on_foot_pos: Vec3::new(self.on_foot_pos.x, self.on_foot_visual_y, self.on_foot_pos.z),
+            on_foot_yaw: self.on_foot_yaw,
+            on_foot_speed_ms: self.on_foot_speed_ms,
+            pointer_dx,
+            pointer_dy,
+            orbit_key_delta,
+            cycle_cam_pressed,
+        });
+        let (resolved_eye, cam_clipped) = if cam_out.allow_wall_pull_in {
+            self.physics.resolve_camera_collision(
+                cam_out.pivot,
+                cam_out.desired_eye,
+                0.26,
+                0.95,
+                Some(self.player_rig.body),
             )
         } else {
-            match self.camera_mode {
-                1 => (car_pos - fwd * 11.5 + Vec3::Y * 4.4, car_pos + fwd * 10.0 + Vec3::Y * 1.4),
-                2 => (
-                    // First-Person RHD Cockpit Cam: seated behind live rotating steering wheel & glowing gauges!
-                    car_pos + car_rot * Vec3::new(-0.35, 0.90, -0.25),
-                    car_pos + car_rot * Vec3::new(-0.35, 0.78, 12.0),
-                ),
-                3 => (car_pos - fwd * 19.0 + Vec3::Y * 11.5, car_pos + fwd * 14.0 + Vec3::Y * 1.0),
-                _ => (car_pos - fwd * 7.2 + Vec3::Y * 2.45, car_pos + fwd * 7.5 + Vec3::Y * 1.05),
-            }
+            (cam_out.desired_eye, false)
         };
-        if seated_in_car && self.camera_mode == 2 {
-            // Rigid zero-lag cockpit mount so the steering wheel & dashboard never wobble away from camera!
-            self.smooth_cam_eye = desired_eye;
-            self.smooth_cam_target = desired_target;
-        } else {
-            self.smooth_cam_eye = self.smooth_cam_eye.lerp(desired_eye, (dt * 7.5).min(1.0));
-            self.smooth_cam_target = self.smooth_cam_target.lerp(desired_target, (dt * 9.5).min(1.0));
-        }
-        self.camera.set_look_at(self.smooth_cam_eye, self.smooth_cam_target, cam_up);
+        let (final_eye, final_target, final_up, final_fov) =
+            self.camera_rig.finalize_with_collision(&cam_out, resolved_eye, cam_clipped, dt);
+        self.cam_mode_label = cam_out.mode_label;
+        self.camera.fov_y_rad = final_fov;
+        self.camera.set_look_at(final_eye, final_target, final_up);
     }
 
     fn frame(&mut self, ts_ms: f64) {
@@ -1657,12 +1648,7 @@ impl DhakaHorizonApp {
             let obj = js_sys::Object::new();
             let fps = self.pacer.rolling_fps();
             let frame_ms = ((self.pacer.rolling_frame_ms() as f64) * 10.0).round() / 10.0;
-            let cam_label = match self.camera_mode {
-                1 => "WIDE",
-                2 => "COCKPIT",
-                3 => "DRONE",
-                _ => "CHASE",
-            };
+            let cam_label = self.cam_mode_label;
             let _ = js_sys::Reflect::set(&obj, &"fps".into(), &JsValue::from(fps));
             let _ = js_sys::Reflect::set(&obj, &"frameTimeMs".into(), &JsValue::from(frame_ms));
             let _ = js_sys::Reflect::set(&obj, &"score".into(), &JsValue::from(self.exploration_score.round() as u32));
@@ -1886,8 +1872,10 @@ impl DhakaHorizonApp {
         Self::sync_ring0_physics_colliders(&mut self.physics, new_seed, &delta);
         self.player_rig.reset(&mut self.physics, spawn_pos, spawn_rot);
         let fwd = (spawn_rot * Vec3::Z).normalize_or_zero();
-        self.smooth_cam_eye = spawn_pos - fwd * 7.2 + Vec3::Y * 2.45;
-        self.smooth_cam_target = spawn_pos + fwd * 7.5 + Vec3::Y * 1.05;
+        let reset_eye = spawn_pos - fwd * 7.2 + Vec3::Y * 2.45;
+        let reset_target = spawn_pos + fwd * 7.5 + Vec3::Y * 1.05;
+        self.camera_rig.reset(reset_eye, reset_target, std::f32::consts::FRAC_PI_2);
+        self.cam_mode_label = "CHASE";
         self.nitro_pct = 100.0;
         self.exploration_score = 0.0;
         self.last_car_pos = spawn_pos;
@@ -1895,7 +1883,6 @@ impl DhakaHorizonApp {
         self.on_foot_pos = spawn_pos;
         self.on_foot_visual_y = spawn_pos.y;
         self.on_foot_yaw = std::f32::consts::FRAC_PI_2;
-        self.on_foot_cam_yaw = std::f32::consts::FRAC_PI_2;
         self.on_foot_speed_ms = 0.0;
         self.on_foot_air_blend = 0.0;
         self.character_rig.teleport(spawn_pos, std::f32::consts::FRAC_PI_2);
@@ -2010,6 +1997,15 @@ pub fn spielcade_input_gamepad(axes: &[f32], buttons: &[f32]) {
             let boost = buttons.get(1).copied().unwrap_or(0.0) > 0.5
                 || buttons.get(5).copied().unwrap_or(0.0) > 0.5;
             app.input.set_gamepad(steer, rt - lt, drift, boost);
+            // Right analog stick -> silky twin-stick camera orbit!
+            let rx = axes.get(2).copied().unwrap_or(0.0);
+            let ry = axes.get(3).copied().unwrap_or(0.0);
+            if rx.abs() > 0.14 {
+                app.input.pointer_dx += rx * 11.0;
+            }
+            if ry.abs() > 0.14 {
+                app.input.pointer_dy += ry * 8.0;
+            }
         }
     });
 }

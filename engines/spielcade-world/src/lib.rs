@@ -4,6 +4,7 @@
 //! simulation across 128m x 128m spatial chunks, road networks, traffic/police AI, living crowds,
 //! sky wildlife, and real-time day/night weather.
 
+pub mod camera;
 pub mod chunk;
 pub mod components;
 pub mod player;
@@ -12,6 +13,11 @@ pub mod road_graph;
 pub mod weather;
 pub mod world;
 
+pub use camera::{
+    CameraRigInput, CameraRigOutput, CinemaCameraRig, DrivingCamMode, OnFootCamMode,
+    DRIVING_ORBIT_RECENTER_DELAY_SEC, MAX_ON_FOOT_PITCH_RAD, MIN_ON_FOOT_PITCH_RAD,
+    MODE_TRANSITION_DURATION_SEC,
+};
 pub use chunk::{
     chunk_building_colliders, populate_chunk_ecs, ChunkLodRing, ChunkStaticBoxCollider,
     ChunkStreamer, ChunkStreamingDelta, DhakaDistrict, RING0_RADIUS, RING1_RADIUS, RING2_RADIUS,

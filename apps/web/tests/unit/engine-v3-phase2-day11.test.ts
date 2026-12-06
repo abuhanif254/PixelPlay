@@ -28,7 +28,7 @@ describe('Phase 2, Day 11 — Visible Supercar Cockpit Interior, Articulated Whe
     expect(src).toContain('"Seated_Driver_Body"');
     expect(src).toContain('"Seated_Driver_Hands"');
     expect(src).toContain('wheel_visual_steer_rad');
-    expect(src).toContain('2 => "COCKPIT"');
+    expect(src).toContain('is_cockpit_view');
     expect(src).toContain('add_glass_object');
   });
 

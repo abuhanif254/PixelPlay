@@ -433,6 +433,67 @@ impl PhysicsWorld {
         (Vec3::new(fallback.x, ground_y, fallback.z), base_yaw)
     }
 
+    /// Casts a Rapier3D collision sphere from `pivot` (player shoulder/head or vehicle roof)
+    /// toward `desired_eye` strictly against static world geometry (`GROUP_STATIC_WORLD`) so the
+    /// cinema camera never clips inside Dhaka buildings, walls, or beneath the footpath!
+    /// Returns `(safe_eye, clipped)`.
+    pub fn resolve_camera_collision(
+        &self,
+        pivot: Vec3,
+        desired_eye: Vec3,
+        probe_radius: f32,
+        min_dist: f32,
+        exclude_body: Option<RigidBodyHandle>,
+    ) -> (Vec3, bool) {
+        let delta = desired_eye - pivot;
+        let dist = delta.length();
+        if dist < 0.05 {
+            return (desired_eye, false);
+        }
+        let dir = delta / dist;
+        let sphere = Ball::new(probe_radius.clamp(0.12, 0.45));
+        let start_iso = Isometry::translation(pivot.x, pivot.y, pivot.z);
+        let vel = Vector3::new(dir.x, dir.y, dir.z);
+        let mut filter = QueryFilter::default()
+            .groups(InteractionGroups::new(GROUP_CHARACTER, GROUP_STATIC_WORLD));
+        if let Some(body) = exclude_body {
+            filter = filter.exclude_rigid_body(body);
+        }
+
+        let opts = rapier3d::parry::query::ShapeCastOptions {
+            max_time_of_impact: dist,
+            target_distance: 0.0,
+            stop_at_penetration: true,
+            compute_impact_geometry_on_penetration: true,
+        };
+
+        let mut safe_eye = desired_eye;
+        let mut clipped = false;
+        if let Some((_handle, hit)) = self.query_pipeline.cast_shape(
+            &self.bodies,
+            &self.colliders,
+            &start_iso,
+            &vel,
+            &sphere,
+            opts,
+            filter,
+        ) {
+            if hit.time_of_impact < dist {
+                let pulled = (hit.time_of_impact - 0.06).max(min_dist).min(dist);
+                safe_eye = pivot + dir * pulled;
+                clipped = true;
+            }
+        }
+
+        // Keep lens safely above road asphalt / raised +0.16m Dhaka footpath when pitching down
+        let ground_y = self.sample_ground_height(safe_eye, exclude_body);
+        if safe_eye.y < ground_y + 0.36 {
+            safe_eye.y = ground_y + 0.36;
+            clipped = true;
+        }
+        (safe_eye, clipped)
+    }
+
     fn lookup_surface(&self, handle: ColliderHandle, feature: FeatureId) -> SurfaceMaterial {
         if let Some(table) = self.trimesh_surfaces.get(&handle) {
             if let FeatureId::Face(face_idx) = feature {
@@ -698,6 +759,48 @@ mod tests {
             (exit_pos.y - 0.16).abs() < 0.05,
             "Expected grounded height on +0.16m footpath, got {:.3}",
             exit_pos.y
+        );
+    }
+
+    #[test]
+    fn camera_collision_pull_in_prevents_clipping_through_dhaka_building_wall() {
+        let mut world = PhysicsWorld::new();
+        // Flat road deck at y = 0.04m
+        world.add_chunk_static_box(
+            (0, 0),
+            Vec3::new(0.0, -0.46, 0.0),
+            Quat::IDENTITY,
+            Vec3::new(30.0, 0.5, 30.0),
+            0.8,
+            0.05,
+        );
+        // Solid Dhaka apartment facade directly behind player at z = -2.0..-4.0
+        world.add_chunk_static_box(
+            (0, 0),
+            Vec3::new(0.0, 4.0, -3.0),
+            Quat::IDENTITY,
+            Vec3::new(8.0, 4.0, 1.0),
+            0.4,
+            0.1,
+        );
+
+        let pivot = Vec3::new(0.0, 1.55, 0.0);
+        // 1. Unobstructed look toward +Z should remain untouched
+        let open_eye = Vec3::new(0.0, 2.15, 4.2);
+        let (safe_open, clipped_open) =
+            world.resolve_camera_collision(pivot, open_eye, 0.26, 0.9, None);
+        assert!(!clipped_open, "Open boulevard view must not trigger pull-in");
+        assert!((safe_open - open_eye).length() < 0.01);
+
+        // 2. Desired eye behind the apartment wall (z = -4.2) must pull cleanly IN FRONT of z = -2.0!
+        let blocked_eye = Vec3::new(0.0, 2.15, -4.2);
+        let (safe_blocked, clipped_blocked) =
+            world.resolve_camera_collision(pivot, blocked_eye, 0.26, 0.9, None);
+        assert!(clipped_blocked, "Building wall behind player must trigger camera pull-in");
+        assert!(
+            safe_blocked.z > -1.85 && safe_blocked.z < -0.85,
+            "Camera must stop safely in front of wall z=-2.0 (got {:?})",
+            safe_blocked
         );
     }
 }

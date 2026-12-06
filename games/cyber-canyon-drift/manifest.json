@@ -27,10 +27,10 @@
     "A / D or ← / →": "Precision Steer",
     "Space": "Handbrake / Drift (Car) • Jump (On Foot)",
     "Shift": "Nitro Overdrive (Car) • Sprint (On Foot)",
-    "C": "Switch Camera (Chase / Wide / Cockpit / Drone)",
+    "C": "Switch Camera (Chase / Wide / Hood / Cockpit / Drone • Shoulder / Orbit)",
     "F / E": "Enter / Exit Vehicle (When Stopped)",
     "I": "Toggle Engine Ignition (Lights & Exhaust)",
-    "Q / G": "Orbit On-Foot Camera",
+    "Mouse Drag / Q / G": "360° Cinema Camera Look & Orbit",
     "L": "Cycle Time of Day (Golden Hour / Neon Night / Noon)",
     "Tab / N": "Tune Dhaka FM Radio",
     "R": "Respawn at Central Crossroad",
@@ -54,7 +54,7 @@
   },
   "runtime": {
     "engine": "rust-wgpu",
-    "wasmVersion": "3.5.0",
+    "wasmVersion": "3.6.0",
     "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
     "wasmEntrypoint": "game.wasm",
     "jsGlueEntrypoint": "game.js",
@@ -87,6 +87,16 @@
       "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
     ],
     "changelog": [
+      {
+        "version": "3.6.0",
+        "date": "2026-12-06",
+        "notes": [
+          "Phase 2, Day 14 — Seamless Dual-Mode Cinema Camera Rig (`CinemaCameraRig` + Rapier3D Wall Collision Pull-In).",
+          "Built a unified dual-mode camera controller (`spielcade-world::camera`) covering 5 driving views (`CHASE`, `WIDE`, `HOOD`, `COCKPIT`, `DRONE`) and 2 GTA-style on-foot third-person orbit views (`SHOULDER`, `ORBIT`) with silky cubic ease-in-out transitions whenever stepping out of or climbing into your VX-09 supercar.",
+          "Added 360-degree mouse-drag / pointer-lock mouse-look & vertical pitch clamping (`-24°` to `+48°`) in `WasmGameHost` alongside `Q`/`G` keyboard orbit and twin-stick gamepad right-stick orbit, plus smooth GTA-style free-look auto-recentering when cruising forward.",
+          "Added Rapier3D sphere-cast `resolve_camera_collision()` in `spielcade-physics` with dual-speed boom spring recovery (instant pull-in on Dhaka building walls & footpath clearance, smooth cinematic extend when clear) plus dynamic speed/sprint/Nitro FOV kick."
+        ]
+      },
       {
         "version": "3.5.0",
         "date": "2026-12-06",

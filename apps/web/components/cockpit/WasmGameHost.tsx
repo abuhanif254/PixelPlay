@@ -71,6 +71,11 @@ export default function WasmGameHost({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const bridgeRef = useRef<SpielcadeHostBridge | null>(null);
   const audioRef = useRef<SpielcadeSynthAudio | null>(null);
+  const pointerOrbitRef = useRef<{ active: boolean; lastX: number; lastY: number }>({
+    active: false,
+    lastX: 0,
+    lastY: 0,
+  });
 
   const [phase, setPhase] = useState<'idle' | 'booting' | 'playing' | 'paused' | 'finished' | 'error'>('idle');
   const [bootStep, setBootStep] = useState<{ label: string; percent: number }>({
@@ -344,7 +349,7 @@ export default function WasmGameHost({
         boxShadow: `0 0 0 1px rgba(255,255,255,0.08), 0 24px 80px -12px ${manifest.theme.accentGlow}`,
       }}
     >
-      {/* Dedicated OffscreenCanvas Target */}
+      {/* Dedicated OffscreenCanvas Target (Mouse-Drag / Pointer-Lock Cinema Camera Orbit!) */}
       <canvas
         key={canvasKey}
         ref={canvasRef}
@@ -353,7 +358,56 @@ export default function WasmGameHost({
             canvasRef.current.requestPointerLock();
           }
         }}
-        className="w-full h-full block bg-[#06070B]"
+        onContextMenu={(e) => {
+          if (phase === 'playing') e.preventDefault();
+        }}
+        onPointerDown={(e) => {
+          if (phase !== 'playing' || (e.button !== 0 && e.button !== 2)) return;
+          pointerOrbitRef.current = { active: true, lastX: e.clientX, lastY: e.clientY };
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {}
+        }}
+        onPointerMove={(e) => {
+          if (phase !== 'playing' || !bridgeRef.current) return;
+          const locked = typeof document !== 'undefined' && document.pointerLockElement === canvasRef.current;
+          if (locked) {
+            if (e.movementX !== 0 || e.movementY !== 0) {
+              bridgeRef.current.send({
+                type: 'INPUT_POINTER',
+                dx: e.movementX,
+                dy: e.movementY,
+                buttons: e.buttons,
+              });
+            }
+            return;
+          }
+          if (!pointerOrbitRef.current.active) return;
+          const dx = e.clientX - pointerOrbitRef.current.lastX;
+          const dy = e.clientY - pointerOrbitRef.current.lastY;
+          pointerOrbitRef.current.lastX = e.clientX;
+          pointerOrbitRef.current.lastY = e.clientY;
+          if (dx !== 0 || dy !== 0) {
+            bridgeRef.current.send({
+              type: 'INPUT_POINTER',
+              dx,
+              dy,
+              buttons: e.buttons,
+            });
+          }
+        }}
+        onPointerUp={(e) => {
+          pointerOrbitRef.current.active = false;
+          try {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          } catch {}
+        }}
+        onPointerCancel={() => {
+          pointerOrbitRef.current.active = false;
+        }}
+        className={`w-full h-full block bg-[#06070B] ${phase === 'playing' ? 'cursor-grab active:cursor-grabbing' : ''}`}
       />
 
       {/* IDLE COVER STAGE (Preserves <1.2s LCP; zero GPU load until user launches) */}
