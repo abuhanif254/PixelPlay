@@ -151,12 +151,51 @@ impl ChunkRoadPhysicsMesh {
 }
 
 /// Builds GPU-instanced visual transforms for roads, hubs, raised Dhaka footpaths, zebra crosswalks,
-/// and stop lines directly from `ChunkRoadLayout`.
+/// and stop lines using urban defaults (for full biome-aware roads/verges use `build_chunk_road_visuals_for_biome`).
 pub fn build_chunk_road_visuals(layout: &ChunkRoadLayout) -> ChunkRoadVisuals {
+    build_chunk_road_visuals_for_biome(layout, DhakaDistrict::CommercialHub)
+}
+
+/// Builds biome-aware GPU-instanced visual transforms for roads, hubs, curbs/natural verges & crosswalks:
+///   - Urban (`CommercialHub`, `OldTownBazaar`, `ResidentialLane`): Dhaka black/white curbs + full zebra markings.
+///   - Countryside/Nature (`RuralVillage`, `RoadsideParkField`, `MountainHills`, `TropicalJungle`): weathered
+///     country tarmac (`a = 1.0`) + lush earthy/grassy road verges (`a = 1.0`, NO repetitive black/white curbs!).
+///   - Coastal (`CoastalSea`): bright Marine Drive coastal road (`a = 1.0`) + sunlit sandstone promenade (`a = 2.0`).
+pub fn build_chunk_road_visuals_for_biome(
+    layout: &ChunkRoadLayout,
+    district: DhakaDistrict,
+) -> ChunkRoadVisuals {
     let mut out = ChunkRoadVisuals::default();
     let center = layout.coord.world_center();
     let half_chunk = CHUNK_SIZE_M * 0.5;
     let hub_s = layout.hub_half_extent;
+
+    let (road_tint, footpath_tint) = match district {
+        DhakaDistrict::CoastalSea => (
+            [0.95, 0.96, 0.98, 1.0], // Sun-bleached Marine Drive coastal asphalt
+            [1.00, 0.95, 0.84, 2.0], // Mode 13.0 (a=2.0): Sunlit coastal sandstone promenade!
+        ),
+        DhakaDistrict::RuralVillage => (
+            [0.90, 0.86, 0.78, 1.0], // Weathered warm countryside tarmac
+            [0.96, 1.02, 0.84, 1.0], // Mode 13.0 (a=1.0): Natural rural earthy grass verge!
+        ),
+        DhakaDistrict::RoadsideParkField => (
+            [0.94, 0.94, 0.92, 1.0], // Parkland scenic asphalt
+            [0.92, 1.08, 0.78, 1.0], // Mode 13.0 (a=1.0): Vibrant meadow grass road verge!
+        ),
+        DhakaDistrict::MountainHills => (
+            [0.88, 0.90, 0.92, 1.0], // Cool highland granite-chip road
+            [0.82, 0.98, 0.74, 1.0], // Mode 13.0 (a=1.0): Highland moss-and-grass verge!
+        ),
+        DhakaDistrict::TropicalJungle => (
+            [0.84, 0.86, 0.82, 1.0], // Shaded canopy forest tarmac
+            [0.72, 0.96, 0.68, 1.0], // Mode 13.0 (a=1.0): Deep jungle undergrowth shoulder!
+        ),
+        _ => (
+            [1.0, 1.0, 1.0, 0.0],    // Authentic Dhaka city bitumen
+            [0.92, 0.90, 0.87, 0.0], // Mode 13.0 (a=0.0): Iconic black/white urban curb + concrete tiles!
+        ),
+    };
 
     // 1. Intersection Hub asphalt square
     out.hubs.push(RoadVisualInstance {
@@ -165,10 +204,10 @@ pub fn build_chunk_road_visuals(layout: &ChunkRoadLayout) -> ChunkRoadVisuals {
             Quat::IDENTITY,
             center,
         ),
-        tint_emissive: [0.96, 0.97, 0.99, 0.0],
+        tint_emissive: road_tint,
     });
 
-    // 2. Connected Road Arms + Left/Right Raised Dhaka Footpaths + Zebra Crosswalks & Stop Lines
+    // 2. Connected Road Arms + Left/Right Biome-Aware Road Verges + Zebra Crosswalks & Stop Lines
     for arm in &layout.arms {
         let arm_len = (half_chunk - hub_s).max(1.0);
         let dir_v = arm.dir.unit_vec();
@@ -182,14 +221,14 @@ pub fn build_chunk_road_visuals(layout: &ChunkRoadLayout) -> ChunkRoadVisuals {
                 rot,
                 arm_start,
             ),
-            tint_emissive: [1.0, 1.0, 1.0, 0.0],
+            tint_emissive: road_tint,
         };
         match arm.road_class {
             RoadClass::ArterialBoulevard => out.arterial_arms.push(arm_inst),
             RoadClass::CityStreet => out.street_arms.push(arm_inst),
         }
 
-        // Raised footpaths flanking both sides of this arm (unit footpath mesh: x in [0..1], z in [0..1])
+        // Flanking road shoulders/footpaths (unit footpath mesh: x in [0..1], z in [0..1])
         let sw = arm.sidewalk_width;
         let fp_pos_right = arm_start + right_v * arm.asphalt_half_width;
         out.footpaths.push(RoadVisualInstance {
@@ -198,9 +237,8 @@ pub fn build_chunk_road_visuals(layout: &ChunkRoadLayout) -> ChunkRoadVisuals {
                 rot,
                 fp_pos_right,
             ),
-            tint_emissive: [0.92, 0.90, 0.87, 0.0],
+            tint_emissive: footpath_tint,
         });
-        // Mirror left footpath by rotating 180 deg around Y from the far end so curb face faces road!
         let fp_pos_left = arm_start + dir_v * arm_len - right_v * arm.asphalt_half_width;
         let rot_flip = Quat::from_rotation_y(arm.dir.opposite().yaw_rad());
         out.footpaths.push(RoadVisualInstance {
@@ -209,7 +247,7 @@ pub fn build_chunk_road_visuals(layout: &ChunkRoadLayout) -> ChunkRoadVisuals {
                 rot_flip,
                 fp_pos_left,
             ),
-            tint_emissive: [0.92, 0.90, 0.87, 0.0],
+            tint_emissive: footpath_tint,
         });
 
         // Signalized 3-way T-junctions & 4-way crossroads get crisp white Zebra Crosswalks & Stop Lines!
@@ -251,8 +289,7 @@ pub fn build_chunk_road_visuals(layout: &ChunkRoadLayout) -> ChunkRoadVisuals {
         }
     }
 
-    // 3. Closing Raised Footpath Curbs on UNCONNECTED sides of 2-way & 3-way T-junctions!
-    //    Guarantees pedestrians & cars encounter a clean raised sidewalk along the closed side of every T/Corner.
+    // 3. Closing Footpath / Natural Verge on UNCONNECTED sides of 2-way & 3-way T-junctions!
     let close_sw = 3.2_f32;
     let close_len = hub_s * 2.0;
     for dir in CardinalDir::ALL {
@@ -260,8 +297,6 @@ pub fn build_chunk_road_visuals(layout: &ChunkRoadLayout) -> ChunkRoadVisuals {
             continue;
         }
         let dir_v = dir.unit_vec();
-        // Orient local +X pointing AWAY from the hub along `dir_v`, so curb face (local x = 0) faces the road!
-        // Since local +X of `rot` is `rot * Vec3::X`, rotate so `rot * Vec3::X == dir_v`!
         let rot_away = Quat::from_rotation_y(match dir {
             CardinalDir::East => 0.0,
             CardinalDir::South => std::f32::consts::FRAC_PI_2,
@@ -276,7 +311,7 @@ pub fn build_chunk_road_visuals(layout: &ChunkRoadLayout) -> ChunkRoadVisuals {
                 rot_away,
                 origin,
             ),
-            tint_emissive: [0.92, 0.90, 0.87, 0.0],
+            tint_emissive: footpath_tint,
         });
     }
 
@@ -298,10 +333,11 @@ pub fn build_chunk_road_physics(
     let half_chunk = CHUNK_SIZE_M * 0.5;
     let hub_s = layout.hub_half_extent;
 
-    // 1. Base Ground Plane at y = 0.0 (Park Grass on RoadsideParkField, paved concrete yard elsewhere)
-    let ground_surface = match district {
-        DhakaDistrict::RoadsideParkField => RoadSurfaceKind::ParkGrass,
-        _ => RoadSurfaceKind::FootpathCurb,
+    // 1. Base Ground Plane at y = 0.0 (Natural turf/sand/soil in Countryside/Coastal/Park biomes, paved yard in Town)
+    let ground_surface = if district.is_urban() {
+        RoadSurfaceKind::FootpathCurb
+    } else {
+        RoadSurfaceKind::ParkGrass
     };
     mesh.push_flat_rect(
         orig.x,

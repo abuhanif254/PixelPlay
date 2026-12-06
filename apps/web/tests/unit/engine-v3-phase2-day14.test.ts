@@ -51,7 +51,7 @@ describe('Phase 2, Day 14 — Seamless Dual-Mode Cinema Camera Rig & Building Co
 
   it('promotes the unified Dhaka Horizon flagship to v3.6.0+ with Hood & Mouse-Look camera controls documented', () => {
     const manifest = gamesManifestRegistry['cyber-canyon-drift'];
-    expect(manifest.runtime.wasmVersion).toMatch(/^3\.[6-9]\.\d+$/);
+    expect(manifest.runtime.wasmVersion).toMatch(/^3\.(?:[6-9]|\d{2,})\.\d+$|^[4-9]\.\d+\.\d+$/);
     expect(manifest.keyboardControls['C']).toContain('Hood');
     expect(manifest.keyboardControls['C']).toContain('Cockpit');
     expect(manifest.keyboardControls['Mouse Drag / Q / G']).toContain('Orbit');

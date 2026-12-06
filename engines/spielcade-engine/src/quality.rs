@@ -30,14 +30,16 @@ impl FramePacer {
         self.rolling_frame_ms = self.rolling_frame_ms * 0.90 + frame_ms * 0.10;
         self.sample_count += 1;
 
-        // Every ~45 frames, smoothly step internal HDR render scale with hysteresis
-        // so integrated GPUs and mobile devices lock onto 60 FPS without oscillating.
-        if self.sample_count >= 45 {
+        // Every ~28 frames, smoothly step internal HDR render scale with hysteresis
+        // so integrated GPUs and laptops lock quickly onto 60 FPS without oscillating.
+        if self.sample_count >= 28 {
             self.sample_count = 0;
             let prev = self.render_scale;
-            if self.rolling_frame_ms > 18.2 && self.render_scale > 0.70 {
-                self.render_scale = (self.render_scale - 0.05).max(0.70);
-            } else if self.rolling_frame_ms < 13.0 && self.render_scale < 1.0 {
+            if self.rolling_frame_ms > 22.0 && self.render_scale > 0.62 {
+                self.render_scale = (self.render_scale - 0.08).max(0.62);
+            } else if self.rolling_frame_ms > 18.0 && self.render_scale > 0.65 {
+                self.render_scale = (self.render_scale - 0.05).max(0.65);
+            } else if self.rolling_frame_ms < 13.5 && self.render_scale < 1.0 {
                 self.render_scale = (self.render_scale + 0.05).min(1.0);
             }
             if (self.render_scale - prev).abs() > 0.001 {
@@ -46,9 +48,13 @@ impl FramePacer {
         }
 
         let mut steps = 0u32;
-        while self.accumulator >= self.fixed_dt && steps < 4 {
+        while self.accumulator >= self.fixed_dt && steps < 2 {
             self.accumulator -= self.fixed_dt;
             steps += 1;
+        }
+        // Drain excess accumulator backlog on slow spikes to prevent physics spiral-of-death
+        if self.accumulator > self.fixed_dt * 2.0 {
+            self.accumulator = self.fixed_dt;
         }
         steps
     }

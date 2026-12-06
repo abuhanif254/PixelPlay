@@ -37,9 +37,9 @@ pub use player::{
     ENTER_VEHICLE_RADIUS_M, EXIT_ANIM_DURATION_SEC, MAX_EXIT_SPEED_KMH,
 };
 pub use road_geometry::{
-    build_chunk_road_physics, build_chunk_road_visuals, ChunkRoadPhysicsMesh, ChunkRoadVisuals,
-    RoadSurfaceKind, RoadVisualInstance, CURB_BEVEL_W, FOOTPATH_TOP_Y, MARKING_DECAL_Y,
-    ROAD_ASPHALT_Y,
+    build_chunk_road_physics, build_chunk_road_visuals, build_chunk_road_visuals_for_biome,
+    ChunkRoadPhysicsMesh, ChunkRoadVisuals, RoadSurfaceKind, RoadVisualInstance, CURB_BEVEL_W,
+    FOOTPATH_TOP_Y, MARKING_DECAL_Y, ROAD_ASPHALT_Y,
 };
 pub use road_graph::{
     edge_road_class, find_chunk_path_astar, traffic_lateral_vec, CardinalDir, ChunkRoadLayout,

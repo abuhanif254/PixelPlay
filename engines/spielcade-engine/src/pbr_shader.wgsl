@@ -505,11 +505,33 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         emissive = vec3<f32>(0.0);
     }
 
-    // Mode 10.0: Dhaka Illuminated Shop Signage, Dusk-Reactive Windows & Animated LED Billboards
+    // Mode 10.0: Dhaka Illuminated Shop Signage, Dusk-Reactive Windows, Animated LED Billboards
+    //            & Live Phase-Synced Traffic Signal Lights (`inst_tint.a = 1.0 Red | 2.0 Yellow | 3.0 Green`)!
     if (mode > 9.5 && mode < 10.5) {
         let night_t = clamp(frame.sun_color_night.w, 0.0, 1.0);
         let em_luma = dot(emissive, vec3<f32>(0.299, 0.587, 0.114));
-        if (em_luma > 0.015) {
+        let sig_code = in.inst_tint.a;
+        if (sig_code > 0.5 && sig_code < 3.5 && em_luma > 0.015) {
+            // Classify Traffic Signal Red / Yellow / Green lens pixels from baked emissive hue
+            let is_red = emissive.r > 0.45 && emissive.g < 0.28 && emissive.b < 0.25;
+            let is_yellow = emissive.r > 0.45 && emissive.g > 0.32 && emissive.b < 0.25;
+            let is_green = emissive.g > 0.45 && emissive.r < 0.30;
+            if (is_red || is_yellow || is_green) {
+                let want_red = sig_code < 1.5;
+                let want_yellow = sig_code >= 1.5 && sig_code < 2.5;
+                let want_green = sig_code >= 2.5;
+                let is_active = (is_red && want_red) || (is_yellow && want_yellow) || (is_green && want_green);
+                if (is_active) {
+                    emissive = emissive * mix(2.6, 4.0, night_t);
+                    roughness = 0.18;
+                } else {
+                    // Realistic dark smoked-glass unlit signal bulb!
+                    albedo = albedo * 0.14;
+                    emissive = vec3<f32>(0.0);
+                    roughness = 0.35;
+                }
+            }
+        } else if (em_luma > 0.015) {
             // Deterministic spatial block & floor hash so neighboring signs & windows vary naturally!
             let bx = floor(in.world_pos.x * 0.085);
             let bz = floor(in.world_pos.z * 0.085);
@@ -541,21 +563,24 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    // Mode 12.0: Dhaka Urban Avenue Asphalt (uv1_ao.y: 0=2-lane Street, 1=4-lane Arterial, 2=Intersection Hub)
+    // Mode 12.0: Dhaka Urban Avenue & Biome Country/Coastal Asphalt
+    //            (uv1_ao.y: 0=2-lane Street, 1=4-lane Arterial, 2=Intersection Hub; inst_tint.a >= 0.5 = Country/Scenic Road)
     if (mode > 11.5 && mode < 12.5) {
         let u = in.uv.x;
         let s_m = in.uv.y; // longitudinal distance along arm in meters
         let road_kind = in.uv1_ao.y;
+        let is_scenic_road = step(0.5, in.inst_tint.a);
         let p = in.world_pos.xz;
         let paint_wear = 0.72 + 0.28 * orm_sample.r;
 
-        // Realistic gritty dark Dhaka bitumen aggregate micro-grain (eliminates glossy plastic look!)
+        // Realistic gritty matte Dhaka bitumen aggregate micro-grain (eliminates glossy plastic glare!)
         let grain_hi = sin(p.x * 11.3 + p.y * 7.1) * cos(p.y * 13.7 - p.x * 5.9);
         let grain_lo = sin(p.x * 1.65 - p.y * 1.25) * cos(p.y * 1.45 + p.x * 0.95);
-        albedo = albedo * (0.76 + 0.08 * grain_hi + 0.09 * grain_lo);
-        roughness = clamp(0.76 + 0.14 * orm_sample.g - 0.04 * grain_lo, 0.42, 0.96);
-        metallic = 0.02;
-        clearcoat = clamp(frame.wind_env.w * 0.55, 0.0, 0.55);
+        let patch_var = sin(p.x * 0.19 + p.y * 0.13) * cos(p.y * 0.17 - p.x * 0.11);
+        albedo = albedo * (0.74 + 0.08 * grain_hi + 0.09 * grain_lo + 0.06 * patch_var);
+        roughness = clamp(0.84 + 0.12 * orm_sample.g - 0.03 * grain_lo, 0.72, 0.97);
+        metallic = 0.01;
+        clearcoat = clamp(frame.wind_env.w * 0.45, 0.0, 0.45);
 
         // Monsoon rain puddle micro-ripples only when road is actually wet
         let rain_wet = frame.wind_env.w;
@@ -563,17 +588,21 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         n = normalize(n + vec3<f32>(ripple, 0.0, -ripple));
 
         if (road_kind < 1.5) {
-            // Subtle worn tire lanes
+            // Subtle worn tire lanes + soft earthy dust edge on countryside/jungle/village roads!
             let t1 = (u - 0.26) * 8.5;
             let t2 = (u - 0.74) * 8.5;
             let tire_wear = clamp(exp(-(t1 * t1)) + exp(-(t2 * t2)), 0.0, 1.0);
-            albedo = albedo * (1.0 - tire_wear * 0.15);
-            roughness = clamp(roughness - tire_wear * 0.09, 0.34, 0.96);
+            albedo = albedo * (1.0 - tire_wear * 0.13);
+            roughness = clamp(roughness - tire_wear * 0.05, 0.66, 0.97);
+
+            let edge_dust = (1.0 - smoothstep(0.0, 0.14, u)) + smoothstep(0.86, 1.0, u);
+            let dust_col = vec3<f32>(0.24, 0.22, 0.16) * (0.85 + 0.15 * grain_lo);
+            albedo = mix(albedo, dust_col, clamp(edge_dust, 0.0, 1.0) * is_scenic_road * 0.55);
 
             // Crisp weathered white outer shoulder lines
             let edge_l = smoothstep(0.022, 0.030, u) * (1.0 - smoothstep(0.036, 0.045, u));
             let edge_r = smoothstep(0.955, 0.964, u) * (1.0 - smoothstep(0.970, 0.978, u));
-            var white_mask = edge_l + edge_r;
+            var white_mask = (edge_l + edge_r) * mix(1.0, 0.55, is_scenic_road);
             var yellow_mask = 0.0;
 
             if (road_kind > 0.5) {
@@ -587,13 +616,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 let lane_r = (1.0 - smoothstep(0.005, 0.010, abs(u - 0.75))) * dash;
                 white_mask = clamp(white_mask + lane_l + lane_r, 0.0, 1.0);
             } else {
-                // 2-Lane Dhaka City Street: single dashed golden-yellow centerline
+                // 2-Lane Street / Country Highway: single dashed golden-yellow centerline
                 let dash = step(0.42, fract(s_m * 0.18));
                 yellow_mask = (1.0 - smoothstep(0.007, 0.014, abs(u - 0.50))) * dash;
             }
 
-            albedo = mix(albedo, vec3<f32>(0.82, 0.84, 0.86), white_mask * paint_wear * 0.84);
-            albedo = mix(albedo, vec3<f32>(0.88, 0.64, 0.14), yellow_mask * paint_wear * 0.90);
+            albedo = mix(albedo, vec3<f32>(0.80, 0.82, 0.84), white_mask * paint_wear * 0.80);
+            albedo = mix(albedo, vec3<f32>(0.86, 0.62, 0.14), yellow_mask * paint_wear * 0.88);
         }
 
         // Ground contact AO beneath the player vehicle
@@ -607,36 +636,119 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         contact_ao = contact_ao * car_ao;
     }
 
-    // Mode 13.0: Dhaka Raised Footpath & Classic Alternating Black-and-White Painted Curb Stones
+    // Mode 13.0: Biome-Aware Road Shoulders & Curbs
+    //            (inst_tint.a < 0.5 = Dhaka Black/White Urban Curb, 0.5..1.5 = Natural Grassy/Earthy Country Verge, > 1.5 = Coastal Sandstone Promenade!)
     if (mode > 12.5 && mode < 13.5) {
         let is_deck = step(0.5, in.uv1_ao.y);
-        let wear = 0.76 + 0.24 * orm_sample.r;
-        // Iconic Dhaka black & white striped concrete curb along road edge (1.5m alternating blocks)
-        let stripe = step(0.5, fract(in.uv.y * 0.66));
-        let curb_black = vec3<f32>(0.055, 0.060, 0.068) * wear;
-        let curb_white = vec3<f32>(0.78, 0.79, 0.80) * wear;
-        let curb_col = mix(curb_black, curb_white, stripe);
+        let wear = 0.78 + 0.22 * orm_sample.r;
+        let wp = in.world_pos.xz;
+        let earth_var = 0.5 + 0.5 * sin(wp.x * 0.65 + wp.y * 0.52) * cos(wp.y * 0.43 - wp.x * 0.37);
 
-        // Interlocking weathered Dhaka concrete sidewalk paving slabs (1.2m grid)
-        let gx = abs(fract(in.world_pos.x * 0.82) - 0.5);
-        let gz = abs(fract(in.world_pos.z * 0.82) - 0.5);
-        let seam = smoothstep(0.46, 0.50, max(gx, gz));
-        let slab_col = albedo * vec3<f32>(0.74, 0.72, 0.68) * (1.0 - seam * 0.24) * wear;
+        if (in.inst_tint.a > 1.5) {
+            // Coastal Marine Drive Promenade: sunlit sandstone curb + warm golden-sand beach walkway!
+            let stone_seam = smoothstep(0.45, 0.50, abs(fract(in.uv.y * 0.55) - 0.5));
+            let curb_sandstone = vec3<f32>(0.76, 0.69, 0.56) * (1.0 - stone_seam * 0.18) * wear;
+            let deck_promenade = mix(vec3<f32>(0.78, 0.72, 0.58), vec3<f32>(0.84, 0.76, 0.58), earth_var) * wear;
+            albedo = mix(curb_sandstone, deck_promenade, is_deck);
+            metallic = 0.0;
+            roughness = 0.90;
+            clearcoat = 0.0;
+            emissive = vec3<f32>(0.0);
+        } else if (in.inst_tint.a > 0.5) {
+            // Rural Village / Green Fields / Tropical Jungle / Mountain Hills: natural earthy gravel bevel + lush grass verge!
+            let gravel_col = mix(vec3<f32>(0.36, 0.30, 0.22), vec3<f32>(0.44, 0.37, 0.27), earth_var) * wear;
+            let grass_col = mix(vec3<f32>(0.18, 0.31, 0.12), vec3<f32>(0.27, 0.40, 0.16), earth_var) * in.inst_tint.rgb * wear;
+            albedo = mix(gravel_col, grass_col, is_deck);
+            metallic = 0.0;
+            roughness = 0.93;
+            clearcoat = 0.0;
+            emissive = vec3<f32>(0.0);
+        } else {
+            // Iconic Dhaka black & white striped concrete curb along urban road edges (1.5m alternating blocks)
+            let stripe = step(0.5, fract(in.uv.y * 0.66));
+            let curb_black = vec3<f32>(0.065, 0.070, 0.078) * wear;
+            let curb_white = vec3<f32>(0.78, 0.79, 0.80) * wear;
+            let curb_col = mix(curb_black, curb_white, stripe);
 
-        albedo = mix(curb_col, slab_col, is_deck);
-        metallic = 0.03;
-        roughness = clamp(mix(0.68, 0.82, is_deck) + 0.10 * orm_sample.g, 0.45, 0.94);
-        clearcoat = mix(0.05, 0.02, is_deck);
+            // Interlocking weathered matte Dhaka concrete sidewalk paving slabs (1.2m grid)
+            let gx = abs(fract(wp.x * 0.82) - 0.5);
+            let gz = abs(fract(wp.y * 0.82) - 0.5);
+            let seam = smoothstep(0.46, 0.50, max(gx, gz));
+            let slab_col = vec3<f32>(0.58, 0.56, 0.52) * in.inst_tint.rgb * (1.0 - seam * 0.22) * wear;
+
+            albedo = mix(curb_col, slab_col, is_deck);
+            metallic = 0.01;
+            roughness = clamp(mix(0.78, 0.88, is_deck) + 0.08 * orm_sample.g, 0.74, 0.96);
+            clearcoat = 0.0;
+            emissive = vec3<f32>(0.0);
+        }
+    }
+
+    // Mode 16.0: Animated Shimmering Bay of Bengal Ocean Sea & Rolling White Shoreline Surf Foam!
+    if (mode > 15.5 && mode < 16.5) {
+        let wp = in.world_pos.xz;
+        let wind = frame.wind_env.xy;
+        let w_t = time * 1.45;
+
+        // 4 layered Gerstner-inspired ocean swell & capillary ripple normal waves
+        let w1 = sin(wp.x * 0.24 + wp.y * 0.16 + w_t * 1.15);
+        let w2 = cos(wp.x * 0.17 - wp.y * 0.31 + w_t * 1.55);
+        let w3 = sin(wp.x * 0.62 + wp.y * 0.54 - w_t * 2.35 + wind.x * 0.2);
+        let w4 = cos(wp.x * 1.35 - wp.y * 1.18 + w_t * 3.10 + wind.y * 0.2);
+        let nx = (w1 * 0.055 + w3 * 0.032 + w4 * 0.018);
+        let nz = (w2 * 0.055 - w3 * 0.028 + w4 * 0.022);
+        n = normalize(vec3<f32>(nx, 1.0, nz));
+
+        // Shore-to-deep-ocean gradient driven by local UV.y (0 = beach shoreline -> 1 = deep Bay horizon!)
+        let shore_t = clamp(in.uv.y, 0.0, 1.0);
+        let shallow_turquoise = vec3<f32>(0.06, 0.42, 0.48);
+        let mid_coastal = vec3<f32>(0.025, 0.24, 0.38);
+        let deep_bay = vec3<f32>(0.012, 0.11, 0.24);
+        var water_col = mix(shallow_turquoise, mid_coastal, smoothstep(0.0, 0.38, shore_t));
+        water_col = mix(water_col, deep_bay, smoothstep(0.32, 0.92, shore_t));
+
+        // Animated rolling shoreline surf foam waves lapping gently onto the golden sand!
+        let surf_band = 1.0 - smoothstep(0.0, 0.16, shore_t);
+        let surf_wave = sin(shore_t * 42.0 - time * 2.4 + sin(wp.x * 0.18) * 2.2);
+        let surf_lace = smoothstep(0.45, 0.85, surf_wave + 0.22 * w3) * surf_band;
+        let crest_foam = smoothstep(0.76, 0.95, (w1 * 0.5 + w2 * 0.5) + 0.35 * w3) * 0.22;
+        let foam = clamp(surf_lace * 0.92 + crest_foam, 0.0, 1.0);
+
+        albedo = mix(water_col, vec3<f32>(0.88, 0.93, 0.96), foam);
+        metallic = 0.02;
+        roughness = mix(0.075, 0.68, foam);
+        clearcoat = mix(0.95, 0.10, foam);
+        emissive = vec3<f32>(0.0);
+    }
+
+    // Mode 18.0: Natural Multi-Biome Matte Terrain Ground (Meadow Fields, Golden Beach Sand,
+    //            Village Earth, Jungle Moss, Mountain Highland & Matte Urban Courtyard — ZERO wet-plastic glare!)
+    if (mode > 17.5 && mode < 18.5) {
+        let wp = in.world_pos.xz;
+        let macro_a = sin(wp.x * 0.045 + wp.y * 0.032) * cos(wp.y * 0.041 - wp.x * 0.027);
+        let macro_b = sin(wp.x * 0.14 - wp.y * 0.11) * cos(wp.y * 0.13 + wp.x * 0.09);
+        let micro_g = sin(wp.x * 1.9 + wp.y * 2.3) * cos(wp.y * 2.1 - wp.x * 1.7);
+        let patch_var = 0.86 + 0.10 * macro_a + 0.06 * macro_b + 0.035 * micro_g;
+
+        // Warm sunlit soil/grass/sand variation keyed softly off base tint
+        let warm_shift = mix(vec3<f32>(0.93, 0.98, 0.92), vec3<f32>(1.06, 1.00, 0.88), 0.5 + 0.5 * macro_a);
+        albedo = albedo * patch_var * warm_shift;
+        metallic = 0.0;
+        roughness = clamp(0.88 + 0.09 * orm_sample.g - 0.02 * macro_b, 0.82, 0.98);
+        clearcoat = 0.0;
         emissive = vec3<f32>(0.0);
     }
 
     // Global dynamic monsoon rain surface wetness (0.0 on Cyber-Canyon Drift => 0 change!)
     let global_wet = clamp(frame.wind_env.w, 0.0, 1.0);
-    if (global_wet > 0.001) {
-        let env_wet = global_wet * smoothstep(0.55, 0.92, n_geo.y);
+    let is_ocean = mode > 15.5 && mode < 16.5;
+    let is_natural_terrain = mode > 17.5 && mode < 18.5;
+    if (global_wet > 0.001 && !is_ocean) {
+        let wet_cap = select(1.0, 0.25, is_natural_terrain);
+        let env_wet = global_wet * wet_cap * smoothstep(0.55, 0.92, n_geo.y);
         albedo = albedo * (1.0 - env_wet * 0.22);
-        roughness = mix(roughness, 0.10, env_wet * 0.65);
-        clearcoat = max(clearcoat, env_wet * 0.88);
+        roughness = mix(roughness, 0.14, env_wet * 0.55);
+        clearcoat = max(clearcoat, env_wet * 0.72);
     }
 
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);

@@ -33,6 +33,6 @@ describe('Phase 3, Day 17 — Rule-Obeying Autonomous Dhaka Traffic AI (IDM & 2/
 
   it('promotes the unified Dhaka Horizon flagship to v3.9.0+ with live Traffic AI documented', () => {
     const manifest = gamesManifestRegistry['cyber-canyon-drift'];
-    expect(manifest.runtime.wasmVersion).toMatch(/^3\.9\.\d+$|^[4-9]\.\d+\.\d+$/);
+    expect(manifest.runtime.wasmVersion).toMatch(/^3\.(?:9|\d{2,})\.\d+$|^[4-9]\.\d+\.\d+$/);
   });
 });

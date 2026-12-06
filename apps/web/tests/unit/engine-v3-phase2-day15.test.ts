@@ -71,7 +71,7 @@ describe('Phase 2, Day 15 Exit Gate — Roadside Street-Life Interactions, Bench
 
   it('promotes the unified Dhaka Horizon flagship to v3.7.0+ with street-life interaction controls documented', () => {
     const manifest = gamesManifestRegistry['cyber-canyon-drift'];
-    expect(manifest.runtime.wasmVersion).toMatch(/^3\.[7-9]\.\d+$/);
+    expect(manifest.runtime.wasmVersion).toMatch(/^3\.(?:[7-9]|\d{2,})\.\d+$|^[4-9]\.\d+\.\d+$/);
     expect(manifest.keyboardControls['F / E']).toContain('Interact');
   });
 });

@@ -21,12 +21,12 @@ use spielcade_physics::{
     VehicleRig, PHYSICS_FIXED_DT,
 };
 use spielcade_world::{
-    build_chunk_road_physics, build_chunk_road_visuals, chunk_building_colliders,
+    build_chunk_road_physics, build_chunk_road_visuals_for_biome, chunk_building_colliders,
     execute_interaction, find_nearest_interactable, BirdComp, CameraRigInput, ChunkCoord,
     ChunkStreamer, ChunkStreamingDelta, CinemaCameraRig, DhakaDistrict, InstancedMeshRef,
-    MeshClass, OpenWorldEcs, PlayerMode, RoadGraph, RoadSurfaceKind, TrafficManager, Transform,
-    VehicleComp, CHUNK_SIZE_M, ENTER_VEHICLE_RADIUS_M, FOOTPATH_TOP_Y, ROAD_ASPHALT_Y,
-    TARGET_TRAFFIC_COUNT,
+    MeshClass, OpenWorldEcs, PlayerMode, RoadGraph, RoadSurfaceKind, SignalPhase, TrafficManager,
+    TrafficSignalComp, Transform, VehicleComp, CHUNK_SIZE_M, ENTER_VEHICLE_RADIUS_M,
+    FOOTPATH_TOP_Y, ROAD_ASPHALT_Y, TARGET_TRAFFIC_COUNT,
 };
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -45,9 +45,10 @@ struct DhakaHorizonApp {
     character_rig: CharacterControllerRig,
     player_car_entity: hecs::Entity,
 
-    // GPU Material & Instanced Batch handles (<= 38 draw calls for an infinite 49-chunk Dhaka city!)
+    // GPU Material & Instanced Batch handles (strictly <= 60 draw calls across all 8 seamless biomes!)
     mat_ground: usize,
     mat_urban_ground: usize,
+    _mat_ocean_sea: usize,
     mat_asphalt: usize,
     mat_footpath: usize,
     mat_building: usize,
@@ -147,6 +148,7 @@ struct DhakaHorizonApp {
     last_car_pos: Vec3,
     park_ground_batch: usize,
     urban_ground_batch: usize,
+    sea_water_batch: usize,
     road_arterial_batch: usize,
     road_street_batch: usize,
     road_hub_batch: usize,
@@ -183,6 +185,7 @@ struct DhakaHorizonApp {
     veh_hatchback_batch: usize,
     bird_batch: usize,
     bird_instances: Vec<InstanceRaw>,
+    signal_instances: Vec<InstanceRaw>,
     parked_cng: (Vec<InstanceRaw>, u32),
     parked_rickshaw: (Vec<InstanceRaw>, u32),
     parked_bus: (Vec<InstanceRaw>, u32),
@@ -240,6 +243,39 @@ fn build_unit_chunk_ground_mesh() -> MeshData {
     let mut mesh = MeshData { vertices, indices };
     mesh.compute_tangents();
     mesh
+}
+
+/// Unit coastal Bay of Bengal ocean water sheet (`x in [-1, 1]`, `z in [0, 1]` extending seaward along `-Z`!).
+/// `uv.y = 0.0` at `z = 0` (shallow turquoise beach shoreline with rolling white surf foam)
+/// -> `uv.y = 1.0` at `z = -1` (deep shimmering ocean horizon).
+fn build_unit_sea_water_mesh() -> MeshData {
+    let y = 0.022;
+    let vertices = vec![
+        PbrVertex::new([-1.0, y, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0], 1.0),
+        PbrVertex::new([1.0, y, 0.0], [0.0, 1.0, 0.0], [4.0, 0.0], 1.0),
+        PbrVertex::new([1.0, y, -1.0], [0.0, 1.0, 0.0], [4.0, 1.0], 1.0),
+        PbrVertex::new([-1.0, y, -1.0], [0.0, 1.0, 0.0], [0.0, 1.0], 1.0),
+    ];
+    let indices = vec![0, 1, 3, 1, 2, 3];
+    let mut mesh = MeshData { vertices, indices };
+    mesh.compute_tangents();
+    mesh
+}
+
+/// Caps physical HDR backing buffer to `<= 1600x900` (~1.44M px) while preserving aspect ratio
+/// so integrated GPUs and HiDPI Windows/macOS laptops maintain locked 60 FPS with crisp FXAA 3.11!
+fn capped_backing_dimensions(width: u32, height: u32, dpr: f32) -> (u32, u32) {
+    let d = dpr.clamp(1.0, 1.15);
+    let mut pw = ((width as f32) * d).round().max(320.0);
+    let mut ph = ((height as f32) * d).round().max(180.0);
+    const MAX_PIXELS: f32 = 1_440_000.0; // 1600 x 900 crisp HD ceiling
+    let px = pw * ph;
+    if px > MAX_PIXELS {
+        let scale = (MAX_PIXELS / px).sqrt();
+        pw = (pw * scale).round().max(320.0);
+        ph = (ph * scale).round().max(180.0);
+    }
+    (pw as u32, ph as u32)
 }
 
 /// Unit road arm extending along `+Z` from `z = 0` to `z = 1` with width `[-1, +1]` in X.
@@ -391,19 +427,28 @@ impl DhakaHorizonApp {
             MaterialUniforms {
                 uv_scale_offset: [2.0, 2.0, 0.0, 0.0],
                 factors: [0.85, 1.0, 1.0, 0.0],
-                emissive_flags: [1.0, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 18.0], // Mode 18.0: Natural Multi-Biome Matte Terrain (Fields/Village/Beach/Jungle/Hills)!
             },
-            [92, 148, 66, 255], // Lush sunlit Dhaka park meadow green!
-            [236, 238, 0, 255],
+            [114, 158, 76, 255],
+            [240, 244, 0, 255],
         );
         let mat_urban_ground = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [3.0, 3.0, 0.0, 0.0],
-                factors: [0.80, 1.0, 1.0, 0.0],
-                emissive_flags: [1.0, 1.0, 1.0, 0.0],
+                factors: [0.65, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 18.0], // Mode 18.0: Dry Matte Dhaka Courtyard & Bazaar Paving (ZERO plastic glare!)
             },
-            [156, 148, 136, 255], // Warm dry matte Dhaka paved courtyard earth/concrete!
-            [230, 236, 2, 255],
+            [156, 148, 136, 255],
+            [236, 244, 0, 255],
+        );
+        let mat_ocean_sea = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [0.9, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 16.0], // Mode 16.0: Animated Shimmering Bay of Bengal Sea & White Surf Foam!
+            },
+            [28, 118, 146, 255],
+            [248, 22, 6, 255],
         );
         let mat_asphalt = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -505,8 +550,9 @@ impl DhakaHorizonApp {
             [236, 76, 48, 255],
         );
 
-        // 2. Allocate growable GPU-Instanced Batches for the infinite 49-chunk Dhaka cityscape
+        // 2. Allocate growable GPU-Instanced Batches for the infinite 49-chunk 8-biome Bangladesh open world
         let ground_m = renderer.upload_mesh(&build_unit_chunk_ground_mesh());
+        let sea_water_m = renderer.upload_mesh(&build_unit_sea_water_mesh());
         let road_art_m = renderer.upload_mesh(&build_unit_road_arm_mesh(1.0));
         let road_str_m = renderer.upload_mesh(&build_unit_road_arm_mesh(0.0));
         let road_hub_m = renderer.upload_mesh(&build_unit_road_hub_mesh());
@@ -546,8 +592,9 @@ impl DhakaHorizonApp {
         let mesh_veh_hatchback = renderer.upload_mesh(&build_grounded_box(0.86, 0.76, 1.97));
         let bird_m = renderer.upload_mesh(&build_monolith_box(0.55, 0.08, 0.24));
 
-        let park_ground_batch = renderer.add_instanced_batch(ground_m, mat_ground, 0.02, 0.94, 0.0, false, &[]);
-        let urban_ground_batch = renderer.add_instanced_batch(ground_m, mat_urban_ground, 0.02, 0.92, 0.0, false, &[]);
+        let park_ground_batch = renderer.add_instanced_batch(ground_m, mat_ground, 0.0, 0.96, 0.0, false, &[]);
+        let urban_ground_batch = renderer.add_instanced_batch(ground_m, mat_urban_ground, 0.0, 0.96, 0.0, false, &[]);
+        let sea_water_batch = renderer.add_instanced_batch(sea_water_m, mat_ocean_sea, 0.02, 0.09, 0.92, false, &[]);
         let road_arterial_batch = renderer.add_instanced_batch(road_art_m, mat_asphalt, 0.04, 0.80, 0.04, false, &[]);
         let road_street_batch = renderer.add_instanced_batch(road_str_m, mat_asphalt, 0.04, 0.82, 0.04, false, &[]);
         let road_hub_batch = renderer.add_instanced_batch(road_hub_m, mat_asphalt, 0.04, 0.80, 0.04, false, &[]);
@@ -828,6 +875,7 @@ impl DhakaHorizonApp {
             player_car_entity,
             mat_ground,
             mat_urban_ground,
+            _mat_ocean_sea: mat_ocean_sea,
             mat_asphalt,
             mat_footpath,
             mat_building,
@@ -926,6 +974,7 @@ impl DhakaHorizonApp {
             last_car_pos: car_pos,
             park_ground_batch,
             urban_ground_batch,
+            sea_water_batch,
             road_arterial_batch,
             road_street_batch,
             road_hub_batch,
@@ -962,6 +1011,7 @@ impl DhakaHorizonApp {
             veh_hatchback_batch,
             bird_batch,
             bird_instances: Vec::with_capacity(64),
+            signal_instances: Vec::with_capacity(16),
             parked_cng: (Vec::new(), 0),
             parked_rickshaw: (Vec::new(), 0),
             parked_bus: (Vec::new(), 0),
@@ -977,6 +1027,7 @@ impl DhakaHorizonApp {
             on_event,
         };
         app.rebuild_static_city_batches();
+        app.sync_visuals();
         app
     }
 
@@ -1020,8 +1071,9 @@ impl DhakaHorizonApp {
     /// partitioning Ring-0 shadow casters first so CSM shadows only rasterize nearby structures!
     fn rebuild_static_city_batches(&mut self) {
         let n_chunks = self.chunk_streamer.loaded_chunks.len();
-        let mut park_ground_insts = Vec::with_capacity(n_chunks / 2 + 4);
-        let mut urban_ground_insts = Vec::with_capacity(n_chunks);
+        let mut park_ground_insts = Vec::with_capacity(n_chunks);
+        let mut urban_ground_insts = Vec::with_capacity(n_chunks / 2 + 4);
+        let mut sea_water_insts = Vec::with_capacity(24);
         let mut arterial_insts = Vec::with_capacity(n_chunks * 2);
         let mut street_insts = Vec::with_capacity(n_chunks * 2);
         let mut hub_insts = Vec::with_capacity(n_chunks);
@@ -1040,31 +1092,89 @@ impl DhakaHorizonApp {
                 DhakaDistrict::RoadsideParkField => {
                     park_ground_insts.push(InstanceRaw::from_matrix(
                         Mat4::from_translation(c),
-                        [0.86, 1.06, 0.72, 0.0], // Sunlit vibrant Dhaka park meadow green!
+                        [0.84, 1.04, 0.68, 0.0], // Sunlit green agricultural & sports meadow!
                     ));
                 }
                 DhakaDistrict::ResidentialLane => {
                     park_ground_insts.push(InstanceRaw::from_matrix(
                         Mat4::from_translation(c),
-                        [0.72, 0.86, 0.64, 0.0], // Shaded leafy Dhanmondi garden turf!
+                        [0.72, 0.88, 0.62, 0.0], // Leafy Garden Suburb lawn
+                    ));
+                }
+                DhakaDistrict::RuralVillage => {
+                    park_ground_insts.push(InstanceRaw::from_matrix(
+                        Mat4::from_translation(c),
+                        [0.88, 0.92, 0.66, 0.0], // Sunlit Bangladesh village turf & warm courtyard earth!
+                    ));
+                }
+                DhakaDistrict::CoastalSea => {
+                    park_ground_insts.push(InstanceRaw::from_matrix(
+                        Mat4::from_translation(c),
+                        [1.12, 0.98, 0.74, 0.0], // Warm golden Cox's Bazar coastal beach sand!
+                    ));
+                }
+                DhakaDistrict::MountainHills => {
+                    park_ground_insts.push(InstanceRaw::from_matrix(
+                        Mat4::from_translation(c),
+                        [0.68, 0.86, 0.58, 0.0], // Lush Sylhet highland hillside emerald grass!
+                    ));
+                }
+                DhakaDistrict::TropicalJungle => {
+                    park_ground_insts.push(InstanceRaw::from_matrix(
+                        Mat4::from_translation(c),
+                        [0.52, 0.74, 0.44, 0.0], // Deep shaded tropical rainforest floor!
                     ));
                 }
                 DhakaDistrict::OldTownBazaar => {
                     urban_ground_insts.push(InstanceRaw::from_matrix(
                         Mat4::from_translation(c),
-                        [0.88, 0.82, 0.76, 0.0], // Warm brick-dust Dhaka bazaar courtyard!
+                        [0.86, 0.78, 0.70, 0.0], // Matte dry brick-dust Old Dhaka bazaar courtyard!
                     ));
                 }
                 DhakaDistrict::CommercialHub => {
                     urban_ground_insts.push(InstanceRaw::from_matrix(
                         Mat4::from_translation(c),
-                        [0.82, 0.82, 0.80, 0.0], // Clean paved Gulshan urban plaza!
+                        [0.80, 0.79, 0.76, 0.0], // Clean matte dry Gulshan paved urban plaza!
                     ));
                 }
             }
 
             let road = self.road_graph.get_or_generate(coord);
-            let vis = build_chunk_road_visuals(road);
+
+            // Place Animated Shimmering Bay of Bengal Sea Water & White Surf Foam on CoastalSea beaches!
+            if district == DhakaDistrict::CoastalSea {
+                let shore_z = c.z - (road.hub_half_extent + 6.5);
+                let sea_depth = (CHUNK_SIZE_M * 0.5 - (road.hub_half_extent + 6.5)).max(12.0);
+                if let Some(south_arm) = road.arm(spielcade_world::CardinalDir::South) {
+                    // Flank any coastal South connector road cleanly with dry golden beach verges & turquoise surf!
+                    let cw = south_arm.asphalt_half_width + south_arm.sidewalk_width + 4.0;
+                    let side_w = ((CHUNK_SIZE_M * 0.5) - cw).max(4.0);
+                    let half_w = side_w * 0.5;
+                    for sign in [-1.0_f32, 1.0_f32] {
+                        let wx = c.x + sign * (cw + half_w);
+                        sea_water_insts.push(InstanceRaw::from_matrix(
+                            Mat4::from_scale_rotation_translation(
+                                Vec3::new(half_w, 1.0, sea_depth),
+                                Quat::IDENTITY,
+                                Vec3::new(wx, 0.0, shore_z),
+                            ),
+                            [1.0, 1.0, 1.0, 0.0],
+                        ));
+                    }
+                } else {
+                    // Uninterrupted 128m-wide golden shoreline with shimmering turquoise Bay Sea waves!
+                    sea_water_insts.push(InstanceRaw::from_matrix(
+                        Mat4::from_scale_rotation_translation(
+                            Vec3::new(CHUNK_SIZE_M * 0.5, 1.0, sea_depth),
+                            Quat::IDENTITY,
+                            Vec3::new(c.x, 0.0, shore_z),
+                        ),
+                        [1.0, 1.0, 1.0, 0.0],
+                    ));
+                }
+            }
+
+            let vis = build_chunk_road_visuals_for_biome(road, district);
             for d in vis.arterial_arms {
                 arterial_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
             }
@@ -1083,6 +1193,7 @@ impl DhakaHorizonApp {
         }
         self.renderer.update_instanced_batch(self.park_ground_batch, &park_ground_insts);
         self.renderer.update_instanced_batch(self.urban_ground_batch, &urban_ground_insts);
+        self.renderer.update_instanced_batch(self.sea_water_batch, &sea_water_insts);
         self.renderer.update_instanced_batch(self.road_arterial_batch, &arterial_insts);
         self.renderer.update_instanced_batch(self.road_street_batch, &street_insts);
         self.renderer.update_instanced_batch(self.road_hub_batch, &hub_insts);
@@ -1575,7 +1686,7 @@ impl DhakaHorizonApp {
             self.rebuild_static_city_batches();
         }
 
-        // Active rear GT wing (Airbrake on hard braking, low-drag DRS on Nitro Overdrive)
+        // Active rear GT wing & visual steering damping (pure state; GPU uploads run ONCE per frame in `sync_visuals`)
         let speed_ms = self.player_rig.telemetry.speed_ms;
         let target_wing_pitch = if self.player_rig.telemetry.is_braking && speed_ms > 14.0 {
             0.44_f32
@@ -1585,199 +1696,19 @@ impl DhakaHorizonApp {
             ((speed_ms / 85.0) * 0.10).clamp(0.0, 0.10)
         };
         self.wing_pitch_rad += (target_wing_pitch - self.wing_pitch_rad) * (dt * 11.0).min(1.0);
-
-        let body_m = Mat4::from_rotation_translation(car_rot, car_pos);
-        self.renderer.update_object_transform(self.player_car_obj, body_m);
-        self.renderer.update_object_transform(self.player_car_carbon_obj, body_m);
-        self.renderer.update_object_transform(
-            self.player_car_wing_obj,
-            body_m * Mat4::from_rotation_translation(
-                Quat::from_rotation_x(self.wing_pitch_rad),
-                Vec3::new(0.0, 1.07, -1.96),
-            ),
-        );
-        self.renderer.update_object_transform(self.player_car_head_obj, body_m);
-        self.renderer.update_object_transform(self.player_car_tail_obj, body_m);
-        // Diegetic Headlights & Taillights extinguish cleanly when Ignition (`I`) is cut OFF!
-        let head_color = if self.car_engine_running {
-            [1.0, 0.96, 0.88, 2.8]
-        } else {
-            [0.32, 0.35, 0.40, 0.12]
-        };
-        self.renderer.update_object_appearance(self.player_car_head_obj, head_color, 0.05, 0.12, 0.0);
-        let tail_color = if !self.car_engine_running {
-            [0.26, 0.04, 0.06, 0.15]
-        } else if wants_boost {
-            [0.18, 0.96, 1.0, 4.6]
-        } else if self.player_rig.telemetry.is_braking {
-            [1.0, 0.06, 0.14, 5.0]
-        } else {
-            [1.0, 0.10, 0.18, 3.2]
-        };
-        self.renderer.update_object_appearance(self.player_car_tail_obj, tail_color, 0.08, 0.14, 0.0);
-
-        // Articulated RHD Supercar Cockpit, Steering Wheel & Seated Driver Hands turning live with steer_rad!
         let target_wheel_steer = if is_driving_input { self.player_rig.telemetry.steer_visual } else { 0.0 };
         self.wheel_visual_steer_rad += (target_wheel_steer - self.wheel_visual_steer_rad) * (dt * 12.0).min(1.0);
-        let steer_hub_m = body_m
-            * Mat4::from_rotation_translation(
-                Quat::from_rotation_x(18.0_f32.to_radians())
-                    * Quat::from_rotation_z(-self.wheel_visual_steer_rad * 2.4),
-                Vec3::new(-0.35, 0.685, 0.24),
-            );
-        self.renderer.update_object_transform(self.player_cockpit_obj, body_m);
-        self.renderer.update_object_transform(self.player_wheel_obj, steer_hub_m);
-        self.renderer.update_object_transform(self.player_driver_obj, body_m);
-        self.renderer.update_object_transform(self.player_hands_obj, steer_hub_m);
-        // Show seated driver & steering hands ONLY while inside the car (and hide head in 1st-person COCKPIT cam!)
-        let seated_in_car = self.world.player.mode.is_in_vehicle();
-        let in_cockpit_cam = self.camera_rig.is_cockpit_view(seated_in_car);
-        self.renderer.set_object_visible(self.player_driver_obj, seated_in_car && !in_cockpit_cam);
-        self.renderer.set_object_visible(self.player_hands_obj, seated_in_car);
-        // Show articulated 5-Part Blender 5.3 Dhaka Protagonist outside the car (hierarchical walk/sprint/jump FK!)
-        let show_on_foot = !seated_in_car;
-        for obj in [
-            self.player_torso_obj,
-            self.player_arm_l_obj,
-            self.player_arm_r_obj,
-            self.player_leg_l_obj,
-            self.player_leg_r_obj,
-        ] {
-            self.renderer.set_object_visible(obj, show_on_foot);
-        }
-        if show_on_foot {
-            const HIP_Y: f32 = 0.88;
-            const HIP_X: f32 = 0.108;
-            const SHOULDER_DY: f32 = 1.365 - HIP_Y;
-            const SHOULDER_X: f32 = 0.208;
-            const SHOULDER_Z: f32 = -0.012;
 
-            let move_ratio = (self.on_foot_speed_ms / 6.75).clamp(0.0, 1.0);
-            let walk_amp = (self.on_foot_speed_ms / 3.35).clamp(0.0, 1.0) * 0.50 + move_ratio * 0.34;
-            let stride = self.on_foot_walk_phase.sin() * walk_amp * (1.0 - self.on_foot_air_blend);
-            let idle_breath = (self.world.elapsed_sec * 2.1).sin() * 0.008 * (1.0 - move_ratio);
-            let stride_bob = (self.on_foot_walk_phase.sin().abs() * 0.042 * (self.on_foot_speed_ms / 4.5).clamp(0.0, 1.0))
-                * (1.0 - self.on_foot_air_blend);
-
-            let root_pos = Vec3::new(self.on_foot_pos.x, self.on_foot_visual_y, self.on_foot_pos.z);
-            let root_m = Mat4::from_rotation_translation(Quat::from_rotation_y(self.on_foot_yaw), root_pos);
-
-            let (torso_m, leg_l_m, leg_r_m, arm_l_m, arm_r_m) = if self.world.player.mode.is_sitting() {
-                // Relaxed seated posture resting cleanly on wooden Dhaka Park Bench slats!
-                let calm_breath = (self.world.elapsed_sec * 1.45).sin() * 0.008;
-                let seat_hip_y = 0.56;
-                let torso = root_m
-                    * Mat4::from_rotation_translation(
-                        Quat::from_rotation_x(-0.14),
-                        Vec3::new(0.0, seat_hip_y + calm_breath, 0.04),
-                    );
-                let leg_l = root_m
-                    * Mat4::from_rotation_translation(
-                        Quat::from_rotation_x(-1.30),
-                        Vec3::new(HIP_X + 0.02, seat_hip_y - 0.02, 0.08),
-                    );
-                let leg_r = root_m
-                    * Mat4::from_rotation_translation(
-                        Quat::from_rotation_x(-1.24),
-                        Vec3::new(-HIP_X - 0.02, seat_hip_y - 0.02, 0.08),
-                    );
-                let arm_l = torso
-                    * Mat4::from_rotation_translation(
-                        Quat::from_rotation_x(-0.54) * Quat::from_rotation_z(0.08),
-                        Vec3::new(SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
-                    );
-                let arm_r = torso
-                    * Mat4::from_rotation_translation(
-                        Quat::from_rotation_x(-0.50) * Quat::from_rotation_z(-0.08),
-                        Vec3::new(-SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
-                    );
-                (torso, leg_l, leg_r, arm_l, arm_r)
-            } else {
-                // Athletic forward sprint lean (+X rot tilts +Y torso toward +Z forward!) + natural shoulder counter-twist
-                let lean_x = move_ratio * 0.19 + self.on_foot_air_blend * 0.10;
-                let twist_y = -stride * 0.14;
-                let torso = root_m
-                    * Mat4::from_rotation_translation(
-                        Quat::from_rotation_y(twist_y) * Quat::from_rotation_x(lean_x),
-                        Vec3::new(0.0, HIP_Y + stride_bob + idle_breath, 0.0),
-                    );
-
-                // Opposite-phase arm & leg swings (`-X` rot swings downward `-Y` limb toward `+Z` forward!)
-                let leg_l_pitch = -stride * (1.0 - self.on_foot_air_blend) + (-0.36) * self.on_foot_air_blend;
-                let leg_r_pitch = stride * (1.0 - self.on_foot_air_blend) + 0.24 * self.on_foot_air_blend;
-                let arm_l_pitch = stride * 0.84 * (1.0 - self.on_foot_air_blend) + (-0.42) * self.on_foot_air_blend;
-                let arm_r_pitch = -stride * 0.84 * (1.0 - self.on_foot_air_blend) + (-0.28) * self.on_foot_air_blend;
-                let arm_idle_roll = 0.045 + idle_breath * 1.4 + self.on_foot_air_blend * 0.14;
-
-                let leg_l = root_m
-                    * Mat4::from_rotation_translation(
-                        Quat::from_rotation_x(leg_l_pitch),
-                        Vec3::new(HIP_X, HIP_Y + stride_bob * 0.45, 0.0),
-                    );
-                let leg_r = root_m
-                    * Mat4::from_rotation_translation(
-                        Quat::from_rotation_x(leg_r_pitch),
-                        Vec3::new(-HIP_X, HIP_Y + stride_bob * 0.45, 0.0),
-                    );
-                // Mount both arms hierarchically on `torso` so they stay locked in the bomber shoulder sockets!
-                let arm_l = torso
-                    * Mat4::from_rotation_translation(
-                        Quat::from_rotation_x(arm_l_pitch) * Quat::from_rotation_z(arm_idle_roll),
-                        Vec3::new(SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
-                    );
-                let arm_r = torso
-                    * Mat4::from_rotation_translation(
-                        Quat::from_rotation_x(arm_r_pitch) * Quat::from_rotation_z(-arm_idle_roll),
-                        Vec3::new(-SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
-                    );
-                (torso, leg_l, leg_r, arm_l, arm_r)
-            };
-
-            self.renderer.update_object_transform(self.player_torso_obj, torso_m);
-            self.renderer.update_object_transform(self.player_arm_l_obj, arm_l_m);
-            self.renderer.update_object_transform(self.player_arm_r_obj, arm_r_m);
-            self.renderer.update_object_transform(self.player_leg_l_obj, leg_l_m);
-            self.renderer.update_object_transform(self.player_leg_r_obj, leg_r_m);
-        }
-        self.renderer.update_object_transform(self.player_car_glass_obj, body_m);
-
-        // Animate all 4 real forged alloy wheels in 2 GPU-instanced draw calls (120 Hz Rapier3D suspension!)
-        let mut tire_insts = [InstanceRaw::from_matrix(Mat4::IDENTITY, [0.09, 0.095, 0.105, 0.0]); 4];
-        let mut rim_insts = [InstanceRaw::from_matrix(Mat4::IDENTITY, [0.82, 0.84, 0.88, 0.0]); 4];
-        for (i, w) in self.player_rig.wheels.iter().enumerate() {
-            let steer_q = Quat::from_rotation_y(w.steer_rad);
-            let spin_q = if w.local_offset.x < 0.0 {
-                Quat::from_rotation_y(std::f32::consts::PI) * Quat::from_rotation_x(-w.spin_rad)
-            } else {
-                Quat::from_rotation_x(w.spin_rad)
-            };
-            let wm = body_m * Mat4::from_rotation_translation(steer_q * spin_q, w.local_offset);
-            tire_insts[i] = InstanceRaw::from_matrix(wm, [0.09, 0.095, 0.105, 0.0]);
-            rim_insts[i] = InstanceRaw::from_matrix(wm, [0.82, 0.84, 0.88, 0.0]);
-        }
-        self.renderer.update_instanced_batch(self.player_tire_batch, &tire_insts);
-        self.renderer.update_instanced_batch(self.player_rim_batch, &rim_insts);
-
-        let fwd = (car_rot * Vec3::Z).normalize_or_zero();
-        self.renderer.set_car_shadow(car_pos, fwd.x.atan2(fwd.z));
-
-        // Step 48 live rule-obeying autonomous Dhaka traffic vehicles (IDM car-following + 2/3/4-way signals!)
+        // Step live rule-obeying autonomous Dhaka traffic vehicles (IDM car-following + 2/3/4-way signals!)
         self.traffic
             .tick(dt, &self.world, &mut self.road_graph, car_pos, active_focus_pos);
         if let Some((push_n, pen, _kind)) = self.traffic.check_player_bump(car_pos, 1.55) {
             self.player_rig
                 .apply_impulse(&mut self.physics, push_n * (3400.0 + pen * 1600.0));
         }
-        self.upload_live_traffic_batches(active_focus_pos);
-
-        // Update GPU-instanced sky birds from `hecs` ECS
-        self.bird_instances.clear();
-        for (_e, (xf, mesh, _bird)) in self.world.ecs.query::<(&Transform, &InstancedMeshRef, &BirdComp)>().iter() {
-            self.bird_instances.push(InstanceRaw::from_matrix(xf.matrix(), mesh.tint_emissive));
-        }
-        self.renderer.update_instanced_batch(self.bird_batch, &self.bird_instances);
 
         // Dual-Mode Cinema Camera Rig (Driving Chase/Wide/Hood/Cockpit/Drone <-> On-Foot Orbit + Rapier3D Wall Pull-In!)
+        let seated_in_car = self.world.player.mode.is_in_vehicle();
         let (pointer_dx, pointer_dy) = self.input.consume_pointer_delta();
         let orbit_key_delta = (if self.input.is_down(InputState::KEY_ORBIT_RIGHT) { 1.0 } else { 0.0 })
             - (if self.input.is_down(InputState::KEY_ORBIT_LEFT) { 1.0 } else { 0.0 });
@@ -1815,6 +1746,206 @@ impl DhakaHorizonApp {
         self.camera.set_look_at(final_eye, final_target, final_up);
     }
 
+    /// Uploads all dynamic GPU transforms & instanced batches ONCE per rendered frame (60 FPS Recovery:
+    /// eliminates redundant per-substep WebGPU buffer writes & syncs live Red/Yellow/Green signal lights!).
+    fn sync_visuals(&mut self) {
+        let (car_pos, car_rot) = self.player_rig.current_pose(&self.physics);
+        let seated_in_car = self.world.player.mode.is_in_vehicle();
+        let active_focus_pos = if seated_in_car { car_pos } else { self.on_foot_pos };
+        let wants_boost = seated_in_car && self.car_engine_running && self.player_rig.telemetry.is_boosting;
+
+        let body_m = Mat4::from_rotation_translation(car_rot, car_pos);
+        self.renderer.update_object_transform(self.player_car_obj, body_m);
+        self.renderer.update_object_transform(self.player_car_carbon_obj, body_m);
+        self.renderer.update_object_transform(
+            self.player_car_wing_obj,
+            body_m * Mat4::from_rotation_translation(
+                Quat::from_rotation_x(self.wing_pitch_rad),
+                Vec3::new(0.0, 1.07, -1.96),
+            ),
+        );
+        self.renderer.update_object_transform(self.player_car_head_obj, body_m);
+        self.renderer.update_object_transform(self.player_car_tail_obj, body_m);
+        let head_color = if self.car_engine_running {
+            [1.0, 0.96, 0.88, 2.8]
+        } else {
+            [0.32, 0.35, 0.40, 0.12]
+        };
+        self.renderer.update_object_appearance(self.player_car_head_obj, head_color, 0.05, 0.12, 0.0);
+        let tail_color = if !self.car_engine_running {
+            [0.26, 0.04, 0.06, 0.15]
+        } else if wants_boost {
+            [0.18, 0.96, 1.0, 4.6]
+        } else if self.player_rig.telemetry.is_braking {
+            [1.0, 0.06, 0.14, 5.0]
+        } else {
+            [1.0, 0.10, 0.18, 3.2]
+        };
+        self.renderer.update_object_appearance(self.player_car_tail_obj, tail_color, 0.08, 0.14, 0.0);
+
+        let steer_hub_m = body_m
+            * Mat4::from_rotation_translation(
+                Quat::from_rotation_x(18.0_f32.to_radians())
+                    * Quat::from_rotation_z(-self.wheel_visual_steer_rad * 2.4),
+                Vec3::new(-0.35, 0.685, 0.24),
+            );
+        self.renderer.update_object_transform(self.player_cockpit_obj, body_m);
+        self.renderer.update_object_transform(self.player_wheel_obj, steer_hub_m);
+        self.renderer.update_object_transform(self.player_driver_obj, body_m);
+        self.renderer.update_object_transform(self.player_hands_obj, steer_hub_m);
+        let in_cockpit_cam = self.camera_rig.is_cockpit_view(seated_in_car);
+        self.renderer.set_object_visible(self.player_driver_obj, seated_in_car && !in_cockpit_cam);
+        self.renderer.set_object_visible(self.player_hands_obj, seated_in_car);
+
+        let show_on_foot = !seated_in_car;
+        for obj in [
+            self.player_torso_obj,
+            self.player_arm_l_obj,
+            self.player_arm_r_obj,
+            self.player_leg_l_obj,
+            self.player_leg_r_obj,
+        ] {
+            self.renderer.set_object_visible(obj, show_on_foot);
+        }
+        if show_on_foot {
+            const HIP_Y: f32 = 0.88;
+            const HIP_X: f32 = 0.108;
+            const SHOULDER_DY: f32 = 1.365 - HIP_Y;
+            const SHOULDER_X: f32 = 0.208;
+            const SHOULDER_Z: f32 = -0.012;
+
+            let move_ratio = (self.on_foot_speed_ms / 6.75).clamp(0.0, 1.0);
+            let walk_amp = (self.on_foot_speed_ms / 3.35).clamp(0.0, 1.0) * 0.50 + move_ratio * 0.34;
+            let stride = self.on_foot_walk_phase.sin() * walk_amp * (1.0 - self.on_foot_air_blend);
+            let idle_breath = (self.world.elapsed_sec * 2.1).sin() * 0.008 * (1.0 - move_ratio);
+            let stride_bob = (self.on_foot_walk_phase.sin().abs() * 0.042 * (self.on_foot_speed_ms / 4.5).clamp(0.0, 1.0))
+                * (1.0 - self.on_foot_air_blend);
+
+            let root_pos = Vec3::new(self.on_foot_pos.x, self.on_foot_visual_y, self.on_foot_pos.z);
+            let root_m = Mat4::from_rotation_translation(Quat::from_rotation_y(self.on_foot_yaw), root_pos);
+
+            let (torso_m, leg_l_m, leg_r_m, arm_l_m, arm_r_m) = if self.world.player.mode.is_sitting() {
+                let calm_breath = (self.world.elapsed_sec * 1.45).sin() * 0.008;
+                let seat_hip_y = 0.56;
+                let torso = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(-0.14),
+                        Vec3::new(0.0, seat_hip_y + calm_breath, 0.04),
+                    );
+                let leg_l = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(-1.30),
+                        Vec3::new(HIP_X + 0.02, seat_hip_y - 0.02, 0.08),
+                    );
+                let leg_r = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(-1.24),
+                        Vec3::new(-HIP_X - 0.02, seat_hip_y - 0.02, 0.08),
+                    );
+                let arm_l = torso
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(-0.54) * Quat::from_rotation_z(0.08),
+                        Vec3::new(SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
+                    );
+                let arm_r = torso
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(-0.50) * Quat::from_rotation_z(-0.08),
+                        Vec3::new(-SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
+                    );
+                (torso, leg_l, leg_r, arm_l, arm_r)
+            } else {
+                let lean_x = move_ratio * 0.19 + self.on_foot_air_blend * 0.10;
+                let twist_y = -stride * 0.14;
+                let torso = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_y(twist_y) * Quat::from_rotation_x(lean_x),
+                        Vec3::new(0.0, HIP_Y + stride_bob + idle_breath, 0.0),
+                    );
+
+                let leg_l_pitch = -stride * (1.0 - self.on_foot_air_blend) + (-0.36) * self.on_foot_air_blend;
+                let leg_r_pitch = stride * (1.0 - self.on_foot_air_blend) + 0.24 * self.on_foot_air_blend;
+                let arm_l_pitch = stride * 0.84 * (1.0 - self.on_foot_air_blend) + (-0.42) * self.on_foot_air_blend;
+                let arm_r_pitch = -stride * 0.84 * (1.0 - self.on_foot_air_blend) + (-0.28) * self.on_foot_air_blend;
+                let arm_idle_roll = 0.045 + idle_breath * 1.4 + self.on_foot_air_blend * 0.14;
+
+                let leg_l = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(leg_l_pitch),
+                        Vec3::new(HIP_X, HIP_Y + stride_bob * 0.45, 0.0),
+                    );
+                let leg_r = root_m
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(leg_r_pitch),
+                        Vec3::new(-HIP_X, HIP_Y + stride_bob * 0.45, 0.0),
+                    );
+                let arm_l = torso
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(arm_l_pitch) * Quat::from_rotation_z(arm_idle_roll),
+                        Vec3::new(SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
+                    );
+                let arm_r = torso
+                    * Mat4::from_rotation_translation(
+                        Quat::from_rotation_x(arm_r_pitch) * Quat::from_rotation_z(-arm_idle_roll),
+                        Vec3::new(-SHOULDER_X, SHOULDER_DY, SHOULDER_Z),
+                    );
+                (torso, leg_l, leg_r, arm_l, arm_r)
+            };
+
+            self.renderer.update_object_transform(self.player_torso_obj, torso_m);
+            self.renderer.update_object_transform(self.player_arm_l_obj, arm_l_m);
+            self.renderer.update_object_transform(self.player_arm_r_obj, arm_r_m);
+            self.renderer.update_object_transform(self.player_leg_l_obj, leg_l_m);
+            self.renderer.update_object_transform(self.player_leg_r_obj, leg_r_m);
+        }
+        self.renderer.update_object_transform(self.player_car_glass_obj, body_m);
+
+        let mut tire_insts = [InstanceRaw::from_matrix(Mat4::IDENTITY, [0.09, 0.095, 0.105, 0.0]); 4];
+        let mut rim_insts = [InstanceRaw::from_matrix(Mat4::IDENTITY, [0.82, 0.84, 0.88, 0.0]); 4];
+        for (i, w) in self.player_rig.wheels.iter().enumerate() {
+            let steer_q = Quat::from_rotation_y(w.steer_rad);
+            let spin_q = if w.local_offset.x < 0.0 {
+                Quat::from_rotation_y(std::f32::consts::PI) * Quat::from_rotation_x(-w.spin_rad)
+            } else {
+                Quat::from_rotation_x(w.spin_rad)
+            };
+            let wm = body_m * Mat4::from_rotation_translation(steer_q * spin_q, w.local_offset);
+            tire_insts[i] = InstanceRaw::from_matrix(wm, [0.09, 0.095, 0.105, 0.0]);
+            rim_insts[i] = InstanceRaw::from_matrix(wm, [0.82, 0.84, 0.88, 0.0]);
+        }
+        self.renderer.update_instanced_batch(self.player_tire_batch, &tire_insts);
+        self.renderer.update_instanced_batch(self.player_rim_batch, &rim_insts);
+
+        let fwd = (car_rot * Vec3::Z).normalize_or_zero();
+        self.renderer.set_car_shadow(car_pos, fwd.x.atan2(fwd.z));
+
+        // Upload live traffic, circling sky birds, and live Red/Yellow/Green Traffic Signal states ONCE per frame!
+        self.upload_live_traffic_batches(active_focus_pos);
+
+        self.bird_instances.clear();
+        for (_e, (xf, mesh, _bird)) in self.world.ecs.query::<(&Transform, &InstancedMeshRef, &BirdComp)>().iter() {
+            self.bird_instances.push(InstanceRaw::from_matrix(xf.matrix(), mesh.tint_emissive));
+        }
+        self.renderer.update_instanced_batch(self.bird_batch, &self.bird_instances);
+
+        // Live Phase-Synced Traffic Signal Lights (`1.0` = Red, `2.0` = Yellow, `3.0` = Green — ONLY active bulb glows!)
+        self.signal_instances.clear();
+        for (_e, (xf, sig)) in self.world.ecs.query::<(&Transform, &TrafficSignalComp)>().iter() {
+            let sig_code = match sig.phase {
+                SignalPhase::NorthSouthGreen => 3.0_f32,
+                SignalPhase::NorthSouthYellow => 2.0_f32,
+                SignalPhase::EastWestGreen | SignalPhase::EastWestYellow => 1.0_f32,
+            };
+            self.signal_instances
+                .push(InstanceRaw::from_matrix(xf.matrix(), [1.0, 1.0, 1.0, sig_code]));
+        }
+        let sig_shad = self.signal_instances.len() as u32;
+        self.renderer.update_instanced_batch_with_shadow_count(
+            self.signal_pole_batch,
+            &self.signal_instances,
+            sig_shad,
+        );
+    }
+
     fn frame(&mut self, ts_ms: f64) {
         if self.destroyed {
             return;
@@ -1831,6 +1962,7 @@ impl DhakaHorizonApp {
                 let dt = self.pacer.fixed_dt;
                 self.tick(dt);
             }
+            self.sync_visuals();
         }
 
         let (car_pos, car_rot) = self.player_rig.current_pose(&self.physics);
@@ -1843,37 +1975,43 @@ impl DhakaHorizonApp {
         let tail_pos = car_pos - car_fwd * 2.65 + car_up * 0.85;
         let night_fac = self.world.clock.night_lights_factor();
         let night_boost = 0.55 + night_fac * 1.35;
-        let mut dynamic_lights = Vec::with_capacity(10);
-        // Only cast car headlight spotlights & taillight pool when ignition (`I`) is ON!
+        let mut dynamic_lights = Vec::with_capacity(8);
+
+        // 60 FPS Recovery: Cull invisible daytime headlight cones & streetlamps during bright sunlit hours!
+        // Saves ~10 MILLION per-pixel dynamic light evaluations per frame in daylight while keeping dusk/night dramatic!
         if self.car_engine_running {
-            dynamic_lights.push(DynamicLight::spot(
-                head_l,
-                (spot_dir - car_right * 0.04).normalize(),
-                [0.95, 0.97, 1.05],
-                125.0 * night_boost,
-                72.0,
-                0.22,
-                0.56,
-            ));
-            dynamic_lights.push(DynamicLight::spot(
-                head_r,
-                (spot_dir + car_right * 0.04).normalize(),
-                [0.95, 0.97, 1.05],
-                125.0 * night_boost,
-                72.0,
-                0.22,
-                0.56,
-            ));
-            dynamic_lights.push(DynamicLight::point(
-                tail_pos,
-                if self.player_rig.telemetry.is_boosting {
-                    [0.14, 0.96, 1.0]
-                } else {
-                    [1.0, 0.10, 0.18]
-                },
-                if self.player_rig.telemetry.is_braking { 64.0 } else { 28.0 },
-                22.0,
-            ));
+            if night_fac > 0.12 {
+                dynamic_lights.push(DynamicLight::spot(
+                    head_l,
+                    (spot_dir - car_right * 0.04).normalize(),
+                    [0.95, 0.97, 1.05],
+                    125.0 * night_boost,
+                    72.0,
+                    0.22,
+                    0.56,
+                ));
+                dynamic_lights.push(DynamicLight::spot(
+                    head_r,
+                    (spot_dir + car_right * 0.04).normalize(),
+                    [0.95, 0.97, 1.05],
+                    125.0 * night_boost,
+                    72.0,
+                    0.22,
+                    0.56,
+                ));
+            }
+            if night_fac > 0.10 || self.player_rig.telemetry.is_braking || self.player_rig.telemetry.is_boosting {
+                dynamic_lights.push(DynamicLight::point(
+                    tail_pos,
+                    if self.player_rig.telemetry.is_boosting {
+                        [0.14, 0.96, 1.0]
+                    } else {
+                        [1.0, 0.10, 0.18]
+                    },
+                    if self.player_rig.telemetry.is_braking { 64.0 } else { 28.0 },
+                    22.0,
+                ));
+            }
         }
 
         let light_focus = if self.world.player.mode.is_in_vehicle() {
@@ -1881,25 +2019,26 @@ impl DhakaHorizonApp {
         } else {
             self.on_foot_pos
         };
-        // Stream nearest Ring-0 Dhaka Boulevard LED streetlamps, Pan-stall bulbs & Clock Tower lights
-        // (capped at 10 active Forward+ lights total for locked 60 FPS on integrated GPUs!)
-        let lamp_scale = 0.28 + night_fac * 1.15;
-        let max_lamps = 10usize.saturating_sub(dynamic_lights.len());
-        let mut nearby: Vec<(f32, Vec3, [f32; 3], f32, f32)> = self
-            .ring0_street_lights
-            .iter()
-            .filter_map(|&(pos, col, intensity, range)| {
-                let d2 = pos.distance_squared(light_focus);
-                if d2 < 95.0 * 95.0 {
-                    Some((d2, pos, col, intensity * lamp_scale, range))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        nearby.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for &(_, pos, col, intensity, range) in nearby.iter().take(max_lamps) {
-            dynamic_lights.push(DynamicLight::point(pos, col, intensity, range));
+        // Stream nearest Ring-0 Dhaka LED streetlamps ONLY at dusk/night (`night_fac > 0.12`, capped at 8 total lights!)
+        if night_fac > 0.12 {
+            let lamp_scale = (night_fac - 0.10).clamp(0.0, 1.0) * 1.35;
+            let max_lamps = 8usize.saturating_sub(dynamic_lights.len());
+            let mut nearby: Vec<(f32, Vec3, [f32; 3], f32, f32)> = self
+                .ring0_street_lights
+                .iter()
+                .filter_map(|&(pos, col, intensity, range)| {
+                    let d2 = pos.distance_squared(light_focus);
+                    if d2 < 88.0 * 88.0 {
+                        Some((d2, pos, col, intensity * lamp_scale, range))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            nearby.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for &(_, pos, col, intensity, range) in nearby.iter().take(max_lamps) {
+                dynamic_lights.push(DynamicLight::point(pos, col, intensity, range));
+            }
         }
         self.renderer.set_dynamic_lights(&dynamic_lights);
         self.renderer.render(&self.camera, self.world.elapsed_sec, [0.0, 0.90, 1.0], light_focus + Vec3::Y * 4.0);
@@ -2174,6 +2313,7 @@ impl DhakaHorizonApp {
         self.paused = false;
         self.last_ts_ms = now_ms();
         self.rebuild_static_city_batches();
+        self.sync_visuals();
     }
 }
 
@@ -2185,12 +2325,10 @@ pub async fn spielcade_init(
 ) -> Result<JsValue, JsValue> {
     let width = js_sys::Reflect::get(&config, &"width".into()).ok().and_then(|v| v.as_f64()).unwrap_or(1280.0) as u32;
     let height = js_sys::Reflect::get(&config, &"height".into()).ok().and_then(|v| v.as_f64()).unwrap_or(720.0) as u32;
-    // Cap backing DPR to 1.25 so HiDPI laptops maintain locked 60 FPS with crisp FXAA 3.11!
-    let dpr = js_sys::Reflect::get(&config, &"dpr".into()).ok().and_then(|v| v.as_f64()).unwrap_or(1.0).clamp(1.0, 1.25);
+    let dpr = js_sys::Reflect::get(&config, &"dpr".into()).ok().and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
     let seed = js_sys::Reflect::get(&config, &"runSeed".into()).ok().and_then(|v| v.as_f64()).unwrap_or(2026.0) as u64;
 
-    let phys_w = ((width as f64) * dpr).round().max(320.0) as u32;
-    let phys_h = ((height as f64) * dpr).round().max(180.0) as u32;
+    let (phys_w, phys_h) = capped_backing_dimensions(width, height, dpr);
 
     let renderer = if let Some(offscreen) = canvas.dyn_ref::<web_sys::OffscreenCanvas>() {
         offscreen.set_width(phys_w);
@@ -2285,9 +2423,7 @@ pub fn spielcade_resize(width: u32, height: u32, dpr: f32) {
     ACTIVE_SANDBOX.with(|slot| {
         if let Some(app_rc) = slot.borrow().as_ref() {
             let mut app = app_rc.borrow_mut();
-            let d = dpr.clamp(1.0, 1.25);
-            let pw = ((width as f32) * d).round().max(320.0) as u32;
-            let ph = ((height as f32) * d).round().max(180.0) as u32;
+            let (pw, ph) = capped_backing_dimensions(width, height, dpr);
             app.renderer.resize(pw, ph);
             app.camera.aspect = (pw as f32) / (ph.max(1) as f32);
         }

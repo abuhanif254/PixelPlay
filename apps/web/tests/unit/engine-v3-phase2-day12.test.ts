@@ -65,7 +65,7 @@ describe('Phase 2, Day 12 — Engine Ignition (I) & Enter/Exit Vehicle State Mac
 
   it('promotes the unified Dhaka Horizon flagship to v3.4.0 with F/E & I controls documented', () => {
     const manifest = gamesManifestRegistry['cyber-canyon-drift'];
-    expect(manifest.runtime.wasmVersion).toMatch(/^3\.[4-9]\.\d+$/);
+    expect(manifest.runtime.wasmVersion).toMatch(/^3\.(?:[4-9]|\d{2,})\.\d+$|^[4-9]\.\d+\.\d+$/);
     expect(manifest.keyboardControls['F / E']).toContain('Exit Vehicle');
     expect(manifest.keyboardControls['I']).toContain('Ignition');
   });

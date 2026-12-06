@@ -236,9 +236,18 @@ impl TrafficManager {
             if self.vehicles.len() >= self.target_count {
                 break;
             }
-            // Pick a Ring-0 or inner Ring-1 chunk around player (`dx, dz in [-2..=2]`, biased toward Ring 0!)
-            let rx = ((next_u64(&mut self.rng) % 5) as i32) - 2;
-            let rz = ((next_u64(&mut self.rng) % 5) as i32) - 2;
+            // Bias 72% of traffic spawns into Ring 0 (`[-1..=1]`) so roads right ahead of the player stay visibly lively!
+            let (rx, rz) = if next_f32(&mut self.rng) < 0.72 {
+                (
+                    ((next_u64(&mut self.rng) % 3) as i32) - 1,
+                    ((next_u64(&mut self.rng) % 3) as i32) - 1,
+                )
+            } else {
+                (
+                    ((next_u64(&mut self.rng) % 5) as i32) - 2,
+                    ((next_u64(&mut self.rng) % 5) as i32) - 2,
+                )
+            };
             let coord = ChunkCoord::new(center_chunk.cx + rx, center_chunk.cz + rz);
             let layout = road_graph.get_or_generate(coord);
             if layout.lanes.is_empty() {

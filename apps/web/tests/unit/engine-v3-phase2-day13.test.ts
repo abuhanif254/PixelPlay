@@ -51,7 +51,7 @@ describe('Phase 2, Day 13 — Blender 5.3 Articulated Protagonist & Rapier3D Kin
     expect(packerSrc).toContain("'dhaka_protagonist.glb'");
 
     const manifest = gamesManifestRegistry['cyber-canyon-drift'];
-    expect(manifest.runtime.wasmVersion).toMatch(/^3\.[5-9]\.\d+$/);
+    expect(manifest.runtime.wasmVersion).toMatch(/^3\.(?:[5-9]|\d{2,})\.\d+$|^[4-9]\.\d+\.\d+$/);
     expect(manifest.keyboardControls['Space']).toContain('Jump');
     expect(manifest.keyboardControls['Shift']).toContain('Sprint');
   });

@@ -34,7 +34,7 @@ describe('Phase 2, Day 11 — Visible Supercar Cockpit Interior, Articulated Whe
 
   it('promotes the unified Dhaka Horizon flagship to v3.3.0+ with Cockpit camera documentation', () => {
     const manifest = gamesManifestRegistry['cyber-canyon-drift'];
-    expect(manifest.runtime.wasmVersion).toMatch(/^3\.[3-9]\.\d+$/);
+    expect(manifest.runtime.wasmVersion).toMatch(/^3\.(?:[3-9]|\d{2,})\.\d+$|^[4-9]\.\d+\.\d+$/);
     expect(manifest.keyboardControls['C']).toContain('Cockpit');
   });
 });

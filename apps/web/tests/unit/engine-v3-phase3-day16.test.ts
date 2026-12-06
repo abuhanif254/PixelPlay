@@ -53,6 +53,6 @@ describe('Phase 3, Day 16 — Blender 5.3 High-Detail Dhaka Vehicle Fleet & Road
     expect(packerSrc).toContain("'dhaka_vehicles.glb'");
 
     const manifest = gamesManifestRegistry['cyber-canyon-drift'];
-    expect(manifest.runtime.wasmVersion).toMatch(/^3\.[8-9]\.\d+$/);
+    expect(manifest.runtime.wasmVersion).toMatch(/^3\.(?:[8-9]|\d{2,})\.\d+$|^[4-9]\.\d+\.\d+$/);
   });
 });

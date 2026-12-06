@@ -10,7 +10,7 @@ use wgpu::util::DeviceExt;
 
 use crate::mesh::{InstanceRaw, PbrVertex};
 
-pub const SHADOW_CASCADE_SIZE: u32 = 1024;
+pub const SHADOW_CASCADE_SIZE: u32 = 768;
 pub const SHADOW_ATLAS_WIDTH: u32 = SHADOW_CASCADE_SIZE * 2;
 pub const SHADOW_ATLAS_HEIGHT: u32 = SHADOW_CASCADE_SIZE;
 
