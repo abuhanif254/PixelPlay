@@ -134,6 +134,21 @@ export interface TelemetryFrame {
   backend: RenderBackend;
   vramMb?: number;
   state: 'booting' | 'ready' | 'playing' | 'paused' | 'finished';
+  // Spielcade Engine v3.0 — Open-World Sandbox Telemetry (Dhaka Horizon)
+  district?: string;
+  intersectionKind?: string;
+  roadLanes?: number;
+  playerMode?: string;
+  wantedStars?: number;
+  radioStation?: string;
+  weather?: string;
+  timeOfDay?: number;
+  walletBdt?: number;
+  activeChunks?: number;
+  physicsChunks?: number;
+  ecsEntities?: number;
+  chunkX?: number;
+  chunkZ?: number;
 }
 
 export interface RunCompletionPayload {

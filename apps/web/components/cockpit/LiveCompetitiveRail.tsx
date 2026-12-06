@@ -206,7 +206,9 @@ export default function LiveCompetitiveRail({
             <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex justify-between">
               <span className="text-zinc-400">Frame Rate</span>
               <span className="text-emerald-400 font-bold">
-                {liveTelemetry ? `${liveTelemetry.fps} FPS (${liveTelemetry.frameTimeMs}ms)` : 'Standby'}
+                {liveTelemetry
+                  ? `${liveTelemetry.fps ?? 60} FPS (${(Number.isFinite(Number(liveTelemetry.frameTimeMs)) ? Number(liveTelemetry.frameTimeMs) : 16.7).toFixed(1)}ms)`
+                  : 'Standby'}
               </span>
             </div>
             <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex justify-between">
@@ -221,6 +223,30 @@ export default function LiveCompetitiveRail({
                 {currentScore.toLocaleString()}
               </span>
             </div>
+            {liveTelemetry?.district && (
+              <>
+                <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex justify-between">
+                  <span className="text-zinc-400">District</span>
+                  <span className="text-amber-300 font-bold">{liveTelemetry.district}</span>
+                </div>
+                <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex justify-between">
+                  <span className="text-zinc-400">Weather</span>
+                  <span className="text-sky-300">{liveTelemetry.weather || 'Clear'}</span>
+                </div>
+                <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex justify-between">
+                  <span className="text-zinc-400">Streamed Chunks</span>
+                  <span className="text-zinc-200">
+                    {liveTelemetry.activeChunks ?? 0} ({liveTelemetry.physicsChunks ?? 0} phys)
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.06] flex justify-between">
+                  <span className="text-zinc-400">Wallet</span>
+                  <span className="text-lime-300 font-bold">
+                    ৳{(liveTelemetry.walletBdt ?? 0).toLocaleString()}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>

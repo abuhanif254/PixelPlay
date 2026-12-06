@@ -24,7 +24,7 @@ const require = createRequire(import.meta.url);
 const sharp = require(path.join(repoRoot, 'apps', 'web', 'node_modules', 'sharp'));
 
 function parseArgs(argv) {
-  const args = { slug: 'dhaka-horizon', version: '0.1.0' };
+  const args = { slug: 'cyber-canyon-drift', version: '3.0.0' };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--version') args.version = argv[++i];
     else if (argv[i] === '--slug') args.slug = argv[++i];

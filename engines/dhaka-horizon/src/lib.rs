@@ -13,8 +13,8 @@ use spielcade_abi::InputState;
 use spielcade_engine::{
     load_glb_scene,
     mesh::{build_cylinder, build_monolith_box, MeshData, PbrVertex},
-    Camera, EnvironmentState, FramePacer, InstanceRaw, MaterialTextureSlot, MaterialUniforms,
-    PbrRenderer,
+    Camera, DynamicLight, EnvironmentState, FramePacer, InstanceRaw, MaterialTextureSlot,
+    MaterialUniforms, PbrRenderer,
 };
 use spielcade_physics::{PhysicsWorld, SurfaceMaterial, VehicleConfig, VehicleRig, PHYSICS_FIXED_DT};
 use spielcade_world::{
@@ -81,8 +81,11 @@ struct DhakaHorizonApp {
     player_car_glass_obj: usize,
     player_tire_objs: [usize; 4],
     player_rim_objs: [usize; 4],
-    wheel_spin_rad: f32,
     camera_mode: u8,
+    nitro_pct: f32,
+    exploration_score: f32,
+    wing_pitch_rad: f32,
+    last_car_pos: Vec3,
     ground_tile_batch: usize,
     road_arterial_batch: usize,
     road_street_batch: usize,
@@ -610,8 +613,11 @@ impl DhakaHorizonApp {
             player_car_glass_obj,
             player_tire_objs,
             player_rim_objs,
-            wheel_spin_rad: 0.0,
             camera_mode: 0,
+            nitro_pct: 100.0,
+            exploration_score: 0.0,
+            wing_pitch_rad: 0.0,
+            last_car_pos: car_pos,
             ground_tile_batch,
             road_arterial_batch,
             road_street_batch,
@@ -820,12 +826,19 @@ impl DhakaHorizonApp {
         ));
 
         let engine_on = matches!(self.world.player.mode, PlayerMode::Driving { engine_running: true, .. });
-        let boosting = engine_on && self.input.is_down(InputState::KEY_BOOST);
+        let wants_boost = engine_on && self.input.is_down(InputState::KEY_BOOST) && self.nitro_pct > 2.0;
+        if wants_boost {
+            self.nitro_pct = (self.nitro_pct - dt * 24.0).max(0.0);
+        } else {
+            let drift_bonus = if self.player_rig.telemetry.is_drifting { 14.0 } else { 5.5 };
+            self.nitro_pct = (self.nitro_pct + dt * drift_bonus).min(100.0);
+        }
+
         for _ in 0..2 {
             self.player_rig.apply_forces(
                 &mut self.physics,
                 &self.input,
-                boosting,
+                wants_boost,
                 !engine_on,
                 PHYSICS_FIXED_DT,
             );
@@ -833,6 +846,12 @@ impl DhakaHorizonApp {
         }
 
         let (car_pos, car_rot) = self.player_rig.current_pose(&self.physics);
+        let moved_m = (car_pos - self.last_car_pos).length().min(12.0);
+        self.last_car_pos = car_pos;
+        if moved_m > 0.01 {
+            let drift_mult = if self.player_rig.telemetry.is_drifting { 2.0 } else { 1.0 };
+            self.exploration_score += moved_m * 1.4 * drift_mult;
+        }
         if let Ok(mut xf) = self.world.ecs.get::<&mut Transform>(self.player_car_entity) {
             xf.pos = car_pos;
             xf.rot = car_rot;
@@ -848,38 +867,52 @@ impl DhakaHorizonApp {
             self.rebuild_static_city_batches();
         }
 
+        // Active rear GT wing (Airbrake on hard braking, low-drag DRS on Nitro Overdrive)
+        let speed_ms = self.player_rig.telemetry.speed_ms;
+        let target_wing_pitch = if self.player_rig.telemetry.is_braking && speed_ms > 14.0 {
+            0.44_f32
+        } else if wants_boost {
+            -0.16_f32
+        } else {
+            ((speed_ms / 85.0) * 0.10).clamp(0.0, 0.10)
+        };
+        self.wing_pitch_rad += (target_wing_pitch - self.wing_pitch_rad) * (dt * 11.0).min(1.0);
+
         let body_m = Mat4::from_rotation_translation(car_rot, car_pos);
         self.renderer.update_object_transform(self.player_car_obj, body_m);
         self.renderer.update_object_transform(self.player_car_carbon_obj, body_m);
         self.renderer.update_object_transform(
             self.player_car_wing_obj,
-            body_m * Mat4::from_translation(Vec3::new(0.0, 1.18, -2.08)),
+            body_m * Mat4::from_rotation_translation(
+                Quat::from_rotation_x(self.wing_pitch_rad),
+                Vec3::new(0.0, 1.07, -1.96),
+            ),
         );
         self.renderer.update_object_transform(self.player_car_head_obj, body_m);
         self.renderer.update_object_transform(self.player_car_tail_obj, body_m);
+        let tail_color = if wants_boost {
+            [0.18, 0.96, 1.0, 4.6]
+        } else if self.player_rig.telemetry.is_braking {
+            [1.0, 0.06, 0.14, 5.0]
+        } else {
+            [1.0, 0.10, 0.18, 3.2]
+        };
+        self.renderer.update_object_appearance(self.player_car_tail_obj, tail_color, 0.08, 0.14, 0.0);
         self.renderer.update_object_transform(
             self.player_driver_obj,
             Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(-0.34, 0.78, -0.08)),
         );
         self.renderer.update_object_transform(self.player_car_glass_obj, body_m);
 
-        // Animate all 4 real forged alloy wheels (suspension travel + Ackermann steer + rolling spin!)
-        let speed_ms = self.player_rig.telemetry.speed_kmh / 3.6;
-        self.wheel_spin_rad = (self.wheel_spin_rad + (speed_ms / 0.36) * dt) % std::f32::consts::TAU;
-        let steer_rad = self.input.steer() * -0.42;
-        let wheel_offsets = [
-            Vec3::new(0.98, 0.36, 1.38),
-            Vec3::new(-0.98, 0.36, 1.38),
-            Vec3::new(1.04, 0.36, -1.36),
-            Vec3::new(-1.04, 0.36, -1.36),
-        ];
-        for (i, &w_off) in wheel_offsets.iter().enumerate() {
-            let is_front = i < 2;
-            let is_left = i % 2 == 0;
-            let side_flip = if is_left { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::PI) };
-            let steer_q = if is_front { Quat::from_rotation_y(steer_rad) } else { Quat::IDENTITY };
-            let spin_q = Quat::from_rotation_x(if is_left { self.wheel_spin_rad } else { -self.wheel_spin_rad });
-            let wm = body_m * Mat4::from_rotation_translation(steer_q * side_flip * spin_q, w_off);
+        // Animate all 4 real forged alloy wheels driven directly by live 120 Hz Rapier3D suspension!
+        for (i, w) in self.player_rig.wheels.iter().enumerate() {
+            let steer_q = Quat::from_rotation_y(w.steer_rad);
+            let spin_q = if w.local_offset.x < 0.0 {
+                Quat::from_rotation_y(std::f32::consts::PI) * Quat::from_rotation_x(-w.spin_rad)
+            } else {
+                Quat::from_rotation_x(w.spin_rad)
+            };
+            let wm = body_m * Mat4::from_rotation_translation(steer_q * spin_q, w.local_offset);
             self.renderer.update_object_transform(self.player_tire_objs[i], wm);
             self.renderer.update_object_transform(self.player_rim_objs[i], wm);
         }
@@ -922,17 +955,91 @@ impl DhakaHorizonApp {
             }
         }
 
-        let (car_pos, _) = self.player_rig.current_pose(&self.physics);
-        self.renderer.render(&self.camera, self.world.elapsed_sec, [1.0, 0.58, 0.24], car_pos + Vec3::Y * 4.0);
+        let (car_pos, car_rot) = self.player_rig.current_pose(&self.physics);
+        let car_fwd = (car_rot * Vec3::Z).normalize_or_zero();
+        let car_right = (car_rot * (-Vec3::X)).normalize_or_zero();
+        let car_up = (car_rot * Vec3::Y).normalize_or_zero();
+        let spot_dir = (car_fwd - car_up * 0.10).normalize_or_zero();
+        let head_l = car_pos + car_fwd * 2.32 - car_right * 0.64 + car_up * 0.56;
+        let head_r = car_pos + car_fwd * 2.32 + car_right * 0.64 + car_up * 0.56;
+        let tail_pos = car_pos - car_fwd * 2.65 + car_up * 0.85;
+        let night_boost = 0.55 + self.world.clock.night_lights_factor() * 1.15;
+        let dynamic_lights = [
+            DynamicLight::spot(
+                head_l,
+                (spot_dir - car_right * 0.04).normalize(),
+                [0.95, 0.97, 1.05],
+                120.0 * night_boost,
+                68.0,
+                0.22,
+                0.56,
+            ),
+            DynamicLight::spot(
+                head_r,
+                (spot_dir + car_right * 0.04).normalize(),
+                [0.95, 0.97, 1.05],
+                120.0 * night_boost,
+                68.0,
+                0.22,
+                0.56,
+            ),
+            DynamicLight::point(
+                tail_pos,
+                if self.player_rig.telemetry.is_boosting {
+                    [0.14, 0.96, 1.0]
+                } else {
+                    [1.0, 0.10, 0.18]
+                },
+                if self.player_rig.telemetry.is_braking { 64.0 } else { 28.0 },
+                22.0,
+            ),
+        ];
+        self.renderer.set_dynamic_lights(&dynamic_lights);
+        self.renderer.render(&self.camera, self.world.elapsed_sec, [0.0, 0.90, 1.0], car_pos + Vec3::Y * 4.0);
 
         if ts_ms - self.last_telemetry_ms >= 100.0 {
             self.last_telemetry_ms = ts_ms;
             let c = self.chunk_streamer.current_center.unwrap_or_default();
             let obj = js_sys::Object::new();
-            let _ = js_sys::Reflect::set(&obj, &"fps".into(), &JsValue::from(self.pacer.rolling_fps()));
+            let fps = self.pacer.rolling_fps();
+            let frame_ms = ((self.pacer.rolling_frame_ms() as f64) * 10.0).round() / 10.0;
+            let cam_label = match self.camera_mode {
+                1 => "WIDE",
+                2 => "DRONE",
+                _ => "CHASE",
+            };
+            let _ = js_sys::Reflect::set(&obj, &"fps".into(), &JsValue::from(fps));
+            let _ = js_sys::Reflect::set(&obj, &"frameTimeMs".into(), &JsValue::from(frame_ms));
+            let _ = js_sys::Reflect::set(&obj, &"score".into(), &JsValue::from(self.exploration_score.round() as u32));
             let _ = js_sys::Reflect::set(&obj, &"speedKmh".into(), &JsValue::from(self.player_rig.telemetry.speed_kmh.round() as u32));
             let _ = js_sys::Reflect::set(&obj, &"rpm".into(), &JsValue::from(self.player_rig.telemetry.rpm.round() as u32));
             let _ = js_sys::Reflect::set(&obj, &"gear".into(), &JsValue::from(self.player_rig.telemetry.gear as i32));
+            let _ = js_sys::Reflect::set(&obj, &"nitroPct".into(), &JsValue::from(self.nitro_pct.round() as u32));
+            let _ = js_sys::Reflect::set(&obj, &"isBoosting".into(), &JsValue::from(self.player_rig.telemetry.is_boosting));
+            let _ = js_sys::Reflect::set(&obj, &"isDrifting".into(), &JsValue::from(self.player_rig.telemetry.is_drifting));
+            let _ = js_sys::Reflect::set(
+                &obj,
+                &"driftAngleDeg".into(),
+                &JsValue::from(self.player_rig.telemetry.slip_angle.to_degrees().abs().round() as u32),
+            );
+            let _ = js_sys::Reflect::set(
+                &obj,
+                &"lateralG".into(),
+                &JsValue::from(((self.player_rig.telemetry.lateral_g as f64) * 10.0).round() / 10.0),
+            );
+            let _ = js_sys::Reflect::set(
+                &obj,
+                &"longG".into(),
+                &JsValue::from(((self.player_rig.telemetry.long_g as f64) * 10.0).round() / 10.0),
+            );
+            let _ = js_sys::Reflect::set(&obj, &"onCurb".into(), &JsValue::from(self.player_rig.telemetry.on_curb));
+            let _ = js_sys::Reflect::set(&obj, &"onPuddle".into(), &JsValue::from(self.player_rig.telemetry.on_puddle));
+            let _ = js_sys::Reflect::set(&obj, &"cameraMode".into(), &JsValue::from_str(cam_label));
+            let _ = js_sys::Reflect::set(
+                &obj,
+                &"renderScale".into(),
+                &JsValue::from(((self.renderer.active_render_scale() as f64) * 100.0).round() / 100.0),
+            );
             let _ = js_sys::Reflect::set(&obj, &"ecsEntities".into(), &JsValue::from(self.world.entity_count()));
             let _ = js_sys::Reflect::set(&obj, &"activeChunks".into(), &JsValue::from(self.world.active_chunk_count() as u32));
             let _ = js_sys::Reflect::set(&obj, &"physicsChunks".into(), &JsValue::from(self.physics.active_physics_chunk_count() as u32));
@@ -1065,6 +1172,11 @@ impl DhakaHorizonApp {
         let delta = self.chunk_streamer.update(spawn_pos, &mut self.world);
         Self::sync_ring0_physics_colliders(&mut self.physics, new_seed, &delta);
         self.player_rig.reset(&mut self.physics, spawn_pos, Quat::IDENTITY);
+        self.nitro_pct = 100.0;
+        self.exploration_score = 0.0;
+        self.last_car_pos = spawn_pos;
+        self.paused = false;
+        self.last_ts_ms = now_ms();
         self.rebuild_static_city_batches();
     }
 }
@@ -1121,26 +1233,43 @@ pub async fn spielcade_init(
         schedule_raf(cb);
     }
 
-    let info = js_sys::Object::new();
-    let _ = js_sys::Reflect::set(&info, &"backend".into(), &JsValue::from_str(backend_label));
-    Ok(info.into())
+    Ok(JsValue::from_str(backend_label))
 }
 
 #[wasm_bindgen]
-pub fn spielcade_input(event_type: &str, code: &str, val1: f32, val2: f32) {
+pub fn spielcade_input_key(code: &str, pressed: bool) {
+    ACTIVE_SANDBOX.with(|slot| {
+        if let Some(app_rc) = slot.borrow().as_ref() {
+            app_rc.borrow_mut().input.set_key_code(code, pressed);
+        }
+    });
+}
+
+#[wasm_bindgen]
+pub fn spielcade_input_pointer(dx: f32, dy: f32, _buttons: u32) {
     ACTIVE_SANDBOX.with(|slot| {
         if let Some(app_rc) = slot.borrow().as_ref() {
             let mut app = app_rc.borrow_mut();
-            match event_type {
-                "keydown" => app.input.set_key_code(code, true),
-                "keyup" => app.input.set_key_code(code, false),
-                "pointermove" => {
-                    app.input.pointer_dx += val1;
-                    app.input.pointer_dy += val2;
-                }
-                "gamepad" => app.input.set_gamepad(val1, val2, code.contains('D'), code.contains('B')),
-                _ => {}
-            }
+            app.input.pointer_dx += dx;
+            app.input.pointer_dy += dy;
+        }
+    });
+}
+
+#[wasm_bindgen]
+pub fn spielcade_input_gamepad(axes: &[f32], buttons: &[f32]) {
+    ACTIVE_SANDBOX.with(|slot| {
+        if let Some(app_rc) = slot.borrow().as_ref() {
+            let mut app = app_rc.borrow_mut();
+            let raw_steer = axes.first().copied().unwrap_or(0.0);
+            let steer = if raw_steer.abs() < 0.12 { 0.0 } else { raw_steer };
+            let rt = buttons.get(7).copied().unwrap_or(0.0);
+            let lt = buttons.get(6).copied().unwrap_or(0.0);
+            let drift = buttons.first().copied().unwrap_or(0.0) > 0.5
+                || buttons.get(2).copied().unwrap_or(0.0) > 0.5;
+            let boost = buttons.get(1).copied().unwrap_or(0.0) > 0.5
+                || buttons.get(5).copied().unwrap_or(0.0) > 0.5;
+            app.input.set_gamepad(steer, rt - lt, drift, boost);
         }
     });
 }
@@ -1160,22 +1289,39 @@ pub fn spielcade_resize(width: u32, height: u32, dpr: f32) {
 }
 
 #[wasm_bindgen]
-pub fn spielcade_pause(paused: bool) {
+pub fn spielcade_pause() {
     ACTIVE_SANDBOX.with(|slot| {
         if let Some(app_rc) = slot.borrow().as_ref() {
-            app_rc.borrow_mut().paused = paused;
+            app_rc.borrow_mut().paused = true;
         }
     });
 }
 
 #[wasm_bindgen]
-pub fn spielcade_restart(new_seed: f64) {
+pub fn spielcade_resume() {
+    ACTIVE_SANDBOX.with(|slot| {
+        if let Some(app_rc) = slot.borrow().as_ref() {
+            let mut app = app_rc.borrow_mut();
+            app.paused = false;
+            app.last_ts_ms = now_ms();
+        }
+    });
+}
+
+#[wasm_bindgen]
+pub fn spielcade_restart(new_seed: u32) {
     ACTIVE_SANDBOX.with(|slot| {
         if let Some(app_rc) = slot.borrow().as_ref() {
             app_rc.borrow_mut().restart(new_seed as u64);
         }
     });
 }
+
+#[wasm_bindgen]
+pub fn spielcade_set_audio(_muted: bool, _volume: f32) {}
+
+#[wasm_bindgen]
+pub fn spielcade_load_save(_slot_key: &str, _payload: &str) {}
 
 #[wasm_bindgen]
 pub fn spielcade_upload_texture(mat_name: &str, slot_name: &str, w: u32, h: u32, rgba: &[u8]) {

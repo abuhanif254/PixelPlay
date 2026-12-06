@@ -141,6 +141,14 @@ export async function middleware(request: NextRequest) {
     const segments = pathname.split('/').filter(Boolean)
     const slugSegment = (segments[1] || '').toLowerCase()
 
+    // Consolidated Dhaka Horizon open-world sandbox lives directly inside Spielcade's single flagship game.
+    if (slugSegment === 'dhaka-horizon') {
+      const url = request.nextUrl.clone()
+      url.pathname = '/games/cyber-canyon-drift'
+      url.search = ''
+      return NextResponse.redirect(url, 301)
+    }
+
     // Explicitly retired sub-hubs (tags, alphabetical, category, search, new)
     // and any legacy game slug not registered in the active exclusive plugin registry.
     if (!slugSegment || !ACTIVE_EXCLUSIVE_SLUGS.has(slugSegment)) {

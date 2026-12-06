@@ -39,6 +39,19 @@ function formatRunClock(ms?: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
 }
 
+function formatWorldClock(hours?: number): string {
+  if (typeof hours !== 'number' || !Number.isFinite(hours)) return '16:30';
+  const wrapped = ((hours % 24) + 24) % 24;
+  const hh = Math.floor(wrapped);
+  const mm = Math.floor((wrapped - hh) * 60);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function safeLocaleInt(value: unknown, fallback = 0): string {
+  const n = typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  return Math.round(n).toLocaleString();
+}
+
 interface WasmGameHostProps {
   manifest: GamePluginManifest;
   isTheater: boolean;
@@ -266,7 +279,7 @@ export default function WasmGameHost({
       }
 
       if (phase === 'playing') {
-        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
           e.preventDefault();
         }
         bridgeRef.current?.send({
@@ -439,25 +452,77 @@ export default function WasmGameHost({
       {(phase === 'playing' || phase === 'paused') && showHud && telemetry && (
         <>
           <div className="absolute top-3 left-3 right-3 flex items-start justify-between gap-2 pointer-events-none">
-            <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg bg-[#06070B]/80 backdrop-blur-md border border-white/10 font-mono text-[11px] tabular-nums">
-              <span className="text-emerald-400 font-bold">{telemetry.fps} FPS</span>
-              <span className="text-zinc-600">|</span>
-              <span className="text-zinc-300">{Number(telemetry.frameTimeMs).toFixed(1)}ms</span>
-              <span className="text-zinc-600">|</span>
-              <span className="uppercase text-zinc-400">{backendInfo?.backend || telemetry.backend}</span>
-              {typeof telemetry.lap === 'number' && typeof telemetry.totalLaps === 'number' && (
-                <>
-                  <span className="text-zinc-600">|</span>
-                  <span className="text-white font-bold">
-                    LAP {telemetry.lap}/{telemetry.totalLaps}
-                  </span>
-                </>
-              )}
-              {typeof telemetry.lapTimeMs === 'number' && (
-                <>
-                  <span className="text-zinc-600">|</span>
-                  <span className="text-cyan-300">{formatRunClock(telemetry.lapTimeMs)}</span>
-                </>
+            <div className="flex flex-col items-start gap-1.5">
+              <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg bg-[#06070B]/80 backdrop-blur-md border border-white/10 font-mono text-[11px] tabular-nums">
+                <span className="text-emerald-400 font-bold">{telemetry.fps ?? 60} FPS</span>
+                <span className="text-zinc-600">|</span>
+                <span className="text-zinc-300">
+                  {(Number.isFinite(Number(telemetry.frameTimeMs)) ? Number(telemetry.frameTimeMs) : 16.7).toFixed(1)}ms
+                </span>
+                <span className="text-zinc-600">|</span>
+                <span className="uppercase text-zinc-400">{backendInfo?.backend || telemetry.backend || 'webgpu'}</span>
+                {typeof telemetry.lap === 'number' && typeof telemetry.totalLaps === 'number' && (
+                  <>
+                    <span className="text-zinc-600">|</span>
+                    <span className="text-white font-bold">
+                      LAP {telemetry.lap}/{telemetry.totalLaps}
+                    </span>
+                  </>
+                )}
+                {typeof telemetry.lapTimeMs === 'number' && (
+                  <>
+                    <span className="text-zinc-600">|</span>
+                    <span className="text-cyan-300">{formatRunClock(telemetry.lapTimeMs)}</span>
+                  </>
+                )}
+                {telemetry.district && (
+                  <>
+                    <span className="text-zinc-600">|</span>
+                    <span className="text-amber-300 font-bold uppercase tracking-wide">
+                      {telemetry.district}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {telemetry.district && (
+                <div className="flex flex-wrap items-center gap-2 px-3 py-1 rounded-lg bg-[#06070B]/75 backdrop-blur-md border border-white/10 font-mono text-[10px] tabular-nums">
+                  {telemetry.intersectionKind && (
+                    <span className="text-zinc-300">{telemetry.intersectionKind}</span>
+                  )}
+                  {typeof telemetry.timeOfDay === 'number' && (
+                    <>
+                      <span className="text-zinc-600">•</span>
+                      <span className="text-cyan-300">{formatWorldClock(telemetry.timeOfDay)}</span>
+                    </>
+                  )}
+                  {telemetry.weather && (
+                    <>
+                      <span className="text-zinc-600">•</span>
+                      <span className="text-sky-300">{telemetry.weather}</span>
+                    </>
+                  )}
+                  {telemetry.radioStation && (
+                    <>
+                      <span className="text-zinc-600">•</span>
+                      <span className="text-emerald-300">{telemetry.radioStation}</span>
+                    </>
+                  )}
+                  {typeof telemetry.walletBdt === 'number' && (
+                    <>
+                      <span className="text-zinc-600">•</span>
+                      <span className="text-lime-300 font-bold">৳{safeLocaleInt(telemetry.walletBdt)}</span>
+                    </>
+                  )}
+                  {(telemetry.wantedStars ?? 0) > 0 && (
+                    <>
+                      <span className="text-zinc-600">•</span>
+                      <span className="text-rose-400 font-bold tracking-widest animate-pulse">
+                        {'★'.repeat(Math.min(5, telemetry.wantedStars ?? 0))}
+                      </span>
+                    </>
+                  )}
+                </div>
               )}
             </div>
 
@@ -521,9 +586,11 @@ export default function WasmGameHost({
                 </div>
               )}
               <div className="text-right">
-                <div className="text-[10px] uppercase text-zinc-500">Score</div>
+                <div className="text-[10px] uppercase text-zinc-500">
+                  {telemetry.district ? 'Explore' : 'Score'}
+                </div>
                 <div className="text-sm font-bold" style={{ color: accent }}>
-                  {telemetry.score.toLocaleString()}
+                  {safeLocaleInt(telemetry.score, telemetry.walletBdt ?? 0)}
                 </div>
               </div>
             </div>
@@ -536,7 +603,7 @@ export default function WasmGameHost({
                 <div className="px-3 py-1 rounded-full bg-[#06070B]/85 border border-[#C8FF00]/40 backdrop-blur-md font-mono text-xs font-bold text-[#C8FF00] tabular-nums shadow-[0_0_24px_rgba(200,255,0,0.28)]">
                   x{(telemetry.driftMultiplier ?? 1).toFixed(1)} DRIFT
                   {(telemetry.driftAngleDeg ?? 0) >= 8 ? ` ${telemetry.driftAngleDeg}°` : ''} +
-                  {telemetry.driftScore?.toLocaleString()}
+                  {safeLocaleInt(telemetry.driftScore)}
                 </div>
               )}
               {typeof telemetry.nitroPct === 'number' && (

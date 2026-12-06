@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "slug": "cyber-canyon-drift",
-  "title": "Cyber-Canyon Drift",
-  "category": "3D Racing",
+  "title": "Dhaka Horizon",
+  "category": "Open-World Sandbox",
   "status": "active",
   "developer": "Spielcade Studio",
-  "releaseDate": "2026-12-05",
+  "releaseDate": "2026-12-06",
   "aspectRatio": "16:9",
   "orientation": "landscape",
   "coverImage": "/games/cyber-canyon-drift/cover.webp",
@@ -13,22 +13,24 @@
     "/games/cyber-canyon-drift/cover.webp"
   ],
   "tags": [
-    "3D Racing",
-    "Drift",
+    "Open-World",
+    "Sandbox",
+    "Dhaka",
+    "3D Driving",
     "WebGPU",
     "Rust",
-    "Time-Trial",
-    "60FPS",
-    "Ghost Racing"
+    "60FPS"
   ],
   "keyboardControls": {
     "W / ↑": "Accelerate",
     "S / ↓": "Brake / Reverse",
     "A / D or ← / →": "Precision Steer",
-    "Space": "Initiate & Hold Drift",
+    "Space": "Handbrake / Drift",
     "Shift": "Nitro Overdrive",
-    "C": "Switch Camera View",
-    "R": "Instant Run Restart",
+    "C": "Switch Camera (Chase / Wide / Drone)",
+    "I": "Toggle Engine Ignition",
+    "Tab / N": "Tune Dhaka FM Radio",
+    "R": "Respawn at Central Crossroad",
     "Esc": "Pause / Resume"
   },
   "gamepadControls": {
@@ -49,7 +51,7 @@
   },
   "runtime": {
     "engine": "rust-wgpu",
-    "wasmVersion": "2.5.0",
+    "wasmVersion": "3.0.0",
     "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
     "wasmEntrypoint": "game.wasm",
     "jsGlueEntrypoint": "game.js",
@@ -70,18 +72,28 @@
     "maxAbsoluteScore": 250000
   },
   "editorial": {
-    "tagline": "Monsoon wet-asphalt 3D drift time-trial powered by Spielcade Engine v2.0 (Rust, WebGPU & 120 Hz Rapier3D physics).",
+    "tagline": "Mini-GTA 6 Dhaka open-world sandbox powered by Spielcade Engine v3.0 — infinite 2/3/4-way Dhaka avenues, live districts, 120 Hz Rapier3D physics & WebGPU.",
     "lore": "Loaded from content/lore.md",
     "mechanics": "Loaded from content/mechanics.md",
     "devlogSlug": "spielcade-engine-v2-rapier3d-csm-gltf-v1-launch",
     "tips": [
-      "Initiate drifts early before apex entry with Space to build a 4.0x multiplier while recharging Nitro Overdrive.",
-      "Straighten your nose cleanly after each corner to bank your unbanked drift chain before risking a high-speed barrier scrape.",
-      "Save Nitro Overdrive for straight exits and chain it directly across the 6 glowing razor-lime Apex Boost Pads.",
-      "Press C (or click the camera pill) to switch between Chase, Wide Drift, Hood, and road-hugging Bumper Cam — crossing the finish line triggers a 360-degree Orbit showcase.",
-      "Hit R anytime after a mistake for a zero-latency reset against your translucent holographic Ghost Rival."
+      "Drive across infinite 128m × 128m procedural Dhaka chunks with 2-way, T-junction, and 4-way arterial avenues, beveled black-and-white curbs, and zebra crosswalks.",
+      "Press C anytime to switch between Chase Cam, Wide Cruiser Cam, and elevated Drone Cam to survey Dhaka's buildings, Krishnachura trees, and intersections.",
+      "Press Tab or N to tune through Dhaka FM radio stations and press I to toggle vehicle engine ignition.",
+      "Hold Space to kick out the rear axle around wide Dhaka crossroads and tap Shift for Nitro Overdrive while recharging on every drift.",
+      "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
     ],
     "changelog": [
+      {
+        "version": "3.0.0",
+        "date": "2026-12-06",
+        "notes": [
+          "Unified Flagship Upgrade — Dhaka Horizon Mini-GTA 6 Open-World Sandbox on Spielcade Engine v3.0 (Days 1–8): consolidated directly into Spielcade's single flagship WebGPU game.",
+          "Engine Foundation: hecs ECS open-world state (`spielcade-world`), 3-Ring 49-chunk 128m × 128m spatial streaming with zero-leak Ring-0 Rapier3D physics colliders, versioned Browser OPFS disk cache, alpha-blended Fresnel glass pipeline, GPU vertex wind sway, and 24-hour Dhaka sun/monsoon environment uniforms.",
+          "Infinite Dhaka City & Road Network: 100% connected border-symmetric 2/3/4-way procedural road graph with left-hand drive lane splines, Dhaka avenue markings (Mode 12.0), beveled +0.16m black-and-white striped curbs & concrete footpaths (Mode 13.0), and live A* GPS pathfinding.",
+          "Blender 5.3 Dhaka Modular Kits: real 3D Dhaka Apartments, Shopping Malls with translucent Fresnel glass atriums, Corner Shops, Police Thana, Pan & Tea Stalls, Street Food Carts, Overhead Billboards, Fluttering Roadside Banners, Park Benches, Traffic Signal Poles, and wind-swaying Krishnachura, Banyan & Palm trees (Mode 14.0), paired with the full 3D VX-09 Hypercar with 120 Hz Rapier3D suspension and dynamic LED headlights."
+        ]
+      },
       {
         "version": "2.5.0",
         "date": "2026-12-05",
