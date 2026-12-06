@@ -93,7 +93,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "3.14.0",
+      "wasmVersion": "3.15.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -125,6 +125,16 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
       ],
       "changelog": [
+        {
+          "version": "3.15.0",
+          "date": "2026-12-06",
+          "notes": [
+            "World Expansion Milestone W6 Exit Gate — Visual Polish, Sky-Harmonized Biome Atmosphere & Strict 60 FPS Performance Lock (Pre-Day 18 Ready!).",
+            "Unified `park_ground_batch` and `urban_ground_batch` into a single `terrain_ground_batch` (`Mode 18.0`, `-1` draw call & `-1` GPU material) rendering both natural grass/earth/sand/jungle/hillside terrain and matte weathered Dhaka plaza/bazaar courtyard paving with zero green tint bleed.",
+            "Harmonized `pbr_shader.wgsl` atmospheric perspective fog 1:1 with Photorealistic Sky v3.5 horizon colors across Noon, Golden Hour & Night, paired with smooth biome-aware fog density transitions (`0.00115` clear Bay Sea, `0.00130` open Fields/Village, `0.00152` Dhaka Metro/Market, `0.00180` misty Sylhet Mountain Hills, `0.00205` humid Lawachara Jungle).",
+            "Enforced automated W6 8-Biome Exit Gate across all 8 regions: strictly `<= 60` main-pass draw calls, `<= 28%` CSM shadow caster ratio (`48m` traffic & `34m` crowd shadow partitioning), `80` live 9-type road vehicles, `168` living 4-archetype × 16-color citizens, `153` wing-flapping sky birds, and lean dual-backend WASM (`<= 480 KB` WebGPU / `<= 960 KB` WebGL2 Brotli)."
+          ]
+        },
         {
           "version": "3.14.0",
           "date": "2026-12-06",

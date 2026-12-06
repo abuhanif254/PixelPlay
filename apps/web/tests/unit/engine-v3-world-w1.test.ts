@@ -12,7 +12,7 @@ describe('World Expansion Milestone W1 — 60 FPS Recovery, 8-Biome Map, Animate
       'utf8',
     );
     expect(wgsl).toContain('Mode 16.0: Animated Shimmering Bay of Bengal Ocean Sea');
-    expect(wgsl).toContain('Mode 18.0: Natural Multi-Biome Matte Terrain Ground');
+    expect(wgsl).toContain('Multi-Biome Matte Terrain Ground');
     expect(wgsl).toContain('Coastal Marine Drive Promenade');
     expect(wgsl).toContain('sig_code');
   });

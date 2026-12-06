@@ -1408,7 +1408,7 @@ pub fn populate_chunk_ecs(
             [0.86 + next_f32(&mut rng) * 0.20, 0.96 + next_f32(&mut rng) * 0.10, 0.82 + next_f32(&mut rng) * 0.12, 0.0]
         };
         let casts_tree_shadow = is_ring0
-            && idx < 6
+            && idx < 4
             && !matches!(tree_class, MeshClass::TreePalm | MeshClass::FieldBananaShrub);
         world.spawn_in_chunk(
             coord,
@@ -1458,7 +1458,7 @@ pub fn populate_chunk_ecs(
                     lod,
                     (
                         Transform::from_pos_yaw(median_pos, arm.dir.yaw_rad()),
-                        InstancedMeshRef::static_prop(MeshClass::BoulevardMedian, [1.0, 1.0, 1.0, 0.0], true),
+                        InstancedMeshRef::static_prop(MeshClass::BoulevardMedian, [1.0, 1.0, 1.0, 0.0], false),
                     ),
                 );
             }
@@ -1522,7 +1522,7 @@ pub fn populate_chunk_ecs(
             lod,
             (
                 Transform::from_pos_yaw(cart_pos, std::f32::consts::FRAC_PI_2),
-                InstancedMeshRef::static_prop(MeshClass::StreetFoodCart, [1.0, 1.0, 1.0, 0.0], true),
+                InstancedMeshRef::static_prop(MeshClass::StreetFoodCart, [1.0, 1.0, 1.0, 0.0], false),
                 InteractableComp {
                     kind: InteractableKind::StreetFoodCart,
                     cost_bdt: 30,
@@ -1765,11 +1765,11 @@ mod tests {
         let mut streamer = ChunkStreamer::new(2026);
         streamer.update(Vec3::new(64.0, 0.0, 64.0), &mut world);
 
-        // Across 49 active chunks (all 8 biomes + 14 architectural classes + HD nature/mountains + 6-vehicle fleet!),
-        // unique GPU-instanced MeshClass buckets + 7 unified terrain/road/sea batches + 9 player draws must stay <= 60!
+        // Across 49 active chunks (all 8 biomes + 14 architectural classes + HD nature/mountains + 9-vehicle fleet!),
+        // unique GPU-instanced MeshClass buckets + 6 unified terrain/road/sea batches + 9 player draws must stay <= 60!
         // (At runtime, camera frustum culling further trims 30–40% of off-screen batches -> ~38–46 live GPU draws!)
         let buckets = world.collect_instanced_draws();
-        let estimated_main_draws = buckets.len() + 7 + 9;
+        let estimated_main_draws = buckets.len() + 6 + 9;
         assert!(
             estimated_main_draws <= 60,
             "8-Biome World + Architecture Pack draw-call budget exceeded: {estimated_main_draws} > 60 ({} prop classes)",
@@ -1920,5 +1920,105 @@ mod tests {
         populate_chunk_ecs(&mut hub_world, ChunkCoord::new(0, 0), ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::CommercialHub);
         let hb = hub_world.collect_instanced_draws();
         assert!(hb.get(&MeshClass::TownGlassSkyscraper).map(|v| v.len()).unwrap_or(0) >= 1);
+    }
+
+    #[test]
+    fn w6_exit_gate_8_biome_draw_calls_shadow_ratio_traffic_and_crowds_lock() {
+        use crate::crowd::{CrowdManager, TARGET_CROWD_COUNT};
+        use crate::road_graph::RoadGraph;
+        use crate::traffic::{TrafficManager, TARGET_TRAFFIC_COUNT};
+
+        let seed = 2026_u64;
+        // Dynamically locate a genuine chunk inside EACH of the 8 seamless Bangladesh regional biomes!
+        let all_biomes = [
+            DhakaDistrict::CommercialHub,
+            DhakaDistrict::OldTownBazaar,
+            DhakaDistrict::ResidentialLane,
+            DhakaDistrict::RoadsideParkField,
+            DhakaDistrict::RuralVillage,
+            DhakaDistrict::CoastalSea,
+            DhakaDistrict::MountainHills,
+            DhakaDistrict::TropicalJungle,
+        ];
+        let mut biome_probes: Vec<(ChunkCoord, DhakaDistrict)> = Vec::with_capacity(8);
+        for target in all_biomes {
+            let mut found = None;
+            'search: for cz in -4..=4 {
+                for cx in -4..=4 {
+                    let c = ChunkCoord::new(cx, cz);
+                    if DhakaDistrict::for_chunk(c, seed) == target {
+                        found = Some(c);
+                        break 'search;
+                    }
+                }
+            }
+            biome_probes.push((
+                found.unwrap_or_else(|| panic!("Missing biome {:?} in inner 9x9 regional map", target)),
+                target,
+            ));
+        }
+
+        for (coord, expected_biome) in biome_probes {
+            assert_eq!(DhakaDistrict::for_chunk(coord, seed), expected_biome);
+            let mut world = OpenWorldEcs::new(seed);
+            let mut streamer = ChunkStreamer::new(seed);
+            let mut graph = RoadGraph::new(seed);
+            let mut traffic = TrafficManager::new(seed, TARGET_TRAFFIC_COUNT);
+            let mut crowd = CrowdManager::new(seed, TARGET_CROWD_COUNT);
+
+            let pos = coord.world_center();
+            streamer.update(pos, &mut world);
+            assert_eq!(streamer.ring_counts(), (9, 16, 24));
+            assert_eq!(world.active_chunk_count(), 49);
+
+            traffic.ensure_populated_with_heading(pos, Vec3::X, &mut graph, true);
+            crowd.ensure_populated_with_heading(pos, Vec3::X, &mut graph, true);
+
+            let buckets = world.collect_instanced_draws();
+            let estimated_main_draws = buckets.len() + 6 + 9;
+            assert!(
+                estimated_main_draws <= 60,
+                "W6 Gate FAILED in {:?}: estimated draws {} > 60 ({} buckets)",
+                expected_biome,
+                estimated_main_draws,
+                buckets.len()
+            );
+
+            // Hard <= 28% CSM shadow caster budget across the full 49-chunk world + live traffic + living crowd!
+            let static_total: usize = buckets.values().map(|v| v.len()).sum();
+            let static_shadows: usize = buckets
+                .values()
+                .flat_map(|v| v.iter())
+                .filter(|d| d.casts_shadow)
+                .count();
+            let traffic_shadows = traffic
+                .vehicles
+                .iter()
+                .filter(|v| (v.pos - pos).length_squared() <= 48.0 * 48.0)
+                .count();
+            let crowd_shadows = crowd
+                .citizens
+                .iter()
+                .filter(|c| (c.pos - pos).length_squared() <= 34.0 * 34.0)
+                .count();
+
+            let total_instances = static_total + traffic.active_count() + crowd.active_count();
+            let total_shadows = static_shadows + traffic_shadows + crowd_shadows;
+            let shadow_pct = (total_shadows as f32 * 100.0) / (total_instances.max(1) as f32);
+            assert!(
+                shadow_pct <= 28.0,
+                "W6 Gate FAILED in {:?}: shadow caster ratio {:.1}% > 28.0% ({}/{})",
+                expected_biome,
+                shadow_pct,
+                total_shadows,
+                total_instances
+            );
+
+            // Verify lush living world populations at every biome!
+            let birds = buckets.get(&MeshClass::SkyBird).map(|v| v.len()).unwrap_or(0);
+            assert!(birds >= 145, "W6 Gate: expected >= 145 sky birds in {:?}, got {birds}", expected_biome);
+            assert!(traffic.active_count() >= 70, "W6 Gate: expected >= 70 live vehicles in {:?}, got {}", expected_biome, traffic.active_count());
+            assert!(crowd.active_count() >= 150, "W6 Gate: expected >= 150 living citizens in {:?}, got {}", expected_biome, crowd.active_count());
+        }
     }
 }

@@ -818,8 +818,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         emissive = vec3<f32>(0.0);
     }
 
-    // Mode 18.0: Natural Multi-Biome Matte Terrain Ground (Meadow Fields, Golden Beach Sand,
-    //            Village Earth, Jungle Moss, Mountain Highland & Matte Urban Courtyard — ZERO wet-plastic glare!)
+    // Mode 18.0: Unified Multi-Biome Matte Terrain Ground (`inst_tint.a <= 0.5` = Natural Grass/Sand/Village/Jungle/Hills;
+    //            `inst_tint.a > 0.5` = Matte Dry Dhaka Urban Courtyard & Old Town Bazaar Paving — 1 single GPU batch!)
     if (mode > 17.5 && mode < 18.5) {
         let wp = in.world_pos.xz;
         let macro_a = sin(wp.x * 0.045 + wp.y * 0.032) * cos(wp.y * 0.041 - wp.x * 0.027);
@@ -827,11 +827,22 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         let micro_g = sin(wp.x * 1.9 + wp.y * 2.3) * cos(wp.y * 2.1 - wp.x * 1.7);
         let patch_var = 0.86 + 0.10 * macro_a + 0.06 * macro_b + 0.035 * micro_g;
 
-        // Warm sunlit soil/grass/sand variation keyed softly off base tint
-        let warm_shift = mix(vec3<f32>(0.93, 0.98, 0.92), vec3<f32>(1.06, 1.00, 0.88), 0.5 + 0.5 * macro_a);
-        albedo = albedo * patch_var * warm_shift;
+        if (in.inst_tint.a > 0.5) {
+            // Matte dry urban courtyard / brick-dust bazaar paving slabs (zero grass green bleed!)
+            let tex_luma = dot(srgb_to_linear(albedo_sample.rgb), vec3<f32>(0.299, 0.587, 0.114));
+            let gx = abs(fract(wp.x * 0.62) - 0.5);
+            let gz = abs(fract(wp.y * 0.62) - 0.5);
+            let seam = smoothstep(0.46, 0.50, max(gx, gz));
+            let grit_tone = 0.78 + 0.22 * tex_luma + 0.04 * micro_g;
+            albedo = in.inst_tint.rgb * grit_tone * (1.0 - seam * 0.14) * (0.90 + 0.08 * macro_a);
+            roughness = clamp(0.84 + 0.10 * orm_sample.g, 0.80, 0.96);
+        } else {
+            // Warm sunlit meadow/village/beach-sand/jungle/highland terrain keyed softly off base tint
+            let warm_shift = mix(vec3<f32>(0.93, 0.98, 0.92), vec3<f32>(1.06, 1.00, 0.88), 0.5 + 0.5 * macro_a);
+            albedo = albedo * patch_var * warm_shift;
+            roughness = clamp(0.88 + 0.09 * orm_sample.g - 0.02 * macro_b, 0.82, 0.98);
+        }
         metallic = 0.0;
-        roughness = clamp(0.88 + 0.09 * orm_sample.g - 0.02 * macro_b, 0.82, 0.98);
         clearcoat = 0.0;
         emissive = vec3<f32>(0.0);
     }
@@ -926,13 +937,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let ibl_day_scale = mix(1.0, 0.34, night_fac);
     let ambient = (kd_ibl * irradiance * albedo * 0.72 + spec_ibl * 0.94) * contact_ao * shadow_ao * ibl_day_scale;
 
-    // 5. Atmospheric Perspective blending smoothly between Daylight Haze & Dhaka Night Mist
+    // 5. Atmospheric Perspective harmonized 1:1 with Photorealistic Sky v3.5 horizon (Noon Azure <-> Golden Hour <-> Night!)
     let fog_density = max(frame.camera_pos.w, 0.001);
     let height_mist = exp(-max(in.world_pos.y + 8.0, 0.0) * 0.018);
     let fog_factor = clamp(1.0 - exp(-cam_dist * fog_density * (0.68 + 0.42 * height_mist)), 0.0, 0.78);
-    let sun_scatter_fog = pow(max(dot(-v, key_dir), 0.0), 2.8);
-    let day_fog = mix(vec3<f32>(0.30, 0.42, 0.60), vec3<f32>(0.78, 0.52, 0.32), sun_scatter_fog * 0.68);
-    let fog_color = mix(day_fog, vec3<f32>(0.035, 0.055, 0.105), night_fac);
+    let sun_scatter_fog = pow(max(dot(-v, key_dir), 0.0), 2.6);
+    let golden_t = smoothstep(0.46, 0.04, clamp(key_dir.y, -0.2, 1.0)) * (1.0 - night_fac);
+    let noon_fog = mix(vec3<f32>(0.50, 0.67, 0.86), vec3<f32>(0.80, 0.84, 0.90), sun_scatter_fog * 0.65);
+    let gold_fog = mix(vec3<f32>(0.38, 0.50, 0.68), vec3<f32>(0.98, 0.62, 0.34), sun_scatter_fog * 0.74);
+    let day_fog = mix(noon_fog, gold_fog, golden_t);
+    let fog_color = mix(day_fog, vec3<f32>(0.038, 0.055, 0.100), night_fac);
 
     var hdr = ambient + lo + emissive;
     hdr = mix(hdr, fog_color, fog_factor);
@@ -1017,13 +1031,16 @@ fn fs_alpha_glass(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @l
     let ambient_tint = tint_rgb * mix(vec3<f32>(0.42, 0.50, 0.58), vec3<f32>(0.10, 0.14, 0.22), night_fac);
     var hdr = mix(ambient_tint, env_spec * 1.15, clamp(fresnel * 1.35 + 0.18, 0.0, 1.0)) + sun_spec + glass_emissive;
 
-    // Match opaque scene atmospheric perspective
+    // Match opaque scene & Photorealistic Sky v3.5 atmospheric perspective
     let fog_density = max(frame.camera_pos.w, 0.001);
     let height_mist = exp(-max(in.world_pos.y + 8.0, 0.0) * 0.018);
     let fog_factor = clamp(1.0 - exp(-cam_dist * fog_density * (0.68 + 0.42 * height_mist)), 0.0, 0.78);
-    let sun_scatter_fog = pow(max(dot(-v, key_dir), 0.0), 2.8);
-    let day_fog = mix(vec3<f32>(0.30, 0.42, 0.60), vec3<f32>(0.78, 0.52, 0.32), sun_scatter_fog * 0.68);
-    let fog_color = mix(day_fog, vec3<f32>(0.035, 0.055, 0.105), night_fac);
+    let sun_scatter_fog = pow(max(dot(-v, key_dir), 0.0), 2.6);
+    let golden_t = smoothstep(0.46, 0.04, clamp(key_dir.y, -0.2, 1.0)) * (1.0 - night_fac);
+    let noon_fog = mix(vec3<f32>(0.50, 0.67, 0.86), vec3<f32>(0.80, 0.84, 0.90), sun_scatter_fog * 0.65);
+    let gold_fog = mix(vec3<f32>(0.38, 0.50, 0.68), vec3<f32>(0.98, 0.62, 0.34), sun_scatter_fog * 0.74);
+    let day_fog = mix(noon_fog, gold_fog, golden_t);
+    let fog_color = mix(day_fog, vec3<f32>(0.038, 0.055, 0.100), night_fac);
     hdr = mix(hdr, fog_color, fog_factor);
 
     return vec4<f32>(max(hdr, vec3<f32>(0.0)), final_alpha);

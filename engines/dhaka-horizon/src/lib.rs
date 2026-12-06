@@ -49,7 +49,6 @@ struct DhakaHorizonApp {
 
     // GPU Material & Instanced Batch handles (strictly <= 60 draw calls across all 8 seamless biomes!)
     mat_ground: usize,
-    mat_urban_ground: usize,
     _mat_ocean_sea: usize,
     mat_asphalt: usize,
     mat_footpath: usize,
@@ -173,9 +172,9 @@ struct DhakaHorizonApp {
     nitro_pct: f32,
     exploration_score: f32,
     wing_pitch_rad: f32,
+    fog_density: f32,
     last_car_pos: Vec3,
-    park_ground_batch: usize,
-    urban_ground_batch: usize,
+    terrain_ground_batch: usize,
     sea_water_batch: usize,
     road_arterial_batch: usize,
     road_street_batch: usize,
@@ -470,24 +469,15 @@ impl DhakaHorizonApp {
         renderer.set_sky_enabled(true);
         renderer.set_bloom_strength(0.32);
 
-        // 1. Register core Dhaka Horizon PBR Material slots
+        // 1. Register core Dhaka Horizon PBR Material slots (Unified Mode 18.0 terrain material saves 1 material + 1 draw call!)
         let mat_ground = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [2.0, 2.0, 0.0, 0.0],
                 factors: [0.85, 1.0, 1.0, 0.0],
-                emissive_flags: [1.0, 1.0, 1.0, 18.0], // Mode 18.0: Natural Multi-Biome Matte Terrain (Fields/Village/Beach/Jungle/Hills)!
+                emissive_flags: [1.0, 1.0, 1.0, 18.0], // Mode 18.0: Unified Multi-Biome Terrain (Fields/Village/Beach/Jungle/Hills + Urban Plazas)!
             },
             [114, 158, 76, 255],
             [240, 244, 0, 255],
-        );
-        let mat_urban_ground = renderer.create_material_with_fallback(
-            MaterialUniforms {
-                uv_scale_offset: [3.0, 3.0, 0.0, 0.0],
-                factors: [0.65, 1.0, 1.0, 0.0],
-                emissive_flags: [1.0, 1.0, 1.0, 18.0], // Mode 18.0: Dry Matte Dhaka Courtyard & Bazaar Paving (ZERO plastic glare!)
-            },
-            [156, 148, 136, 255],
-            [236, 244, 0, 255],
         );
         let mat_ocean_sea = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -705,8 +695,7 @@ impl DhakaHorizonApp {
         let mesh_citizen_vendor = renderer.upload_mesh(&build_grounded_box(0.25, 0.86, 0.17));
         let mesh_citizen_youth = renderer.upload_mesh(&build_grounded_box(0.23, 0.84, 0.16));
 
-        let park_ground_batch = renderer.add_instanced_batch(ground_m, mat_ground, 0.0, 0.96, 0.0, false, &[]);
-        let urban_ground_batch = renderer.add_instanced_batch(ground_m, mat_urban_ground, 0.0, 0.96, 0.0, false, &[]);
+        let terrain_ground_batch = renderer.add_instanced_batch(ground_m, mat_ground, 0.0, 0.96, 0.0, false, &[]);
         let sea_water_batch = renderer.add_instanced_batch(sea_water_m, mat_ocean_sea, 0.02, 0.09, 0.92, false, &[]);
         let road_arterial_batch = renderer.add_instanced_batch(road_art_m, mat_asphalt, 0.04, 0.80, 0.04, false, &[]);
         let road_street_batch = renderer.add_instanced_batch(road_str_m, mat_asphalt, 0.04, 0.82, 0.04, false, &[]);
@@ -1011,7 +1000,6 @@ impl DhakaHorizonApp {
             character_rig,
             player_car_entity,
             mat_ground,
-            mat_urban_ground,
             _mat_ocean_sea: mat_ocean_sea,
             mat_asphalt,
             mat_footpath,
@@ -1134,9 +1122,9 @@ impl DhakaHorizonApp {
             nitro_pct: 100.0,
             exploration_score: 0.0,
             wing_pitch_rad: 0.0,
+            fog_density: 0.00152,
             last_car_pos: car_pos,
-            park_ground_batch,
-            urban_ground_batch,
+            terrain_ground_batch,
             sea_water_batch,
             road_arterial_batch,
             road_street_batch,
@@ -1254,8 +1242,7 @@ impl DhakaHorizonApp {
     /// partitioning Ring-0 shadow casters first so CSM shadows only rasterize nearby structures!
     fn rebuild_static_city_batches(&mut self) {
         let n_chunks = self.chunk_streamer.loaded_chunks.len();
-        let mut park_ground_insts = Vec::with_capacity(n_chunks);
-        let mut urban_ground_insts = Vec::with_capacity(n_chunks / 2 + 4);
+        let mut terrain_ground_insts = Vec::with_capacity(n_chunks);
         let mut sea_water_insts = Vec::with_capacity(24);
         let mut arterial_insts = Vec::with_capacity(n_chunks * 2);
         let mut street_insts = Vec::with_capacity(n_chunks * 2);
@@ -1271,56 +1258,17 @@ impl DhakaHorizonApp {
 
         for (coord, district) in loaded {
             let c = coord.world_center();
-            match district {
-                DhakaDistrict::RoadsideParkField => {
-                    park_ground_insts.push(InstanceRaw::from_matrix(
-                        Mat4::from_translation(c),
-                        [0.84, 1.04, 0.68, 0.0], // Sunlit green agricultural & sports meadow!
-                    ));
-                }
-                DhakaDistrict::ResidentialLane => {
-                    park_ground_insts.push(InstanceRaw::from_matrix(
-                        Mat4::from_translation(c),
-                        [0.72, 0.88, 0.62, 0.0], // Leafy Garden Suburb lawn
-                    ));
-                }
-                DhakaDistrict::RuralVillage => {
-                    park_ground_insts.push(InstanceRaw::from_matrix(
-                        Mat4::from_translation(c),
-                        [0.88, 0.92, 0.66, 0.0], // Sunlit Bangladesh village turf & warm courtyard earth!
-                    ));
-                }
-                DhakaDistrict::CoastalSea => {
-                    park_ground_insts.push(InstanceRaw::from_matrix(
-                        Mat4::from_translation(c),
-                        [1.12, 0.98, 0.74, 0.0], // Warm golden Cox's Bazar coastal beach sand!
-                    ));
-                }
-                DhakaDistrict::MountainHills => {
-                    park_ground_insts.push(InstanceRaw::from_matrix(
-                        Mat4::from_translation(c),
-                        [0.68, 0.86, 0.58, 0.0], // Lush Sylhet highland hillside emerald grass!
-                    ));
-                }
-                DhakaDistrict::TropicalJungle => {
-                    park_ground_insts.push(InstanceRaw::from_matrix(
-                        Mat4::from_translation(c),
-                        [0.52, 0.74, 0.44, 0.0], // Deep shaded tropical rainforest floor!
-                    ));
-                }
-                DhakaDistrict::OldTownBazaar => {
-                    urban_ground_insts.push(InstanceRaw::from_matrix(
-                        Mat4::from_translation(c),
-                        [0.86, 0.78, 0.70, 0.0], // Matte dry brick-dust Old Dhaka bazaar courtyard!
-                    ));
-                }
-                DhakaDistrict::CommercialHub => {
-                    urban_ground_insts.push(InstanceRaw::from_matrix(
-                        Mat4::from_translation(c),
-                        [0.80, 0.79, 0.76, 0.0], // Clean matte dry Gulshan paved urban plaza!
-                    ));
-                }
-            }
+            let ground_tint = match district {
+                DhakaDistrict::RoadsideParkField => [0.84, 1.04, 0.68, 0.0], // Sunlit green agricultural & sports meadow!
+                DhakaDistrict::ResidentialLane => [0.72, 0.88, 0.62, 0.0],   // Leafy Garden Suburb lawn
+                DhakaDistrict::RuralVillage => [0.88, 0.92, 0.66, 0.0],      // Sunlit Bangladesh village turf & warm courtyard earth!
+                DhakaDistrict::CoastalSea => [1.12, 0.98, 0.74, 0.0],        // Warm golden Cox's Bazar coastal beach sand!
+                DhakaDistrict::MountainHills => [0.68, 0.86, 0.58, 0.0],     // Lush Sylhet highland hillside emerald grass!
+                DhakaDistrict::TropicalJungle => [0.52, 0.74, 0.44, 0.0],    // Deep shaded tropical rainforest floor!
+                DhakaDistrict::OldTownBazaar => [0.58, 0.51, 0.45, 1.0],     // Matte dry brick-dust Old Dhaka bazaar courtyard (`a=1.0`!)
+                DhakaDistrict::CommercialHub => [0.54, 0.53, 0.50, 1.0],     // Clean matte dry Gulshan paved urban plaza (`a=1.0`!)
+            };
+            terrain_ground_insts.push(InstanceRaw::from_matrix(Mat4::from_translation(c), ground_tint));
 
             let road = self.road_graph.get_or_generate(coord);
 
@@ -1374,8 +1322,7 @@ impl DhakaHorizonApp {
                 marking_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
             }
         }
-        self.renderer.update_instanced_batch(self.park_ground_batch, &park_ground_insts);
-        self.renderer.update_instanced_batch(self.urban_ground_batch, &urban_ground_insts);
+        self.renderer.update_instanced_batch(self.terrain_ground_batch, &terrain_ground_insts);
         self.renderer.update_instanced_batch(self.sea_water_batch, &sea_water_insts);
         self.renderer.update_instanced_batch(self.road_arterial_batch, &arterial_insts);
         self.renderer.update_instanced_batch(self.road_street_batch, &street_insts);
@@ -1492,9 +1439,9 @@ impl DhakaHorizonApp {
     }
 
     /// Merges cached static roadside parked vehicles with all 80 live autonomous `TrafficManager`
-    /// vehicles across all 9 Dhaka vehicle archetypes (`55m` CSM shadow culling!).
+    /// vehicles across all 9 Dhaka vehicle archetypes (`48m` tight CSM shadow culling for 60 FPS lock!).
     fn upload_live_traffic_batches(&mut self, focus_pos: Vec3) {
-        let shadow_r2 = 55.0_f32 * 55.0_f32;
+        let shadow_r2 = 48.0_f32 * 48.0_f32;
         let empty_parked: &[InstanceRaw] = &[];
         let groups: [(usize, MeshClass, usize); 9] = [
             (self.veh_cng_batch, MeshClass::VehicleCngAuto, 0),
@@ -1549,9 +1496,9 @@ impl DhakaHorizonApp {
     }
 
     /// Uploads all 168 living Mode 17.0 Bangladeshi citizens across 4 GPU-instanced batches
-    /// (with crisp 40m CSM shadow partitioning -> ~30–40 nearby shadow casters, 4 draw calls total!).
+    /// (with tight 34m CSM shadow partitioning -> ~24–32 nearby shadow casters, 4 draw calls total!).
     fn upload_live_crowd_batches(&mut self, focus_pos: Vec3) {
-        let shadow_r2 = 40.0_f32 * 40.0_f32;
+        let shadow_r2 = 34.0_f32 * 34.0_f32;
         let groups: [(usize, MeshClass); 4] = [
             (self.citizen_urban_batch, MeshClass::CitizenUrbanWalker),
             (self.citizen_traditional_batch, MeshClass::CitizenTraditionalLocal),
@@ -1766,6 +1713,16 @@ impl DhakaHorizonApp {
             self.world.weather.wind_xz,
             self.world.clock.night_lights_factor(),
         ));
+        // W6 Biome-Aware Atmospheric Perspective: smooth fog density transition across all 8 regions!
+        let target_fog = match self.chunk_streamer.current_district() {
+            DhakaDistrict::CoastalSea => 0.00115_f32,
+            DhakaDistrict::RoadsideParkField | DhakaDistrict::RuralVillage => 0.00130_f32,
+            DhakaDistrict::MountainHills => 0.00180_f32,
+            DhakaDistrict::TropicalJungle => 0.00205_f32,
+            _ => 0.00152_f32,
+        };
+        self.fog_density += (target_fog - self.fog_density) * (dt * 1.8).min(1.0);
+        self.renderer.set_fog_density(self.fog_density);
 
         let is_driving_input = self.world.player.mode.is_in_vehicle();
         let engine_on = self.world.player.is_engine_running();
@@ -2434,7 +2391,6 @@ impl DhakaHorizonApp {
             }
             "concrete_gantry" => {
                 let _ = self.renderer.upload_material_texture(self.mat_footpath, slot, w, h, rgba);
-                let _ = self.renderer.upload_material_texture(self.mat_urban_ground, slot, w, h, rgba);
             }
             "car_paint" => {
                 let _ = self.renderer.upload_material_texture(self.mat_car_paint, slot, w, h, rgba);
