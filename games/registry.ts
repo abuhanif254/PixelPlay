@@ -234,6 +234,101 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
       ],
       "devlogSlug": "spielcade-engine-v2-rapier3d-csm-gltf-v1-launch"
     }
+  },
+  "dhaka-horizon": {
+    "schemaVersion": 1,
+    "slug": "dhaka-horizon",
+    "title": "Dhaka Horizon",
+    "category": "Open-World Sandbox",
+    "status": "active",
+    "developer": "Spielcade Studio",
+    "releaseDate": "2026-12-06",
+    "aspectRatio": "16:9",
+    "orientation": "landscape",
+    "coverImage": "/games/dhaka-horizon/cover.webp",
+    "screenshots": [
+      "/games/dhaka-horizon/cover.webp"
+    ],
+    "tags": [
+      "Open World",
+      "Dhaka",
+      "Sandbox",
+      "WebGPU",
+      "Rust",
+      "3D Driving",
+      "60FPS"
+    ],
+    "keyboardControls": {
+      "W / ↑": "Accelerate",
+      "S / ↓": "Brake / Reverse",
+      "A / D or ← / →": "Steer",
+      "Space": "Handbrake / Drift",
+      "Shift": "Turbo Boost",
+      "I": "Toggle Engine Ignition",
+      "N / Tab": "Next Radio Station",
+      "C": "Switch Camera View",
+      "R": "Respawn at Spawn Crossroad",
+      "Esc": "Pause / Resume"
+    },
+    "gamepadControls": {
+      "RT / LT": "Throttle / Brake",
+      "Left Stick": "Analog Steering",
+      "A / X": "Handbrake / Drift",
+      "B / RB": "Turbo Boost"
+    },
+    "touchControls": {
+      "◀ / ▶": "Left / Right Steering",
+      "GAS": "Throttle",
+      "DRIFT": "Handbrake",
+      "NITRO": "Turbo Boost"
+    },
+    "theme": {
+      "accent": "#FF8A3D",
+      "accentGlow": "rgba(255, 138, 61, 0.35)"
+    },
+    "runtime": {
+      "engine": "rust-wgpu",
+      "wasmVersion": "0.1.0",
+      "assetCdnBase": "https://cdn.spielcade.com/games/dhaka-horizon",
+      "wasmEntrypoint": "game.wasm",
+      "jsGlueEntrypoint": "game.js",
+      "webgl2WasmEntrypoint": "game_webgl2.wasm",
+      "webgl2JsGlue": "game_webgl2.js",
+      "bootstrapBudgetKb": 1536,
+      "isolationMode": "offscreen-worker",
+      "supportsWebGpu": true,
+      "supportsWebGl2Fallback": true,
+      "requiresPointerLock": false,
+      "supportsGamepad": true,
+      "targetFps": 60
+    },
+    "antiCheat": {
+      "scoreMode": "higher-is-better",
+      "minRunDurationMs": 5000,
+      "maxScorePerSecond": 2500,
+      "maxAbsoluteScore": 250000
+    },
+    "editorial": {
+      "tagline": "Infinite procedural Dhaka open-world sandbox on Spielcade Engine v3.0 (Rust/WASM, WebGPU, hecs ECS & 120 Hz Rapier3D).",
+      "lore": "## Welcome to Dhaka Horizon\n\n**Dhaka Horizon** is an endless, browser-native 3D open-world sandbox inspired by the vibrant architecture, bustling bazaars, leafy avenues, and sunlit roadside fields of Dhaka — engineered from scratch in Rust, WebAssembly, WebGPU (`wgpu`), `hecs` ECS, and 120 Hz Rapier3D physics.\n\n### Living Districts Under a 24-Hour Tropical Sky\nEvery `128m × 128m` city block streams seamlessly across a 3-ring spatial grid as you cruise endlessly in any direction:\n- **Gulshan Commercial Hubs** featuring modern glass-curtain Shopping Malls, overhead skyline billboards, and the **Dhaka Metropolitan Police Thana**.\n- **Dhaka Bazaar Quarters** lined with shuttered 2-story shops, striped corrugated rain awnings, Pan & Tong tea stalls, and mobile Fuchka carts.\n- **Dhanmondi Residential Lanes** shaded by terracotta-brick flats with grilled verandas, sky-blue rooftop water tanks, and swaying flame-red Krishnachura, gnarled Banyan, and Coconut Palm trees.\n- **Roadside Park Fields** opening wide sunlit green spaces right beside the avenues.",
+      "mechanics": "## Core Sandbox Engine Mechanics (Spielcade Engine v3.0)\n\n### Procedural 2/3/4-Way Dhaka Road Network\nAn infinite stateless road graph guarantees border-exact continuity across every chunk with zero dead-ends, mixing 4-lane **Arterial Boulevards** (`60 km/h`, double yellow centerlines), 2-lane **City Streets** (`40 km/h`), **3-way T-junctions**, and **4-way signalized crossroads** complete with zebra crosswalks and stop lines.\n\n### Multi-Surface 120 Hz Rapier3D Physics\nEvery Ring-0 chunk dynamically attaches a multi-material BVH trimesh separating paved `WetAsphalt` roads (`y = 0.035m`), driveable beveled `+0.16m` black-and-white concrete footpaths (`ApexCurb`), and soft `ParkGrass` playground turf (`y = 0.0m`), paired with exact building collision envelopes.\n\n### Zero-Stall OPFS Caching & GPU Hardware Instancing\nAll modular Blender 5.3 `.glb` kits (`dhaka_buildings.glb`, `dhaka_street_life.glb`, `vx09_hypercar.glb`) and 1024px WebP PBR atlases cache locally inside the browser's Origin Private File System (OPFS) and render via growable GPU hardware instancing plus dedicated alpha-blended Fresnel glass pipelines for smooth 60 FPS exploration.",
+      "tips": [
+        "Explore an endless procedural Dhaka city streaming seamlessly across 128m × 128m spatial chunks with 2-way streets, 3-way T-junctions, and 4-way signalized crossroads.",
+        "Drive over the beveled black-and-white Dhaka curbs onto raised footpaths or veer east into the Roadside Park Field to feel real multi-surface Rapier3D tire physics.",
+        "Press I to shut off or ignite your engine, and N/Tab to cycle the Dhaka car radio stations.",
+        "Watch the 24-hour Dhaka sun, clouds, wind-swaying Krishnachura & Banyan trees, and monsoon weather evolve in real time."
+      ],
+      "changelog": [
+        {
+          "version": "0.1.0",
+          "date": "2026-12-06",
+          "notes": [
+            "Phase 0 (Days 1–4) Complete: Built Spielcade Engine v3.0 core with hecs ECS, infinite 3-Ring 128m × 128m spatial chunk streaming, versioned browser OPFS asset disk caching, alpha-blended Fresnel cabin/mall glass pipelines, GPU vertex wind sway, and 24-hour celestial/weather environment uniforms.",
+            "Phase 1 (Days 5–8) Live Preview: Launched deterministic 2-way, 3-way T-junction & 4-way Dhaka Road Graph with A* routing, painted Dhaka yellow/white lane markings, zebra crosswalks, raised +0.16m black-and-white striped footpaths with multi-material Rapier3D colliders, Blender 5.3 Dhaka Buildings Kit (Apartments, Glass Malls, Corner Shops, Police Thana), and Dhaka Street-Life & Trees Kit (Pan Stalls, Fuchka Carts, Billboards, Banners, Benches, Traffic Signals, Krishnachura, Banyan & Coconut Palms)."
+          ]
+        }
+      ]
+    }
   }
 };
 

@@ -38,7 +38,8 @@ struct DhakaHorizonApp {
     player_rig: VehicleRig,
     player_car_entity: hecs::Entity,
 
-    // GPU Material & Instanced Batch handles (<= 28 draw calls for an infinite 49-chunk Dhaka city!)
+    // GPU Material & Instanced Batch handles (<= 30 draw calls for an infinite 49-chunk Dhaka city!)
+    mat_ground: usize,
     mat_asphalt: usize,
     mat_footpath: usize,
     mat_building: usize,
@@ -46,7 +47,16 @@ struct DhakaHorizonApp {
     mat_foliage: usize,
     mat_banner: usize,
     mat_car_paint: usize,
-    // Hot-swappable Blender 5.3 `.glb` mesh slots (Buildings + Street-Life + Iconic Dhaka Trees)
+    mat_car_carbon: usize,
+    // Hot-swappable Blender 5.3 `.glb` mesh slots (Hypercar + Dhaka Buildings + Street-Life & Trees)
+    mesh_car_chassis: usize,
+    mesh_car_glass: usize,
+    mesh_car_carbon: usize,
+    mesh_car_wing: usize,
+    mesh_car_headlights: usize,
+    mesh_car_taillights: usize,
+    mesh_car_tire: usize,
+    mesh_car_rim: usize,
     mesh_apartment: usize,
     mesh_mall: usize,
     mesh_mall_glass: usize,
@@ -63,8 +73,16 @@ struct DhakaHorizonApp {
     mesh_tree_banyan: usize,
     mesh_tree_palm: usize,
     player_car_obj: usize,
+    player_car_carbon_obj: usize,
+    player_car_wing_obj: usize,
+    player_car_head_obj: usize,
+    player_car_tail_obj: usize,
     player_driver_obj: usize,
     player_car_glass_obj: usize,
+    player_tire_objs: [usize; 4],
+    player_rim_objs: [usize; 4],
+    wheel_spin_rad: f32,
+    camera_mode: u8,
     ground_tile_batch: usize,
     road_arterial_batch: usize,
     road_street_batch: usize,
@@ -269,6 +287,15 @@ impl DhakaHorizonApp {
         renderer.set_bloom_strength(0.32);
 
         // 1. Register core Dhaka Horizon PBR Material slots
+        let mat_ground = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [0.85, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0],
+            },
+            [118, 134, 96, 255],
+            [228, 224, 2, 255],
+        );
         let mat_asphalt = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
@@ -332,6 +359,15 @@ impl DhakaHorizonApp {
             [216, 220, 226, 255],
             [248, 44, 102, 255],
         );
+        let mat_car_carbon = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [6.0, 6.0, 0.0, 0.0],
+                factors: [0.6, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0],
+            },
+            [36, 38, 42, 255],
+            [236, 76, 48, 255],
+        );
 
         // 2. Allocate growable GPU-Instanced Batches for the infinite 49-chunk Dhaka cityscape
         let ground_m = renderer.upload_mesh(&build_unit_chunk_ground_mesh());
@@ -360,7 +396,7 @@ impl DhakaHorizonApp {
         let mesh_signal_pole = renderer.upload_mesh(&build_grounded_box(0.35, 3.2, 0.35));
         let bird_m = renderer.upload_mesh(&build_monolith_box(0.55, 0.08, 0.24));
 
-        let ground_tile_batch = renderer.add_instanced_batch(ground_m, 0, 0.05, 0.88, 0.0, false, &[]);
+        let ground_tile_batch = renderer.add_instanced_batch(ground_m, mat_ground, 0.04, 0.90, 0.0, false, &[]);
         let road_arterial_batch = renderer.add_instanced_batch(road_art_m, mat_asphalt, 0.08, 0.62, 0.12, false, &[]);
         let road_street_batch = renderer.add_instanced_batch(road_str_m, mat_asphalt, 0.08, 0.65, 0.10, false, &[]);
         let road_hub_batch = renderer.add_instanced_batch(road_hub_m, mat_asphalt, 0.08, 0.60, 0.12, false, &[]);
@@ -416,36 +452,103 @@ impl DhakaHorizonApp {
             engine_running: true,
         };
 
-        let car_mesh = renderer.upload_mesh(&build_monolith_box(1.0, 0.36, 2.25));
+        // Real 3D Player Supercar Scene Slots (hot-swapped seamlessly by `vx09_hypercar.glb`!)
+        let car_m = Mat4::from_rotation_translation(car_rot, car_pos);
+        let mesh_car_chassis = renderer.upload_mesh(&build_grounded_box(0.95, 0.42, 2.2));
+        let mesh_car_carbon = renderer.upload_mesh(&build_monolith_box(0.85, 0.08, 1.9));
+        let mesh_car_wing = renderer.upload_mesh(&build_monolith_box(0.92, 0.04, 0.22));
+        let mesh_car_headlights = renderer.upload_mesh(&build_monolith_box(0.75, 0.06, 0.08));
+        let mesh_car_taillights = renderer.upload_mesh(&build_monolith_box(0.78, 0.06, 0.08));
+        let mesh_car_glass = renderer.upload_mesh(&build_monolith_box(0.82, 0.28, 1.08));
+        let mesh_car_tire = renderer.upload_mesh(&build_cylinder(0.36, 0.26, 12, false));
+        let mesh_car_rim = renderer.upload_mesh(&build_cylinder(0.24, 0.28, 10, false));
+
         let player_car_obj = renderer.add_object_with_material(
-            car_mesh,
+            mesh_car_chassis,
             mat_car_paint,
-            Mat4::from_rotation_translation(car_rot, car_pos + Vec3::Y * 0.42),
+            car_m,
             [0.86, 0.05, 0.06, 0.0],
-            1.0,
-            1.0,
+            0.72,
+            0.18,
             1.0,
         );
-        // Visible seated driver silhouette inside the cockpit (revealed through alpha cabin glass!)
-        let driver_mesh = renderer.upload_mesh(&build_cylinder(0.22, 0.62, 8, false));
+        let player_car_carbon_obj = renderer.add_object_with_material(
+            mesh_car_carbon,
+            mat_car_carbon,
+            car_m,
+            [0.14, 0.15, 0.17, 0.0],
+            0.35,
+            0.32,
+            0.25,
+        );
+        let player_car_wing_obj = renderer.add_object_with_material(
+            mesh_car_wing,
+            mat_car_carbon,
+            car_m,
+            [0.12, 0.13, 0.15, 0.0],
+            0.35,
+            0.30,
+            0.25,
+        );
+        let player_car_head_obj = renderer.add_object_with_material(
+            mesh_car_headlights,
+            0,
+            car_m,
+            [1.0, 0.96, 0.88, 2.8],
+            0.05,
+            0.12,
+            0.0,
+        );
+        let player_car_tail_obj = renderer.add_object_with_material(
+            mesh_car_taillights,
+            0,
+            car_m,
+            [1.0, 0.10, 0.14, 3.2],
+            0.05,
+            0.14,
+            0.0,
+        );
+        // Visible seated driver inside the cockpit (revealed through alpha-blended Canopy_Glass!)
+        let driver_mesh = renderer.upload_mesh(&build_cylinder(0.20, 0.56, 8, false));
         let player_driver_obj = renderer.add_object_with_material(
             driver_mesh,
             0,
-            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(-0.34, 0.96, 0.05)),
-            [0.18, 0.26, 0.42, 0.0],
+            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(-0.34, 0.78, -0.08)),
+            [0.16, 0.24, 0.38, 0.0],
             0.08,
             0.72,
             0.0,
         );
         // Alpha-blended Fresnel laminated cabin glass canopy (depth-tested, depth-write OFF)
-        let canopy_mesh = renderer.upload_mesh(&build_monolith_box(0.84, 0.30, 1.10));
         let player_car_glass_obj = renderer.add_glass_object(
-            canopy_mesh,
+            mesh_car_glass,
             0,
-            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(0.0, 1.02, -0.05)),
-            [0.62, 0.80, 0.92, 0.24],
-            0.06,
+            car_m,
+            [0.54, 0.76, 0.90, 0.28],
+            0.05,
         );
+        let mut player_tire_objs = [0usize; 4];
+        let mut player_rim_objs = [0usize; 4];
+        for i in 0..4 {
+            player_tire_objs[i] = renderer.add_object_with_material(
+                mesh_car_tire,
+                0,
+                car_m,
+                [0.09, 0.095, 0.105, 0.0],
+                0.08,
+                0.82,
+                0.0,
+            );
+            player_rim_objs[i] = renderer.add_object_with_material(
+                mesh_car_rim,
+                0,
+                car_m,
+                [0.82, 0.84, 0.88, 0.0],
+                0.92,
+                0.18,
+                0.4,
+            );
+        }
 
         let mut camera = Camera::new(width as f32 / height.max(1) as f32);
         camera.fov_y_rad = 55.0_f32.to_radians();
@@ -466,6 +569,7 @@ impl DhakaHorizonApp {
             physics,
             player_rig,
             player_car_entity,
+            mat_ground,
             mat_asphalt,
             mat_footpath,
             mat_building,
@@ -473,6 +577,15 @@ impl DhakaHorizonApp {
             mat_foliage,
             mat_banner,
             mat_car_paint,
+            mat_car_carbon,
+            mesh_car_chassis,
+            mesh_car_glass,
+            mesh_car_carbon,
+            mesh_car_wing,
+            mesh_car_headlights,
+            mesh_car_taillights,
+            mesh_car_tire,
+            mesh_car_rim,
             mesh_apartment,
             mesh_mall,
             mesh_mall_glass,
@@ -489,8 +602,16 @@ impl DhakaHorizonApp {
             mesh_tree_banyan,
             mesh_tree_palm,
             player_car_obj,
+            player_car_carbon_obj,
+            player_car_wing_obj,
+            player_car_head_obj,
+            player_car_tail_obj,
             player_driver_obj,
             player_car_glass_obj,
+            player_tire_objs,
+            player_rim_objs,
+            wheel_spin_rad: 0.0,
+            camera_mode: 0,
             ground_tile_batch,
             road_arterial_batch,
             road_street_batch,
@@ -682,6 +803,9 @@ impl DhakaHorizonApp {
         if self.input.take_just_pressed(InputState::KEY_RADIO_NEXT) {
             self.world.player.radio = self.world.player.radio.next();
         }
+        if self.input.take_just_pressed(InputState::KEY_CAMERA) {
+            self.camera_mode = (self.camera_mode + 1) % 3;
+        }
 
         self.world.tick_ambient_systems(dt);
 
@@ -724,18 +848,42 @@ impl DhakaHorizonApp {
             self.rebuild_static_city_batches();
         }
 
+        let body_m = Mat4::from_rotation_translation(car_rot, car_pos);
+        self.renderer.update_object_transform(self.player_car_obj, body_m);
+        self.renderer.update_object_transform(self.player_car_carbon_obj, body_m);
         self.renderer.update_object_transform(
-            self.player_car_obj,
-            Mat4::from_rotation_translation(car_rot, car_pos + Vec3::Y * 0.42),
+            self.player_car_wing_obj,
+            body_m * Mat4::from_translation(Vec3::new(0.0, 1.18, -2.08)),
         );
+        self.renderer.update_object_transform(self.player_car_head_obj, body_m);
+        self.renderer.update_object_transform(self.player_car_tail_obj, body_m);
         self.renderer.update_object_transform(
             self.player_driver_obj,
-            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(-0.34, 0.96, 0.05)),
+            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(-0.34, 0.78, -0.08)),
         );
-        self.renderer.update_object_transform(
-            self.player_car_glass_obj,
-            Mat4::from_rotation_translation(car_rot, car_pos + car_rot * Vec3::new(0.0, 1.02, -0.05)),
-        );
+        self.renderer.update_object_transform(self.player_car_glass_obj, body_m);
+
+        // Animate all 4 real forged alloy wheels (suspension travel + Ackermann steer + rolling spin!)
+        let speed_ms = self.player_rig.telemetry.speed_kmh / 3.6;
+        self.wheel_spin_rad = (self.wheel_spin_rad + (speed_ms / 0.36) * dt) % std::f32::consts::TAU;
+        let steer_rad = self.input.steer() * -0.42;
+        let wheel_offsets = [
+            Vec3::new(0.98, 0.36, 1.38),
+            Vec3::new(-0.98, 0.36, 1.38),
+            Vec3::new(1.04, 0.36, -1.36),
+            Vec3::new(-1.04, 0.36, -1.36),
+        ];
+        for (i, &w_off) in wheel_offsets.iter().enumerate() {
+            let is_front = i < 2;
+            let is_left = i % 2 == 0;
+            let side_flip = if is_left { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::PI) };
+            let steer_q = if is_front { Quat::from_rotation_y(steer_rad) } else { Quat::IDENTITY };
+            let spin_q = Quat::from_rotation_x(if is_left { self.wheel_spin_rad } else { -self.wheel_spin_rad });
+            let wm = body_m * Mat4::from_rotation_translation(steer_q * side_flip * spin_q, w_off);
+            self.renderer.update_object_transform(self.player_tire_objs[i], wm);
+            self.renderer.update_object_transform(self.player_rim_objs[i], wm);
+        }
+
         let fwd = (car_rot * Vec3::Z).normalize_or_zero();
         self.renderer.set_car_shadow(car_pos, fwd.x.atan2(fwd.z));
 
@@ -746,8 +894,11 @@ impl DhakaHorizonApp {
         }
         self.renderer.update_instanced_batch(self.bird_batch, &self.bird_instances);
 
-        let desired_eye = car_pos - fwd * 7.2 + Vec3::Y * 2.45;
-        let desired_target = car_pos + fwd * 7.5 + Vec3::Y * 1.05;
+        let (desired_eye, desired_target) = match self.camera_mode {
+            1 => (car_pos - fwd * 11.5 + Vec3::Y * 4.4, car_pos + fwd * 10.0 + Vec3::Y * 1.4),
+            2 => (car_pos - fwd * 19.0 + Vec3::Y * 11.5, car_pos + fwd * 14.0 + Vec3::Y * 1.0),
+            _ => (car_pos - fwd * 7.2 + Vec3::Y * 2.45, car_pos + fwd * 7.5 + Vec3::Y * 1.05),
+        };
         self.smooth_cam_eye = self.smooth_cam_eye.lerp(desired_eye, (dt * 7.5).min(1.0));
         self.smooth_cam_target = self.smooth_cam_target.lerp(desired_target, (dt * 9.5).min(1.0));
         self.camera.set_look_at(self.smooth_cam_eye, self.smooth_cam_target, Vec3::Y);
@@ -814,6 +965,9 @@ impl DhakaHorizonApp {
             _ => return,
         };
         match mat_name {
+            "meadow_grass" => {
+                let _ = self.renderer.upload_material_texture(self.mat_ground, slot, w, h, rgba);
+            }
             "asphalt_wet" => {
                 let _ = self.renderer.upload_material_texture(self.mat_asphalt, slot, w, h, rgba);
             }
@@ -831,12 +985,15 @@ impl DhakaHorizonApp {
             "car_paint" => {
                 let _ = self.renderer.upload_material_texture(self.mat_car_paint, slot, w, h, rgba);
             }
+            "car_carbon" => {
+                let _ = self.renderer.upload_material_texture(self.mat_car_carbon, slot, w, h, rgba);
+            }
             _ => {}
         }
     }
 
-    /// Decodes a streamed Blender 5.3 `.glb` pack (`dhaka_buildings.glb`, `dhaka_street_life.glb`, etc.)
-    /// and hot-swaps every matching modular Dhaka mesh slot with zero frame drops!
+    /// Decodes a streamed Blender 5.3 `.glb` pack (`vx09_hypercar.glb`, `dhaka_buildings.glb`,
+    /// `dhaka_street_life.glb`) and hot-swaps every matching modular mesh slot with zero frame drops!
     fn load_glb_pack(&mut self, _asset_name: &str, bytes: &[u8]) -> u32 {
         let Ok(scene) = load_glb_scene(bytes) else {
             return 0;
@@ -853,6 +1010,14 @@ impl DhakaHorizonApp {
                 continue;
             };
             let target_slot = match node.name.as_str() {
+                "Chassis" => Some(self.mesh_car_chassis),
+                "Canopy_Glass" => Some(self.mesh_car_glass),
+                "Carbon_Aero" => Some(self.mesh_car_carbon),
+                "Active_Wing" => Some(self.mesh_car_wing),
+                "Headlights" => Some(self.mesh_car_headlights),
+                "Taillights" => Some(self.mesh_car_taillights),
+                "Tire" => Some(self.mesh_car_tire),
+                "Rim" => Some(self.mesh_car_rim),
                 "Dhaka_Apartment" => Some(self.mesh_apartment),
                 "Shopping_Mall" => Some(self.mesh_mall),
                 "Mall_Atrium_Glass" => Some(self.mesh_mall_glass),
