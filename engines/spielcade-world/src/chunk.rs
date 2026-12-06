@@ -504,7 +504,8 @@ fn plan_chunk_structures(
     }
 
     // 1b. Bay Sea & Golden Beach (`CoastalSea`): keep the Southern (-Z) half wide open for animated ocean surf!
-    //     Line only the landward (+Z) Marine Drive side with coastal gazebo/seaside shop clear of the water!
+    //     Line the landward (+Z) Marine Drive side with coastal pavilion/cafe and rest Bangladeshi Nouka boats
+    //     & striped umbrellas right on the golden beach strip overlooking the lapping waves!
     if district == DhakaDistrict::CoastalSea {
         let pavilion_pos = Vec3::new(center.x - 28.0, 0.0, center.z + 28.0);
         if !road_layout.corridor_contains_point(pavilion_pos, 5.5) {
@@ -531,6 +532,22 @@ fn plan_chunk_structures(
                 collider_half_extents: Some(Vec3::new(4.9, 2.4, 4.4)),
                 collider_y_center: 2.4,
             });
+        }
+        // Wooden Bangladeshi Fishing Nouka Boat, coastal boulders & colorful beach umbrella on the golden sand!
+        for (bx, yaw_off) in [(-24.0_f32, 0.28_f32), (26.0_f32, -0.35_f32)] {
+            let boat_pos = Vec3::new(center.x + bx, 0.0, center.z - (road_layout.hub_half_extent + 3.2));
+            if !road_layout.corridor_contains_point(boat_pos, 3.0) {
+                out.push(PlannedStructure {
+                    class: MeshClass::CoastalBeachBoat,
+                    pos: boat_pos,
+                    yaw: yaw_off + (next_f32(&mut rng) - 0.5) * 0.4,
+                    scale: Vec3::splat(0.95 + next_f32(&mut rng) * 0.20),
+                    tint: [1.0, 1.0, 1.0, 0.0],
+                    casts_shadow: true,
+                    collider_half_extents: Some(Vec3::new(3.0, 0.8, 1.3)),
+                    collider_y_center: 0.8,
+                });
+            }
         }
         return out;
     }
@@ -577,14 +594,40 @@ fn plan_chunk_structures(
     }
 
     // 1d. Sylhet Mountain Hills (`MountainHills`) & Lawachara Tropical Jungle (`TropicalJungle`):
-    //     Keep roadsides natural & wide open for dense forests and W2's 3D Blender Mountains, with rare scenic lodges!
+    //     Place towering sculpted 3D Mountain Massifs (`MountainPeakRidge`, 35m–75m tall!) cleanly outside
+    //     the scenic highland road in MountainHills, plus occasional scenic hill gazebos / forest lodges!
     if matches!(district, DhakaDistrict::MountainHills | DhakaDistrict::TropicalJungle) {
+        if district == DhakaDistrict::MountainHills {
+            for &(qx, qz) in &[(-1.0_f32, 1.0_f32), (1.0_f32, -1.0_f32), (-1.0_f32, -1.0_f32)] {
+                let mpos = Vec3::new(
+                    center.x + qx * 41.0 + (next_f32(&mut rng) - 0.5) * 6.0,
+                    0.0,
+                    center.z + qz * 41.0 + (next_f32(&mut rng) - 0.5) * 6.0,
+                );
+                if !road_layout.corridor_contains_point(mpos, 18.5) {
+                    let s_xz = 0.54 + next_f32(&mut rng) * 0.24;
+                    let s_y = 1.05 + next_f32(&mut rng) * 0.85; // 32m–58m towering highland cliffs beside road!
+                    out.push(PlannedStructure {
+                        class: MeshClass::MountainPeakRidge,
+                        pos: mpos,
+                        yaw: next_f32(&mut rng) * std::f32::consts::TAU,
+                        scale: Vec3::new(s_xz, s_y, s_xz),
+                        tint: [0.94 + next_f32(&mut rng) * 0.10, 0.98, 0.92, 0.0],
+                        casts_shadow: true,
+                        collider_half_extents: Some(Vec3::new(16.0 * s_xz, 10.0 * s_y, 14.0 * s_xz)),
+                        collider_y_center: 10.0 * s_y,
+                    });
+                }
+            }
+        }
         let r_lodge = next_f32(&mut rng);
         if r_lodge > 0.42 {
             let sx = if r_lodge > 0.72 { 1.0_f32 } else { -1.0_f32 };
             let sz = if next_f32(&mut rng) > 0.5 { 1.0_f32 } else { -1.0_f32 };
-            let lpos = Vec3::new(center.x + sx * 34.0, 0.0, center.z + sz * 34.0);
-            if !road_layout.corridor_contains_point(lpos, 7.5) {
+            let lpos = Vec3::new(center.x + sx * 30.0, 0.0, center.z + sz * 30.0);
+            if !road_layout.corridor_contains_point(lpos, 7.5)
+                && out.iter().all(|p| p.pos.distance(lpos) > 22.0)
+            {
                 let is_mtn = district == DhakaDistrict::MountainHills;
                 out.push(PlannedStructure {
                     class: if is_mtn { MeshClass::ParkGazebo } else { MeshClass::CornerShopSmall },
@@ -1073,10 +1116,26 @@ pub fn populate_chunk_ecs(
                     InstancedMeshRef::static_prop(class, dhaka_facade_tint(next_f32(&mut rng)), false),
                 ),
             );
-        } else if matches!(district, DhakaDistrict::TropicalJungle | DhakaDistrict::MountainHills) {
-            for k in 0..3 {
-                let ox = (next_f32(&mut rng) - 0.5) * 86.0;
-                let oz = (next_f32(&mut rng) - 0.5) * 86.0;
+        } else if district == DhakaDistrict::MountainHills {
+            // Majestic 70m–112m distant Sylhet/Chittagong Mountain Range visible on the NW skyline!
+            let s_xz = 1.25 + next_f32(&mut rng) * 0.45;
+            let s_y = 2.15 + next_f32(&mut rng) * 1.10;
+            world.spawn_in_chunk(
+                coord,
+                lod,
+                (
+                    Transform {
+                        pos: Vec3::new(center.x, 0.0, center.z),
+                        rot: glam::Quat::from_rotation_y(next_f32(&mut rng) * std::f32::consts::TAU),
+                        scale: Vec3::new(s_xz, s_y, s_xz),
+                    },
+                    InstancedMeshRef::static_prop(MeshClass::MountainPeakRidge, [0.92, 0.96, 0.92, 0.0], false),
+                ),
+            );
+        } else if district == DhakaDistrict::TropicalJungle {
+            for k in 0..4 {
+                let ox = (next_f32(&mut rng) - 0.5) * 90.0;
+                let oz = (next_f32(&mut rng) - 0.5) * 90.0;
                 world.spawn_in_chunk(
                     coord,
                     lod,
@@ -1084,9 +1143,9 @@ pub fn populate_chunk_ecs(
                         Transform {
                             pos: Vec3::new(center.x + ox, 0.0, center.z + oz),
                             rot: glam::Quat::from_rotation_y(next_f32(&mut rng) * std::f32::consts::TAU),
-                            scale: Vec3::splat(1.35 + (k as f32) * 0.22),
+                            scale: Vec3::splat(1.15 + (k as f32) * 0.16),
                         },
-                        InstancedMeshRef::static_prop(MeshClass::TreeBanyan, [0.76, 0.94, 0.72, 0.0], false),
+                        InstancedMeshRef::static_prop(MeshClass::TreeJungleCanopy, [0.76, 0.94, 0.72, 0.0], false),
                     ),
                 );
             }
@@ -1175,38 +1234,73 @@ pub fn populate_chunk_ecs(
         let r_tree = next_f32(&mut rng);
         let tree_class = match district {
             DhakaDistrict::CoastalSea => {
-                if r_tree < 0.78 {
+                if r_tree < 0.72 {
                     MeshClass::TreePalm
+                } else if r_tree < 0.88 {
+                    MeshClass::FieldBananaShrub
                 } else {
                     MeshClass::TreeBanyan
                 }
             }
             DhakaDistrict::TropicalJungle => {
-                if r_tree < 0.62 {
+                if r_tree < 0.34 {
+                    MeshClass::TreeJungleCanopy
+                } else if r_tree < 0.56 {
+                    MeshClass::JungleBambooGrove
+                } else if r_tree < 0.76 {
+                    MeshClass::FieldBananaShrub
+                } else if r_tree < 0.90 {
                     MeshClass::TreeBanyan
-                } else if r_tree < 0.85 {
-                    MeshClass::TreePalm
                 } else {
+                    MeshClass::TreePalm
+                }
+            }
+            DhakaDistrict::MountainHills => {
+                if r_tree < 0.30 {
+                    MeshClass::TreeJungleCanopy
+                } else if r_tree < 0.56 {
+                    MeshClass::JungleBambooGrove
+                } else if r_tree < 0.80 {
+                    MeshClass::TreeBanyan
+                } else {
+                    MeshClass::FieldBananaShrub
+                }
+            }
+            DhakaDistrict::RuralVillage | DhakaDistrict::RoadsideParkField => {
+                if r_tree < 0.24 {
+                    MeshClass::TreeBanyan
+                } else if r_tree < 0.44 {
                     MeshClass::TreeKrishnachura
+                } else if r_tree < 0.62 {
+                    MeshClass::TreePalm
+                } else if r_tree < 0.80 {
+                    MeshClass::JungleBambooGrove
+                } else {
+                    MeshClass::FieldBananaShrub
                 }
             }
             _ => {
                 if r_tree < 0.34 {
                     MeshClass::TreeKrishnachura
-                } else if r_tree < 0.70 {
+                } else if r_tree < 0.66 {
                     MeshClass::TreeBanyan
-                } else {
+                } else if r_tree < 0.84 {
                     MeshClass::TreePalm
+                } else {
+                    MeshClass::FieldBananaShrub
                 }
             }
         };
         let tree_tint = if tree_class == MeshClass::TreeKrishnachura {
             [1.04 + next_f32(&mut rng) * 0.08, 0.88 + next_f32(&mut rng) * 0.10, 0.78, 0.0]
         } else if district == DhakaDistrict::TropicalJungle {
-            [0.72 + next_f32(&mut rng) * 0.18, 0.94 + next_f32(&mut rng) * 0.12, 0.72 + next_f32(&mut rng) * 0.12, 0.0]
+            [0.74 + next_f32(&mut rng) * 0.18, 0.94 + next_f32(&mut rng) * 0.12, 0.74 + next_f32(&mut rng) * 0.12, 0.0]
         } else {
             [0.86 + next_f32(&mut rng) * 0.20, 0.96 + next_f32(&mut rng) * 0.10, 0.82 + next_f32(&mut rng) * 0.12, 0.0]
         };
+        let casts_tree_shadow = is_ring0
+            && idx < 6
+            && !matches!(tree_class, MeshClass::TreePalm | MeshClass::FieldBananaShrub);
         world.spawn_in_chunk(
             coord,
             lod,
@@ -1217,7 +1311,7 @@ pub fn populate_chunk_ecs(
                     scale: Vec3::splat(scale),
                 },
                 // Cap tree shadows tightly to nearby hero trees so lush forests run at locked 60 FPS!
-                InstancedMeshRef::static_prop(tree_class, tree_tint, is_ring0 && idx < 6 && tree_class != MeshClass::TreePalm),
+                InstancedMeshRef::static_prop(tree_class, tree_tint, casts_tree_shadow),
             ),
         );
     }
@@ -1433,26 +1527,53 @@ pub fn populate_chunk_ecs(
         );
     }
 
-    // 4e. 3 circling Dhaka sky birds per Ring-0 chunk (9 chunks × 3 = 27 live birds overhead!)
-    for b in 0..3u16 {
-        let flock_id = (((coord.cx & 0xF) << 8) ^ ((coord.cz & 0xF) << 4) ^ (b as i32)) as u16;
+    // 4e. 17 sculpted wing-flapping sky birds per Ring-0 chunk (9 chunks × 17 = 153 live flocking birds!)
+    //     White Coastal Seagulls over Bay Sea, soaring Highland Eagles over Mountains, Dhaka Black Kites & Crows elsewhere!
+    for b in 0..17u16 {
+        let flock_id = (((coord.cx & 0x7) << 9) ^ ((coord.cz & 0x7) << 6) ^ (b as i32)) as u16;
+        let phase_seed = next_f32(&mut rng);
+        let alt_base = match district {
+            DhakaDistrict::MountainHills => 34.0 + next_f32(&mut rng) * 28.0,
+            DhakaDistrict::CoastalSea => 16.0 + next_f32(&mut rng) * 22.0,
+            _ => 22.0 + next_f32(&mut rng) * 28.0,
+        };
+        let bird_scale = match district {
+            DhakaDistrict::MountainHills => 1.15 + next_f32(&mut rng) * 0.38,
+            DhakaDistrict::CoastalSea => 0.92 + next_f32(&mut rng) * 0.26,
+            _ => 0.85 + next_f32(&mut rng) * 0.34,
+        };
+        let bird_tint = match district {
+            DhakaDistrict::CoastalSea => [0.96, 0.98, 1.00, phase_seed], // Crisp white Bay of Bengal Seagulls!
+            DhakaDistrict::MountainHills => [0.34, 0.25, 0.17, phase_seed], // Golden-brown Highland Eagles!
+            _ => {
+                if b % 3 == 0 {
+                    [0.92, 0.93, 0.95, phase_seed] // White Cattle Egret / Heron flocks over fields & town!
+                } else if b % 2 == 0 {
+                    [0.28, 0.22, 0.17, phase_seed] // Dhaka Black Kite (Cheel)
+                } else {
+                    [0.16, 0.17, 0.19, phase_seed] // Dhaka House Crow
+                }
+            }
+        };
+        let spread_x = (next_f32(&mut rng) - 0.5) * 90.0;
+        let spread_z = (next_f32(&mut rng) - 0.5) * 90.0;
         world.spawn_in_chunk(
             coord,
             lod,
             (
-                Transform::from_pos(Vec3::new(
-                    center.x + (b as f32 - 1.0) * 14.0,
-                    26.0 + (b as f32) * 3.5,
-                    center.z,
-                )),
+                Transform {
+                    pos: Vec3::new(center.x + spread_x, alt_base, center.z + spread_z),
+                    rot: glam::Quat::IDENTITY,
+                    scale: Vec3::splat(bird_scale),
+                },
                 Velocity::default(),
                 BirdComp {
                     flock_id,
-                    wing_phase: next_f32(&mut rng),
-                    cruise_altitude: 25.0 + (b as f32) * 4.0,
+                    wing_phase: phase_seed,
+                    cruise_altitude: alt_base,
                     home_center: center,
                 },
-                InstancedMeshRef::static_prop(MeshClass::SkyBird, [0.14, 0.15, 0.18, 0.0], false),
+                InstancedMeshRef::static_prop(MeshClass::SkyBird, bird_tint, false),
             ),
         );
     }
@@ -1535,13 +1656,13 @@ mod tests {
         let mut streamer = ChunkStreamer::new(2026);
         streamer.update(Vec3::new(64.0, 0.0, 64.0), &mut world);
 
-        // Across 49 active chunks (including the full 6-vehicle Dhaka Fleet!), unique GPU-instanced
-        // MeshClass buckets + 7 road/ground batches + 9 player draws must stay <= 52 (hard cap <= 60)!
+        // Across 49 active chunks (all 8 biomes + HD nature/mountains + 6-vehicle fleet!), unique GPU-instanced
+        // MeshClass buckets + 8 road/ground/sea batches + 9 player draws must stay <= 58 (hard cap <= 60)!
         let buckets = world.collect_instanced_draws();
-        let estimated_main_draws = buckets.len() + 7 + 9;
+        let estimated_main_draws = buckets.len() + 8 + 9;
         assert!(
-            estimated_main_draws <= 52,
-            "City + Dhaka Vehicle Fleet draw-call budget exceeded: {estimated_main_draws} > 52 ({} prop classes)",
+            estimated_main_draws <= 58,
+            "8-Biome World + Nature HD draw-call budget exceeded: {estimated_main_draws} > 58 ({} prop classes)",
             buckets.len()
         );
         // Verify Ring-0 shadow partitioning cuts shadow instances dramatically relative to total instances
@@ -1621,5 +1742,35 @@ mod tests {
         let layout_hub = ChunkRoadLayout::generate(ChunkCoord::new(0, 0), seed);
         let vis_hub = build_chunk_road_visuals_for_biome(&layout_hub, DhakaDistrict::CommercialHub);
         assert!(vis_hub.footpaths.iter().all(|f| f.tint_emissive[3].abs() < 0.01));
+    }
+
+    #[test]
+    fn w2_nature_mountains_jungle_coastal_and_150_sky_birds_populate_cleanly() {
+        let mut world = OpenWorldEcs::new(2026);
+        let mut streamer = ChunkStreamer::new(2026);
+        streamer.update(Vec3::new(64.0, 0.0, 64.0), &mut world);
+        let buckets = world.collect_instanced_draws();
+
+        // 9 Ring-0 chunks × 17 sculpted birds = 153 live wing-flapping sky birds!
+        let bird_cnt = buckets.get(&MeshClass::SkyBird).map(|v| v.len()).unwrap_or(0);
+        assert!(bird_cnt >= 145, "Expected >= 145 flocking sky birds, got {bird_cnt}");
+
+        // Verify 3D Mountains, Jungle Canopy/Bamboo, and Coastal Beach Boats spawn cleanly in their biomes!
+        let mut mtn_world = OpenWorldEcs::new(2026);
+        populate_chunk_ecs(&mut mtn_world, ChunkCoord::new(-3, 3), ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::MountainHills);
+        assert!(mtn_world.collect_instanced_draws().get(&MeshClass::MountainPeakRidge).map(|v| v.len()).unwrap_or(0) >= 1);
+
+        let mut jgl_world = OpenWorldEcs::new(2026);
+        populate_chunk_ecs(&mut jgl_world, ChunkCoord::new(3, 3), ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::TropicalJungle);
+        let jgl_b = jgl_world.collect_instanced_draws();
+        assert!(
+            jgl_b.get(&MeshClass::TreeJungleCanopy).map(|v| v.len()).unwrap_or(0)
+                + jgl_b.get(&MeshClass::JungleBambooGrove).map(|v| v.len()).unwrap_or(0)
+                >= 4
+        );
+
+        let mut sea_world = OpenWorldEcs::new(2026);
+        populate_chunk_ecs(&mut sea_world, ChunkCoord::new(1, -2), ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::CoastalSea);
+        assert!(sea_world.collect_instanced_draws().get(&MeshClass::CoastalBeachBoat).map(|v| v.len()).unwrap_or(0) >= 1);
     }
 }

@@ -57,6 +57,9 @@ struct DhakaHorizonApp {
     mat_cockpit: usize,
     mat_vehicles: usize,
     mat_foliage: usize,
+    mat_nature_solid: usize,
+    mat_mountain: usize,
+    mat_sky_bird: usize,
     mat_banner: usize,
     mat_car_paint: usize,
     mat_car_carbon: usize,
@@ -94,6 +97,12 @@ struct DhakaHorizonApp {
     mesh_tree_krishnachura: usize,
     mesh_tree_banyan: usize,
     mesh_tree_palm: usize,
+    mesh_tree_jungle_canopy: usize,
+    mesh_bamboo_grove: usize,
+    mesh_banana_shrub: usize,
+    mesh_mountain_peak: usize,
+    mesh_beach_boat: usize,
+    mesh_sky_bird: usize,
     mesh_goalpost: usize,
     mesh_cricket_pitch: usize,
     mesh_park_wall: usize,
@@ -164,6 +173,11 @@ struct DhakaHorizonApp {
     tree_krishnachura_batch: usize,
     tree_banyan_batch: usize,
     tree_palm_batch: usize,
+    tree_jungle_batch: usize,
+    bamboo_grove_batch: usize,
+    banana_shrub_batch: usize,
+    mountain_peak_batch: usize,
+    beach_boat_batch: usize,
     stall_batch: usize,
     food_cart_batch: usize,
     billboard_batch: usize,
@@ -517,10 +531,37 @@ impl DhakaHorizonApp {
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
                 factors: [0.8, 1.0, 1.0, 0.0],
-                emissive_flags: [1.0, 1.0, 1.0, 14.0], // Mode 14.0: GPU wind-swaying textured Dhaka foliage!
+                emissive_flags: [1.0, 1.0, 1.0, 14.0], // Mode 14.0: GPU wind-swaying HD botanical foliage (`dhaka_nature_hd`)!
             },
             [86, 134, 62, 255],
-            [224, 238, 0, 255],
+            [224, 240, 0, 255],
+        );
+        let mat_nature_solid = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [0.85, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Solid matte coastal boats, boulders & umbrellas (`dhaka_nature_hd`)!
+            },
+            [142, 118, 92, 255],
+            [228, 224, 0, 255],
+        );
+        let mat_mountain = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [0.95, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 8.0], // Mode 8.0: Scenic Layered Sylhet/Chittagong Mountains (grass foothills -> granite cliff -> misty ridge)!
+            },
+            [116, 112, 102, 255],
+            [220, 236, 0, 255],
+        );
+        let mat_sky_bird = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [0.6, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 15.0], // Mode 15.0: Zero-CPU GPU Wing-Flapping Sky Birds (Black Kites, Crows & Coastal Seagulls)!
+            },
+            [218, 220, 226, 255],
+            [236, 230, 0, 255],
         );
         let mat_banner = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -571,6 +612,12 @@ impl DhakaHorizonApp {
         let mesh_tree_krishnachura = renderer.upload_mesh(&tree_mesh_data);
         let mesh_tree_banyan = renderer.upload_mesh(&tree_mesh_data);
         let mesh_tree_palm = renderer.upload_mesh(&tree_mesh_data);
+        let mesh_tree_jungle_canopy = renderer.upload_mesh(&tree_mesh_data);
+        let mesh_bamboo_grove = renderer.upload_mesh(&tree_mesh_data);
+        let mesh_banana_shrub = renderer.upload_mesh(&build_grounded_box(1.4, 1.2, 1.4));
+        let mesh_mountain_peak = renderer.upload_mesh(&build_grounded_box(24.0, 16.0, 20.0));
+        let mesh_beach_boat = renderer.upload_mesh(&build_grounded_box(2.6, 0.7, 1.1));
+        let mesh_sky_bird = renderer.upload_mesh(&build_monolith_box(0.75, 0.06, 0.24));
         let mesh_pan_stall = renderer.upload_mesh(&build_grounded_box(1.3, 1.25, 1.0));
         let mesh_food_cart = renderer.upload_mesh(&build_grounded_box(1.0, 1.2, 0.65));
         let mesh_billboard = renderer.upload_mesh(&build_grounded_box(4.2, 4.8, 0.35));
@@ -590,7 +637,6 @@ impl DhakaHorizonApp {
         let mesh_veh_police_suv = renderer.upload_mesh(&build_grounded_box(0.98, 0.99, 2.43));
         let mesh_veh_sedan = renderer.upload_mesh(&build_grounded_box(0.90, 0.73, 2.28));
         let mesh_veh_hatchback = renderer.upload_mesh(&build_grounded_box(0.86, 0.76, 1.97));
-        let bird_m = renderer.upload_mesh(&build_monolith_box(0.55, 0.08, 0.24));
 
         let park_ground_batch = renderer.add_instanced_batch(ground_m, mat_ground, 0.0, 0.96, 0.0, false, &[]);
         let urban_ground_batch = renderer.add_instanced_batch(ground_m, mat_urban_ground, 0.0, 0.96, 0.0, false, &[]);
@@ -610,6 +656,11 @@ impl DhakaHorizonApp {
         let tree_krishnachura_batch = renderer.add_instanced_batch(mesh_tree_krishnachura, mat_foliage, 1.0, 1.0, 0.0, true, &[]);
         let tree_banyan_batch = renderer.add_instanced_batch(mesh_tree_banyan, mat_foliage, 1.0, 1.0, 0.0, true, &[]);
         let tree_palm_batch = renderer.add_instanced_batch(mesh_tree_palm, mat_foliage, 1.0, 1.0, 0.0, false, &[]);
+        let tree_jungle_batch = renderer.add_instanced_batch(mesh_tree_jungle_canopy, mat_foliage, 1.0, 1.0, 0.0, true, &[]);
+        let bamboo_grove_batch = renderer.add_instanced_batch(mesh_bamboo_grove, mat_foliage, 1.0, 1.0, 0.0, false, &[]);
+        let banana_shrub_batch = renderer.add_instanced_batch(mesh_banana_shrub, mat_foliage, 1.0, 1.0, 0.0, false, &[]);
+        let mountain_peak_batch = renderer.add_instanced_batch(mesh_mountain_peak, mat_mountain, 0.0, 0.94, 0.0, true, &[]);
+        let beach_boat_batch = renderer.add_instanced_batch(mesh_beach_boat, mat_nature_solid, 1.0, 1.0, 0.0, true, &[]);
         let stall_batch = renderer.add_instanced_batch(mesh_pan_stall, mat_street_life, 1.0, 1.0, 0.0, true, &[]);
         let food_cart_batch = renderer.add_instanced_batch(mesh_food_cart, mat_street_life, 1.0, 1.0, 0.0, false, &[]);
         let billboard_batch = renderer.add_instanced_batch(mesh_billboard, mat_street_life, 1.0, 1.0, 0.0, true, &[]);
@@ -629,7 +680,7 @@ impl DhakaHorizonApp {
         let veh_police_suv_batch = renderer.add_instanced_batch(mesh_veh_police_suv, mat_vehicles, 1.0, 1.0, 0.35, true, &[]);
         let veh_sedan_batch = renderer.add_instanced_batch(mesh_veh_sedan, mat_vehicles, 1.0, 1.0, 0.45, true, &[]);
         let veh_hatchback_batch = renderer.add_instanced_batch(mesh_veh_hatchback, mat_vehicles, 1.0, 1.0, 0.40, false, &[]);
-        let bird_batch = renderer.add_instanced_batch(bird_m, 0, 0.1, 0.7, 0.0, false, &[]);
+        let bird_batch = renderer.add_instanced_batch(mesh_sky_bird, mat_sky_bird, 0.0, 0.88, 0.0, false, &[]);
 
         // 3. Boot `OpenWorldEcs` + `ChunkStreamer` around Chunk (0, 0) facing East (+X) straight toward
         //    the Dhaka Clock Tower, Median-Divided Boulevard & Lush Green Roadside Park Field at (1, 0)!
@@ -884,6 +935,9 @@ impl DhakaHorizonApp {
             mat_cockpit,
             mat_vehicles,
             mat_foliage,
+            mat_nature_solid,
+            mat_mountain,
+            mat_sky_bird,
             mat_banner,
             mat_car_paint,
             mat_car_carbon,
@@ -920,6 +974,12 @@ impl DhakaHorizonApp {
             mesh_tree_krishnachura,
             mesh_tree_banyan,
             mesh_tree_palm,
+            mesh_tree_jungle_canopy,
+            mesh_bamboo_grove,
+            mesh_banana_shrub,
+            mesh_mountain_peak,
+            mesh_beach_boat,
+            mesh_sky_bird,
             mesh_goalpost,
             mesh_cricket_pitch,
             mesh_park_wall,
@@ -990,6 +1050,11 @@ impl DhakaHorizonApp {
             tree_krishnachura_batch,
             tree_banyan_batch,
             tree_palm_batch,
+            tree_jungle_batch,
+            bamboo_grove_batch,
+            banana_shrub_batch,
+            mountain_peak_batch,
+            beach_boat_batch,
             stall_batch,
             food_cart_batch,
             billboard_batch,
@@ -1010,7 +1075,7 @@ impl DhakaHorizonApp {
             veh_sedan_batch,
             veh_hatchback_batch,
             bird_batch,
-            bird_instances: Vec::with_capacity(64),
+            bird_instances: Vec::with_capacity(180),
             signal_instances: Vec::with_capacity(16),
             parked_cng: (Vec::new(), 0),
             parked_rickshaw: (Vec::new(), 0),
@@ -1232,6 +1297,11 @@ impl DhakaHorizonApp {
         upload_class(self.tree_krishnachura_batch, MeshClass::TreeKrishnachura);
         upload_class(self.tree_banyan_batch, MeshClass::TreeBanyan);
         upload_class(self.tree_palm_batch, MeshClass::TreePalm);
+        upload_class(self.tree_jungle_batch, MeshClass::TreeJungleCanopy);
+        upload_class(self.bamboo_grove_batch, MeshClass::JungleBambooGrove);
+        upload_class(self.banana_shrub_batch, MeshClass::FieldBananaShrub);
+        upload_class(self.mountain_peak_batch, MeshClass::MountainPeakRidge);
+        upload_class(self.beach_boat_batch, MeshClass::CoastalBeachBoat);
         upload_class(self.stall_batch, MeshClass::PanTeaStall);
         upload_class(self.food_cart_batch, MeshClass::StreetFoodCart);
         upload_class(self.billboard_batch, MeshClass::OverheadBillboard);
@@ -2150,8 +2220,13 @@ impl DhakaHorizonApp {
             }
             "dhaka_street_life" => {
                 let _ = self.renderer.upload_material_texture(self.mat_street_life, slot, w, h, rgba);
-                let _ = self.renderer.upload_material_texture(self.mat_foliage, slot, w, h, rgba);
                 let _ = self.renderer.upload_material_texture(self.mat_banner, slot, w, h, rgba);
+            }
+            "dhaka_nature_hd" => {
+                let _ = self.renderer.upload_material_texture(self.mat_foliage, slot, w, h, rgba);
+                let _ = self.renderer.upload_material_texture(self.mat_nature_solid, slot, w, h, rgba);
+                let _ = self.renderer.upload_material_texture(self.mat_mountain, slot, w, h, rgba);
+                let _ = self.renderer.upload_material_texture(self.mat_sky_bird, slot, w, h, rgba);
             }
             "dhaka_parks" => {
                 let _ = self.renderer.upload_material_texture(self.mat_parks, slot, w, h, rgba);
@@ -2224,9 +2299,16 @@ impl DhakaHorizonApp {
                 "Roadside_Banner" => Some(self.mesh_banner),
                 "Park_Bench" => Some(self.mesh_bench),
                 "Traffic_Signal_Pole" => Some(self.mesh_signal_pole),
-                "Tree_Krishnachura" => Some(self.mesh_tree_krishnachura),
-                "Tree_Banyan" => Some(self.mesh_tree_banyan),
-                "Tree_Palm" => Some(self.mesh_tree_palm),
+                // HD Organic Nature, 3D Mountains, Coastal Boats & Sculpted Sky Birds (`dhaka_nature_hd.glb`)
+                "Tree_Krishnachura_HD" => Some(self.mesh_tree_krishnachura),
+                "Tree_Mango_Banyan_HD" => Some(self.mesh_tree_banyan),
+                "Tree_Coconut_Palm_HD" => Some(self.mesh_tree_palm),
+                "Tree_Jungle_Canopy_HD" => Some(self.mesh_tree_jungle_canopy),
+                "Jungle_Bamboo_Grove" => Some(self.mesh_bamboo_grove),
+                "Field_Banana_Shrub_Cluster" => Some(self.mesh_banana_shrub),
+                "Mountain_Peak_Ridge" => Some(self.mesh_mountain_peak),
+                "Coastal_Beach_Boat_Props" => Some(self.mesh_beach_boat),
+                "Bird_Sky_Flock" => Some(self.mesh_sky_bird),
                 "Football_Goalpost" => Some(self.mesh_goalpost),
                 "Cricket_Pitch_Set" => Some(self.mesh_cricket_pitch),
                 "Park_Boundary_Wall" => Some(self.mesh_park_wall),

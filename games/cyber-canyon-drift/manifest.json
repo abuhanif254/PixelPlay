@@ -54,7 +54,7 @@
   },
   "runtime": {
     "engine": "rust-wgpu",
-    "wasmVersion": "3.10.0",
+    "wasmVersion": "3.11.0",
     "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
     "wasmEntrypoint": "game.wasm",
     "jsGlueEntrypoint": "game.js",
@@ -87,6 +87,16 @@
       "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
     ],
     "changelog": [
+      {
+        "version": "3.11.0",
+        "date": "2026-12-06",
+        "notes": [
+          "World Expansion Milestone W2 — Photorealistic Sky v3.5, High-Detail Blender 5.3 Organic Nature, 3D Sylhet/Chittagong Mountains, Jungle Flora & 150+ Sculpted Wing-Flapping Sky Birds.",
+          "Upgraded `sky_shader.wgsl` to Photorealistic Sky v3.5: Rayleigh azure zenith + golden-hour Mie scattering, 5-octave domain-warped 3D sunlit cumulus clouds with directional sun self-shadowing & silver lining, high-altitude wispy cirrus streaks, crisp solar corona & twinkling starfield.",
+          "Sculpted & EEVEE-audited `dhaka_nature_hd.glb` (`800.3 KB`, 0 warnings) + 1024px botanical/geological PBR atlas featuring 9 HD organic assets: multi-branched Mango/Banyan, Krishnachura umbrella, 15-frond Coconut Palm, 17.5m Jungle Canopy giant, feathery Bamboo Grove, Banana & Shrub cluster, sculpted 3D twin-peak Mountain Range (`Mode 8.0` grass-to-granite blending), Bangladeshi wooden Nouka fishing boat + striped beach umbrella, and aerodynamic M-arch Birds.",
+          "Wired Zero-CPU GPU Vertex Wing-Flapping (`Mode 15.0` in `pbr_shader.wgsl`) with natural flap-and-soar cadence across 153 live banking sky birds (White Coastal Seagulls over Bay Sea, Highland Eagles over Mountains, Dhaka Black Kites & Egrets over Town/Fields)."
+        ]
+      },
       {
         "version": "3.10.0",
         "date": "2026-12-06",

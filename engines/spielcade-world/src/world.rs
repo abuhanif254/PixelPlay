@@ -117,23 +117,40 @@ impl OpenWorldEcs {
             mesh.anim_phase = (mesh.anim_phase + dt * rate).fract();
         }
 
-        // 3. Step simple circling sky birds (full Boids flocking arrives in Phase 5 Day 31)
+        // 3. Step 150+ circling & soaring sky bird flocks with realistic banking turns & GPU wingbeat seeds!
         let t = self.elapsed_sec;
         for (_e, (bird, xform, vel, mesh)) in
             self.ecs.query_mut::<(&mut BirdComp, &mut Transform, &mut Velocity, &mut InstancedMeshRef)>()
         {
-            bird.wing_phase = (bird.wing_phase + dt * 2.8).fract();
-            mesh.anim_phase = bird.wing_phase;
-            let ang = t * 0.28 + (bird.flock_id as f32) * 1.1;
-            let radius = 34.0 + ((bird.flock_id % 4) as f32) * 9.0;
-            let target = bird.home_center
-                + Vec3::new(ang.cos() * radius, bird.cruise_altitude + (ang * 2.0).sin() * 2.5, ang.sin() * radius);
+            let fid = bird.flock_id as f32;
+            let flock_grp = (bird.flock_id / 5) as f32;
+            let member_idx = (bird.flock_id % 5) as f32;
+            let speed_rate = 0.22 + (flock_grp.sin() * 0.5 + 0.5) * 0.14;
+            let cw = if (bird.flock_id & 1) == 0 { 1.0_f32 } else { -1.0_f32 };
+            let ang = t * speed_rate * cw + flock_grp * 1.7 + member_idx * 0.26;
+            let radius = 24.0 + ((bird.flock_id % 7) as f32) * 7.5;
+            // Subtle elliptical figure-8 thermal drift so flocks weave naturally across the whole sky!
+            let rx = ang.cos() * radius + (ang * 0.5 + flock_grp).sin() * 10.0;
+            let rz = ang.sin() * (radius * 0.86) + (ang * 0.5 - flock_grp).cos() * 8.0;
+            let ry = bird.cruise_altitude
+                + (ang * 1.5 + member_idx).sin() * 3.2
+                + (t * 0.35 + fid).cos() * 1.4;
+            let target = bird.home_center + Vec3::new(rx, ry, rz);
             let dir = (target - xform.pos).normalize_or_zero();
-            vel.linear = dir * 11.5;
+            let cruise_v = 10.5 + (member_idx * 0.85);
+            vel.linear = dir * cruise_v;
             xform.pos += vel.linear * dt;
             if dir.length_squared() > 0.01 {
-                xform.rot = glam::Quat::from_rotation_y(dir.x.atan2(dir.z));
+                let yaw = dir.x.atan2(dir.z);
+                let pitch = (-dir.y * 0.45).clamp(-0.35, 0.35);
+                let bank = cw * 0.26; // Natural aerodynamic banking roll into circular thermals!
+                xform.rot = glam::Quat::from_rotation_y(yaw)
+                    * glam::Quat::from_rotation_x(pitch)
+                    * glam::Quat::from_rotation_z(bank);
             }
+            // Keep stable per-bird wingbeat phase seed in `tint_emissive[3]` for zero-CPU Mode 15.0 GPU flapping!
+            mesh.anim_phase = bird.wing_phase;
+            mesh.tint_emissive[3] = bird.wing_phase;
         }
     }
 

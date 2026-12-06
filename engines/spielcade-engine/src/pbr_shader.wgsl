@@ -123,31 +123,52 @@ struct VertexOutput {
 
 const PI: f32 = 3.14159265359;
 
-/// Zero-CPU-cost GPU vertex wind sway for Dhaka trees (mode 9.0) and roadside banners (mode 11.0).
-/// Early-outs in 1 instruction when global wind is zero (e.g. Cyber-Canyon Drift).
-fn apply_wind_sway(world_pos: vec3<f32>, local_y: f32, uv_y: f32) -> vec3<f32> {
+/// Zero-CPU-cost GPU vertex animation for foliage wind sway (modes 9.0, 14.0),
+/// fluttering roadside banners (mode 11.0), and wing-flapping sky birds (mode 15.0)!
+fn apply_wind_sway(
+    world_pos: vec3<f32>,
+    local_pos: vec3<f32>,
+    uv_y: f32,
+    inst_alpha: f32,
+    model_up: vec3<f32>,
+) -> vec3<f32> {
+    let mode = mat.emissive_flags.w;
+    let t = frame.accent_color.w;
+
+    // Mode 15.0: Zero-CPU GPU Wing-Flapping Sky Birds (Black Kites, Dhaka Crows & Coastal Seagulls!)
+    if (mode > 14.5 && mode < 15.5) {
+        let wing_span = abs(local_pos.x);
+        let seed = inst_alpha;
+        let flap_freq = 6.0 + fract(seed * 3.71) * 2.0;
+        let cycle = t * flap_freq + seed * 6.28318;
+        // Authentic flap-and-soar cadence (3s active wingbeats -> 2s graceful gliding!)
+        let glide_env = 0.22 + 0.78 * smoothstep(-0.22, 0.46, sin(t * 0.82 + seed * 11.3));
+        let flap_y = (sin(cycle) * 0.64 * glide_env + 0.09 * (1.0 - glide_env)) * wing_span * (0.48 + wing_span * 0.85);
+        let body_bob = -sin(cycle) * 0.042 * glide_env * (1.0 - smoothstep(0.0, 0.14, wing_span));
+        let up_dir = normalize(model_up + vec3<f32>(0.0, 0.0001, 0.0));
+        return world_pos + up_dir * (flap_y + body_bob);
+    }
+
     let wind = frame.wind_env.xy;
     let wind_speed2 = dot(wind, wind);
     if (wind_speed2 <= 0.0001) {
         return world_pos;
     }
-    let mode = mat.emissive_flags.w;
-    // Mode 9.0 = Alpine Pines, Mode 14.0 = Dhaka Textured Foliage (Krishnachura/Banyan/Palm), Mode 11.0 = Banners
+    // Mode 9.0 = Alpine Pines, Mode 14.0 = Dhaka Textured Foliage (Mango/Banyan/Krishnachura/Palm/Jungle/Bamboo), Mode 11.0 = Banners
     let is_foliage = (mode > 8.5 && mode < 9.5) || (mode > 13.5 && mode < 14.5);
     let is_banner = mode > 10.5 && mode < 11.5;
     if (!is_foliage && !is_banner) {
         return world_pos;
     }
-    let t = frame.accent_color.w;
     let wind_speed = sqrt(wind_speed2);
     let phase = world_pos.x * 0.27 + world_pos.z * 0.31 + t * (1.8 + wind_speed * 0.35);
     let bend = select(
         clamp(uv_y, 0.0, 1.0) * 0.14,
-        clamp(max(local_y - 1.2, 0.0) * 0.085, 0.0, 0.72),
+        clamp(max(local_pos.y - 1.2, 0.0) * 0.082, 0.0, 0.72),
         is_foliage
     );
     let gust = 0.65 + 0.35 * sin(phase);
-    let flutter = sin(phase * 2.3 + local_y * 1.4) * 0.18;
+    let flutter = sin(phase * 2.3 + local_pos.y * 1.4) * 0.18;
     let disp = wind * (bend * gust * 0.12) + vec2<f32>(-wind.y, wind.x) * (bend * flutter * 0.05);
     return vec3<f32>(world_pos.x + disp.x, world_pos.y, world_pos.z + disp.y);
 }
@@ -156,7 +177,8 @@ fn apply_wind_sway(world_pos: vec3<f32>, local_y: f32, uv_y: f32) -> vec3<f32> {
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let raw_world = obj.model * vec4<f32>(in.position, 1.0);
-    let swayed = apply_wind_sway(raw_world.xyz, in.position.y, in.uv.y);
+    let model_up = (obj.model * vec4<f32>(0.0, 1.0, 0.0, 0.0)).xyz;
+    let swayed = apply_wind_sway(raw_world.xyz, in.position, in.uv.y, obj.base_color.a, model_up);
     let world_position = vec4<f32>(swayed, 1.0);
     out.world_pos = world_position.xyz;
     out.world_normal = normalize((obj.model * vec4<f32>(in.normal, 0.0)).xyz);
@@ -175,7 +197,8 @@ fn vs_instanced(in: VertexInput, inst: InstanceInput) -> VertexOutput {
     var out: VertexOutput;
     let inst_model = mat4x4<f32>(inst.m0, inst.m1, inst.m2, inst.m3);
     let raw_world = inst_model * vec4<f32>(in.position, 1.0);
-    let swayed = apply_wind_sway(raw_world.xyz, in.position.y, in.uv.y);
+    let model_up = (inst_model * vec4<f32>(0.0, 1.0, 0.0, 0.0)).xyz;
+    let swayed = apply_wind_sway(raw_world.xyz, in.position, in.uv.y, inst.tint_emissive.a, model_up);
     let world_position = vec4<f32>(swayed, 1.0);
     out.world_pos = world_position.xyz;
     out.world_normal = normalize((inst_model * vec4<f32>(in.normal, 0.0)).xyz);
@@ -682,6 +705,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             clearcoat = 0.0;
             emissive = vec3<f32>(0.0);
         }
+    }
+
+    // Mode 15.0: Sculpted Wing-Flapping Sky Birds (matte feathers — dark kites, crows & coastal white seagulls!)
+    if (mode > 14.5 && mode < 15.5) {
+        metallic = 0.0;
+        roughness = 0.86;
+        clearcoat = 0.0;
+        emissive = vec3<f32>(0.0);
     }
 
     // Mode 16.0: Animated Shimmering Bay of Bengal Ocean Sea & Rolling White Shoreline Surf Foam!

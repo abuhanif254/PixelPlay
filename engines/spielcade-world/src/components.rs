@@ -152,6 +152,11 @@ pub enum MeshClass {
     BoulevardMedian = 27,
     DhakaUtilityPole = 28,
     BusStopShelter = 29,
+    TreeJungleCanopy = 44,
+    JungleBambooGrove = 45,
+    FieldBananaShrub = 46,
+    MountainPeakRidge = 47,
+    CoastalBeachBoat = 48,
     // Vehicles
     VehicleSupercar = 30,
     VehicleSedan = 31,
