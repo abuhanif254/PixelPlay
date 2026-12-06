@@ -149,4 +149,44 @@ mod tests {
             "canyon_props.glb must expose Tunnel_Arch_COL collider"
         );
     }
+
+    #[test]
+    fn real_baked_dhaka_buildings_glb_decodes_all_6_architectural_nodes_and_colliders() {
+        let bldg_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets-raw/dhaka-horizon/models/dhaka_buildings.glb");
+        if !bldg_path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(&bldg_path).expect("read dhaka_buildings.glb");
+        let scene = load_glb_scene(&bytes).expect("dhaka_buildings.glb must decode cleanly");
+
+        for expected_node in [
+            "Dhaka_Apartment",
+            "Shopping_Mall",
+            "Mall_Atrium_Glass",
+            "Corner_Shop_Large",
+            "Corner_Shop_Small",
+            "Dhaka_Police_Thana",
+        ] {
+            let mesh = scene
+                .mesh_by_node_name(expected_node)
+                .unwrap_or_else(|| panic!("dhaka_buildings.glb missing node {expected_node}"));
+            assert!(
+                !mesh.primitives.is_empty() && !mesh.primitives[0].vertices.is_empty(),
+                "Node {expected_node} must contain triangulated mesh geometry"
+            );
+        }
+        for expected_col in [
+            "Dhaka_Apartment_COL",
+            "Shopping_Mall_COL",
+            "Corner_Shop_Large_COL",
+            "Corner_Shop_Small_COL",
+            "Dhaka_Police_Thana_COL",
+        ] {
+            assert!(
+                scene.colliders.iter().any(|c| c.name == expected_col),
+                "dhaka_buildings.glb missing collider {expected_col}"
+            );
+        }
+    }
 }

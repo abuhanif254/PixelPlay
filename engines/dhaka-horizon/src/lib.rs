@@ -38,12 +38,19 @@ struct DhakaHorizonApp {
     player_rig: VehicleRig,
     player_car_entity: hecs::Entity,
 
-    // GPU Material & Instanced Batch handles (<= 14 draw calls for an infinite 49-chunk Dhaka city!)
+    // GPU Material & Instanced Batch handles (<= 18 draw calls for an infinite 49-chunk Dhaka city!)
     mat_asphalt: usize,
     mat_footpath: usize,
     mat_building: usize,
     mat_foliage: usize,
     mat_car_paint: usize,
+    // Hot-swappable Blender 5.3 `.glb` mesh slots
+    mesh_apartment: usize,
+    mesh_mall: usize,
+    mesh_mall_glass: usize,
+    mesh_shop_large: usize,
+    mesh_shop_small: usize,
+    mesh_police_station: usize,
     player_car_obj: usize,
     player_driver_obj: usize,
     player_car_glass_obj: usize,
@@ -53,8 +60,12 @@ struct DhakaHorizonApp {
     road_hub_batch: usize,
     footpath_batch: usize,
     marking_batch: usize,
-    building_batch: usize,
+    apartment_batch: usize,
+    mall_batch: usize,
     mall_glass_batch: usize,
+    shop_large_batch: usize,
+    shop_small_batch: usize,
+    police_station_batch: usize,
     tree_batch: usize,
     stall_batch: usize,
     bird_batch: usize,
@@ -220,6 +231,13 @@ fn build_unit_marking_quad() -> MeshData {
     m
 }
 
+/// Ground-based placeholder box (`y in [0, 2*hy]`) replaced cleanly on stream by `dhaka_buildings.glb`.
+fn build_grounded_box(hx: f32, hy: f32, hz: f32) -> MeshData {
+    let mut m = MeshData::default();
+    m.push_transformed(&build_monolith_box(hx, hy, hz), Mat4::from_translation(Vec3::new(0.0, hy, 0.0)));
+    m
+}
+
 impl DhakaHorizonApp {
     fn build(
         mut renderer: PbrRenderer,
@@ -253,12 +271,12 @@ impl DhakaHorizonApp {
         );
         let mat_building = renderer.create_material_with_fallback(
             MaterialUniforms {
-                uv_scale_offset: [1.5, 1.5, 0.0, 0.0],
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
                 factors: [1.0, 1.0, 1.0, 0.0],
-                emissive_flags: [1.0, 1.0, 1.0, 7.0], // Architectural glass + concrete facade mode
+                emissive_flags: [1.0, 1.0, 1.0, 0.0], // Standard textured PBR driven by dhaka_buildings 16-tile atlas!
             },
-            [188, 180, 170, 255],
-            [225, 148, 16, 255],
+            [188, 178, 166, 255],
+            [232, 168, 18, 255],
         );
         let mat_foliage = renderer.create_material_with_fallback(
             MaterialUniforms {
@@ -286,7 +304,12 @@ impl DhakaHorizonApp {
         let road_hub_m = renderer.upload_mesh(&build_unit_road_hub_mesh());
         let footpath_m = renderer.upload_mesh(&build_unit_footpath_mesh());
         let marking_m = renderer.upload_mesh(&build_unit_marking_quad());
-        let bldg_m = renderer.upload_mesh(&build_monolith_box(7.0, 10.0, 8.5));
+        let mesh_apartment = renderer.upload_mesh(&build_grounded_box(8.8, 10.5, 8.8));
+        let mesh_mall = renderer.upload_mesh(&build_grounded_box(10.7, 11.75, 10.4));
+        let mesh_mall_glass = renderer.upload_mesh(&build_grounded_box(5.8, 10.4, 10.45));
+        let mesh_shop_large = renderer.upload_mesh(&build_grounded_box(8.0, 4.9, 7.4));
+        let mesh_shop_small = renderer.upload_mesh(&build_grounded_box(4.9, 2.4, 4.4));
+        let mesh_police_station = renderer.upload_mesh(&build_grounded_box(9.8, 7.25, 8.4));
         let mut tree_mesh_data = MeshData::default();
         tree_mesh_data.push_transformed(&build_cylinder(0.32, 3.8, 6, false), Mat4::from_translation(Vec3::new(0.0, 1.9, 0.0)));
         tree_mesh_data.push_transformed(&build_cylinder(2.2, 5.2, 7, false), Mat4::from_translation(Vec3::new(0.0, 6.2, 0.0)));
@@ -300,9 +323,12 @@ impl DhakaHorizonApp {
         let road_hub_batch = renderer.add_instanced_batch(road_hub_m, mat_asphalt, 0.08, 0.60, 0.12, false, &[]);
         let footpath_batch = renderer.add_instanced_batch(footpath_m, mat_footpath, 0.04, 0.82, 0.02, false, &[]);
         let marking_batch = renderer.add_instanced_batch(marking_m, 0, 0.04, 0.68, 0.04, false, &[]);
-        let building_batch = renderer.add_instanced_batch(bldg_m, mat_building, 1.0, 1.0, 0.2, true, &[]);
-        let mall_glass_m = renderer.upload_mesh(&build_monolith_box(7.15, 4.2, 8.65));
-        let mall_glass_batch = renderer.add_instanced_glass_batch(mall_glass_m, 0, 0.07, &[]);
+        let apartment_batch = renderer.add_instanced_batch(mesh_apartment, mat_building, 1.0, 1.0, 0.08, true, &[]);
+        let mall_batch = renderer.add_instanced_batch(mesh_mall, mat_building, 1.0, 1.0, 0.25, true, &[]);
+        let mall_glass_batch = renderer.add_instanced_glass_batch(mesh_mall_glass, 0, 0.06, &[]);
+        let shop_large_batch = renderer.add_instanced_batch(mesh_shop_large, mat_building, 1.0, 1.0, 0.06, true, &[]);
+        let shop_small_batch = renderer.add_instanced_batch(mesh_shop_small, mat_building, 1.0, 1.0, 0.05, true, &[]);
+        let police_station_batch = renderer.add_instanced_batch(mesh_police_station, mat_building, 1.0, 1.0, 0.12, true, &[]);
         let tree_batch = renderer.add_instanced_batch(tree_m, mat_foliage, 1.0, 1.0, 0.0, false, &[]);
         let stall_batch = renderer.add_instanced_batch(stall_m, 0, 0.2, 0.6, 0.0, true, &[]);
         let bird_batch = renderer.add_instanced_batch(bird_m, 0, 0.1, 0.7, 0.0, false, &[]);
@@ -395,6 +421,12 @@ impl DhakaHorizonApp {
             mat_building,
             mat_foliage,
             mat_car_paint,
+            mesh_apartment,
+            mesh_mall,
+            mesh_mall_glass,
+            mesh_shop_large,
+            mesh_shop_small,
+            mesh_police_station,
             player_car_obj,
             player_driver_obj,
             player_car_glass_obj,
@@ -404,8 +436,12 @@ impl DhakaHorizonApp {
             road_hub_batch,
             footpath_batch,
             marking_batch,
-            building_batch,
+            apartment_batch,
+            mall_batch,
             mall_glass_batch,
+            shop_large_batch,
+            shop_small_batch,
+            police_station_batch,
             tree_batch,
             stall_batch,
             bird_batch,
@@ -509,27 +545,30 @@ impl DhakaHorizonApp {
         self.renderer.update_instanced_batch(self.marking_batch, &marking_insts);
 
         let buckets = self.world.collect_instanced_draws();
-        let mut bldg_insts = Vec::with_capacity(200);
-        for class in [
-            MeshClass::DhakaApartment,
-            MeshClass::ShoppingMall,
-            MeshClass::CornerShopLarge,
-            MeshClass::CornerShopSmall,
-        ] {
-            if let Some(list) = buckets.get(&class) {
-                for d in list {
-                    bldg_insts.push(InstanceRaw::from_matrix(d.model, d.tint_emissive));
-                }
-            }
-        }
-        self.renderer.update_instanced_batch(self.building_batch, &bldg_insts);
+        let collect_class = |class: MeshClass| -> Vec<InstanceRaw> {
+            buckets
+                .get(&class)
+                .map(|l| l.iter().map(|d| InstanceRaw::from_matrix(d.model, d.tint_emissive)).collect())
+                .unwrap_or_default()
+        };
+
+        self.renderer
+            .update_instanced_batch(self.apartment_batch, &collect_class(MeshClass::DhakaApartment));
+        self.renderer
+            .update_instanced_batch(self.mall_batch, &collect_class(MeshClass::ShoppingMall));
+        self.renderer
+            .update_instanced_batch(self.shop_large_batch, &collect_class(MeshClass::CornerShopLarge));
+        self.renderer
+            .update_instanced_batch(self.shop_small_batch, &collect_class(MeshClass::CornerShopSmall));
+        self.renderer
+            .update_instanced_batch(self.police_station_batch, &collect_class(MeshClass::PoliceStation));
 
         // GPU-instanced translucent Fresnel atrium glass fronts for all Dhaka Shopping Malls
         let mall_glass_insts: Vec<InstanceRaw> = buckets
             .get(&MeshClass::ShoppingMall)
             .map(|l| {
                 l.iter()
-                    .map(|d| InstanceRaw::from_matrix(d.model, [0.58, 0.82, 0.96, 0.32]))
+                    .map(|d| InstanceRaw::from_matrix(d.model, [0.42, 0.72, 0.88, 0.30]))
                     .collect()
             })
             .unwrap_or_default();
@@ -703,7 +742,8 @@ impl DhakaHorizonApp {
         };
         let target = match mat_name {
             "asphalt_wet" => Some(self.mat_asphalt),
-            "concrete_gantry" => Some(self.mat_building),
+            "dhaka_buildings" => Some(self.mat_building),
+            "concrete_gantry" => Some(self.mat_footpath),
             "meadow_grass" => Some(self.mat_foliage),
             "car_paint" => Some(self.mat_car_paint),
             _ => None,
@@ -711,14 +751,48 @@ impl DhakaHorizonApp {
         if let Some(m) = target {
             let _ = self.renderer.upload_material_texture(m, slot, w, h, rgba);
         }
-        // Also apply concrete PBR maps to Dhaka raised footpaths & curbs!
-        if mat_name == "concrete_gantry" {
-            let _ = self.renderer.upload_material_texture(self.mat_footpath, slot, w, h, rgba);
-        }
     }
 
+    /// Decodes a streamed Blender 5.3 `.glb` pack (`dhaka_buildings.glb`, etc.) and hot-swaps
+    /// every matching modular Dhaka architectural mesh slot with zero frame drops!
     fn load_glb_pack(&mut self, _asset_name: &str, bytes: &[u8]) -> u32 {
-        load_glb_scene(bytes).map(|s| s.nodes.len() as u32).unwrap_or(0)
+        let Ok(scene) = load_glb_scene(bytes) else {
+            return 0;
+        };
+        let mut swapped = 0u32;
+        for node in &scene.nodes {
+            if node.is_collider {
+                continue;
+            }
+            let Some(m_idx) = node.mesh_index else {
+                continue;
+            };
+            let Some(glb_mesh) = scene.meshes.get(m_idx) else {
+                continue;
+            };
+            let target_slot = match node.name.as_str() {
+                "Dhaka_Apartment" => Some(self.mesh_apartment),
+                "Shopping_Mall" => Some(self.mesh_mall),
+                "Mall_Atrium_Glass" => Some(self.mesh_mall_glass),
+                "Corner_Shop_Large" => Some(self.mesh_shop_large),
+                "Corner_Shop_Small" => Some(self.mesh_shop_small),
+                "Dhaka_Police_Thana" => Some(self.mesh_police_station),
+                _ => None,
+            };
+            let Some(slot) = target_slot else {
+                continue;
+            };
+            let mut merged = MeshData::default();
+            for prim in &glb_mesh.primitives {
+                let part = MeshData::from_glb_primitive(prim);
+                merged.push_transformed(&part, Mat4::IDENTITY);
+            }
+            if !merged.vertices.is_empty() && !merged.indices.is_empty() {
+                self.renderer.replace_mesh(slot, &merged);
+                swapped += 1;
+            }
+        }
+        swapped
     }
 
     fn restart(&mut self, new_seed: u64) {

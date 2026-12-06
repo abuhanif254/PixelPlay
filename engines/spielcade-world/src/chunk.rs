@@ -263,6 +263,110 @@ fn next_f32(state: &mut u64) -> f32 {
     ((next_u64(state) >> 40) as f32) / ((1u32 << 24) as f32)
 }
 
+/// Computes deterministic building archetype + ground-based footprint dimensions for a quadrant lot.
+fn quadrant_building_spec(
+    coord: ChunkCoord,
+    district: DhakaDistrict,
+    qx: f32,
+    qz: f32,
+    r_h: f32,
+    r_tint: f32,
+) -> Option<(MeshClass, f32, f32, f32, f32, [f32; 4])> {
+    if district == DhakaDistrict::RoadsideParkField && (qx > 0.0 || qz > 0.0) {
+        // Leave 3 of 4 quadrants as open green roadside playground fields!
+        return None;
+    }
+    // Landmark Dhaka Metropolitan Police Station (Thana) in NW quadrant of Spawn Chunk (0, 0)
+    // and every 4th CommercialHub block!
+    if district == DhakaDistrict::CommercialHub
+        && qx < 0.0
+        && qz > 0.0
+        && ((coord.cx == 0 && coord.cz == 0) || (coord.cx.rem_euclid(4) == 0 && coord.cz.rem_euclid(4) == 0))
+    {
+        return Some((MeshClass::PoliceStation, 9.8, 7.25, 8.4, 1.0, [1.0, 1.0, 1.0, 0.0]));
+    }
+
+    let spec = match district {
+        DhakaDistrict::CommercialHub => {
+            if (coord.cx == 0 && coord.cz == 0 && qx > 0.0 && qz > 0.0) || r_tint > 0.48 {
+                let y_scale = 0.90 + r_h * 0.25;
+                (
+                    MeshClass::ShoppingMall,
+                    10.7,
+                    11.75 * y_scale,
+                    10.4,
+                    y_scale,
+                    [0.98, 0.99, 1.0, 0.0],
+                )
+            } else {
+                let y_scale = 0.85 + r_h * 0.35;
+                (
+                    MeshClass::DhakaApartment,
+                    8.8,
+                    10.5 * y_scale,
+                    8.8,
+                    y_scale,
+                    [0.98, 0.96, 0.94, 0.0],
+                )
+            }
+        }
+        DhakaDistrict::OldTownBazaar => {
+            if r_tint > 0.42 {
+                let y_scale = 0.92 + r_h * 0.20;
+                (
+                    MeshClass::CornerShopLarge,
+                    8.0,
+                    4.9 * y_scale,
+                    7.4,
+                    y_scale,
+                    [1.0, 0.97, 0.94, 0.0],
+                )
+            } else {
+                let y_scale = 0.80 + r_h * 0.28;
+                (
+                    MeshClass::DhakaApartment,
+                    8.8,
+                    10.5 * y_scale,
+                    8.8,
+                    y_scale,
+                    [0.96, 0.92, 0.88, 0.0],
+                )
+            }
+        }
+        DhakaDistrict::ResidentialLane => {
+            if r_tint < 0.25 {
+                (
+                    MeshClass::CornerShopSmall,
+                    4.9,
+                    2.4,
+                    4.4,
+                    1.0,
+                    [1.0, 0.99, 0.97, 0.0],
+                )
+            } else {
+                let y_scale = 0.78 + r_h * 0.32;
+                (
+                    MeshClass::DhakaApartment,
+                    8.8,
+                    10.5 * y_scale,
+                    8.8,
+                    y_scale,
+                    [0.98, 0.96, 0.93, 0.0],
+                )
+            }
+        }
+        DhakaDistrict::RoadsideParkField => (
+            MeshClass::CornerShopSmall,
+            4.9,
+            2.4,
+            4.4,
+            1.0,
+            [1.0, 0.98, 0.95, 0.0],
+        ),
+    };
+    Some(spec)
+}
+
 /// Computes deterministic Ring-0 building box colliders for a chunk (exact match with `populate_chunk_ecs`!).
 pub fn chunk_building_colliders(
     coord: ChunkCoord,
@@ -273,24 +377,18 @@ pub fn chunk_building_colliders(
     let mut rng = coord.deterministic_seed(world_seed);
     let mut out = Vec::with_capacity(8);
 
-    // 4 quadrant lots around the chunk's central crossroad (+X/+Z, -X/+Z, +X/-Z, -X/-Z)
-    // Keeping a generous 24m clear central crossroad corridor (`[-12..+12]` along both axes!)
+    // 4 quadrant lots around the chunk's central junction (+X/+Z, -X/+Z, +X/-Z, -X/-Z)
     for &qx in &[-1.0_f32, 1.0_f32] {
         for &qz in &[-1.0_f32, 1.0_f32] {
             let r_h = next_f32(&mut rng);
-            let _r_tint = next_f32(&mut rng);
-            if district == DhakaDistrict::RoadsideParkField && (qx > 0.0 || qz > 0.0) {
-                // Leave 3 of 4 quadrants as open green roadside playground fields!
+            let r_tint = next_f32(&mut rng);
+            let Some((_class, hx, hy, hz, _y_scale, _tint)) =
+                quadrant_building_spec(coord, district, qx, qz, r_h, r_tint)
+            else {
                 continue;
-            }
+            };
             let bx = center.x + qx * 34.0;
             let bz = center.z + qz * 34.0;
-            let (hx, hy, hz) = match district {
-                DhakaDistrict::CommercialHub => (11.0, 14.0 + r_h * 14.0, 11.0),
-                DhakaDistrict::OldTownBazaar => (10.5, 9.0 + r_h * 8.0, 10.5),
-                DhakaDistrict::ResidentialLane => (9.5, 8.0 + r_h * 7.0, 9.5),
-                DhakaDistrict::RoadsideParkField => (8.0, 5.5 + r_h * 3.0, 8.0),
-            };
             out.push(ChunkStaticBoxCollider {
                 center: Vec3::new(bx, hy, bz),
                 half_extents: Vec3::new(hx, hy, hz),
@@ -313,10 +411,10 @@ pub fn populate_chunk_ecs(
     let lod = ring as u8;
     let road_layout = ChunkRoadLayout::generate(coord, world.world_seed);
 
-    // 1. Quadrant Buildings (Ring 0 & Ring 1 get full buildings; Ring 2 gets 1 skyline silhouette tower!)
+    // 1. Quadrant Buildings (Ring 0 & Ring 1 get full ground-based Dhaka architecture; Ring 2 gets 1 skyline tower!)
     if ring == ChunkLodRing::Ring2Horizon {
         if district != DhakaDistrict::RoadsideParkField {
-            let h = 14.0 + next_f32(&mut rng) * 18.0;
+            let y_scale = 0.95 + next_f32(&mut rng) * 0.65;
             let class = if district == DhakaDistrict::CommercialHub {
                 MeshClass::ShoppingMall
             } else {
@@ -327,73 +425,39 @@ pub fn populate_chunk_ecs(
                 lod,
                 (
                     Transform {
-                        pos: Vec3::new(center.x, h, center.z),
+                        pos: Vec3::new(center.x, 0.0, center.z),
                         rot: glam::Quat::IDENTITY,
-                        scale: Vec3::new(2.2, h / 10.0, 2.2),
+                        scale: Vec3::new(1.25, y_scale, 1.25),
                     },
-                    InstancedMeshRef::static_prop(class, [0.88, 0.89, 0.92, 0.0], false),
+                    InstancedMeshRef::static_prop(class, [0.92, 0.93, 0.96, 0.0], false),
                 ),
             );
         }
         return;
     }
 
-    // Ring 0 & Ring 1: 4 district quadrant buildings matching `chunk_building_colliders` millimeter-for-millimeter!
+    // Ring 0 & Ring 1: 4 district quadrant buildings grounded cleanly at y = 0.0, facing the central avenue!
     for &qx in &[-1.0_f32, 1.0_f32] {
         for &qz in &[-1.0_f32, 1.0_f32] {
             let r_h = next_f32(&mut rng);
             let r_tint = next_f32(&mut rng);
-            if district == DhakaDistrict::RoadsideParkField && (qx > 0.0 || qz > 0.0) {
+            let Some((class, _hx, _hy, _hz, y_scale, tint)) =
+                quadrant_building_spec(coord, district, qx, qz, r_h, r_tint)
+            else {
                 continue;
-            }
+            };
             let bx = center.x + qx * 34.0;
             let bz = center.z + qz * 34.0;
-            let (class, hx, hy, hz, tint) = match district {
-                DhakaDistrict::CommercialHub => {
-                    let h = 14.0 + r_h * 14.0;
-                    let c = if r_tint > 0.55 {
-                        MeshClass::ShoppingMall
-                    } else {
-                        MeshClass::DhakaApartment
-                    };
-                    (c, 11.0, h, 11.0, [0.90 + r_tint * 0.08, 0.92, 0.96, 0.0])
-                }
-                DhakaDistrict::OldTownBazaar => {
-                    let h = 9.0 + r_h * 8.0;
-                    let c = if r_tint > 0.5 {
-                        MeshClass::CornerShopLarge
-                    } else {
-                        MeshClass::DhakaApartment
-                    };
-                    (c, 10.5, h, 10.5, [0.96, 0.86 + r_tint * 0.08, 0.78, 0.0])
-                }
-                DhakaDistrict::ResidentialLane => {
-                    let h = 8.0 + r_h * 7.0;
-                    (
-                        MeshClass::DhakaApartment,
-                        9.5,
-                        h,
-                        9.5,
-                        [0.94, 0.91, 0.85 + r_tint * 0.08, 0.0],
-                    )
-                }
-                DhakaDistrict::RoadsideParkField => (
-                    MeshClass::CornerShopSmall,
-                    8.0,
-                    5.5 + r_h * 3.0,
-                    8.0,
-                    [0.95, 0.90, 0.82, 0.0],
-                ),
-            };
-            // Base cube mesh is unit-scaled `(7, 10, 8.5)` or `1m` box -> normalize scale to exact collider box!
+            // Face each storefront/portico (+Z in Blender) cleanly inward toward the chunk's East-West avenue!
+            let yaw = if qz > 0.0 { std::f32::consts::PI } else { 0.0 };
             world.spawn_in_chunk(
                 coord,
                 lod,
                 (
                     Transform {
-                        pos: Vec3::new(bx, hy, bz),
-                        rot: glam::Quat::IDENTITY,
-                        scale: Vec3::new(hx / 7.0, hy / 10.0, hz / 8.5),
+                        pos: Vec3::new(bx, 0.0, bz),
+                        rot: glam::Quat::from_rotation_y(yaw),
+                        scale: Vec3::new(1.0, y_scale, 1.0),
                     },
                     InstancedMeshRef::static_prop(class, tint, ring == ChunkLodRing::Ring0PhysicsAndAi),
                 ),
