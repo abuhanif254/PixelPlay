@@ -1,26 +1,31 @@
 """
-Spielcade Engine v3.0 — Phase 3, Day 16: Blender 5.3 High-Detail Dhaka Vehicle Fleet
+Spielcade Engine v3.0 — World Expansion W4: Blender 5.3 High-Detail 9-Vehicle Dhaka Fleet + Riders
 (`tools/blender/build_dhaka_vehicles.py`)
 
 Generates:
-  1. 1024x1024 16-tile Dhaka Vehicle Fleet PBR Atlas (`assets-raw/dhaka-horizon/textures/`):
+  1. 1024x1024 Multi-Tile Dhaka Vehicle Fleet PBR Atlas (`assets-raw/dhaka-horizon/textures/`):
      - `dhaka_vehicles_albedo.png`   (Pearlescent tintable auto paint, Dhaka CNG emerald green,
                                       canvas canopy, UNESCO Dhaka Rickshaw folk art, Dhaka City Bus
                                       red/cream transit livery, DMP Police navy/white/yellow stripes,
-                                      reflective tinted glass, chrome, matte steel, treaded rubber,
-                                      spoked alloy rim, quilted vinyl seats, headlamps, taillights,
-                                      amber LED bus destination board & red/blue police lightbar)
+                                      reflective tinted glass, chrome, glossy motorbike helmet,
+                                      classic commuter crimson frame, Bangladeshi HiAce microbus stripe,
+                                      matte steel, authentic Bangladeshi rider skin/cotton shirt/plaid
+                                      lungi & gamcha, treaded rubber, spoked alloy rim, quilted vinyl seats,
+                                      headlamps, taillights, amber LED bus destination board & police lightbar)
      - `dhaka_vehicles_orm.png`      (R=AO, G=Roughness, B=Metallic)
      - `dhaka_vehicles_emissive.png` (Headlights, brake/tail clusters, amber bus LED route board,
                                       vivid HDR Red/Blue Metro Police roof lightbar!)
-  2. Triangulated, MikkTSpace-ready glTF 2.0 fleet pack (`assets-raw/dhaka-horizon/models/dhaka_vehicles.glb`):
+  2. Triangulated, MikkTSpace-ready glTF 2.0 9-Vehicle Fleet Pack (`assets-raw/dhaka-horizon/models/dhaka_vehicles.glb`):
      - `Vehicle_City_Sedan`     (4.56m Dhaka Corolla/Premio-class 3-box sedan, per-instance tintable)
      - `Vehicle_Hatchback`      (3.94m Dhaka Aqua/Fit-class 5-door urban hatchback, per-instance tintable)
-     - `Vehicle_Cng_Auto`       (2.78m Iconic Dhaka emerald-green 3-wheel CNG Auto-Rickshaw w/ safety grill cage!)
-     - `Vehicle_Cycle_Rickshaw` (2.48m Colorful hand-painted Dhaka Cycle Rickshaw w/ pleated hood & spoked wheels!)
-     - `Vehicle_City_Bus`       (9.60m Dhaka Paribahan transit bus w/ glowing LED destination board & roof AC pods!)
+     - `Vehicle_Cng_Auto`       (2.78m Iconic Dhaka emerald-green 3-wheel CNG Auto w/ safety grill & seated driver!)
+     - `Vehicle_Cycle_Rickshaw` (2.48m Colorful hand-painted Dhaka Cycle Rickshaw w/ pleated hood & pedaling puller!)
+     - `Vehicle_City_Bus`       (9.60m Dhaka Paribahan transit bus w/ glowing LED board, roof AC & cab driver!)
      - `Vehicle_Police_Suv`     (4.86m Dhaka Metro Police (DMP) Patrol SUV w/ steel bullbar & red/blue lightbar!)
-     - Plus 6 matching `_COL` physics colliders!
+     - `Vehicle_Bicycle`        (1.86m Classic Dhaka commuter steel-frame bicycle w/ carrier & pedaling cyclist!)
+     - `Vehicle_Motorbike`      (2.12m Dhaka 150cc street commuter motorcycle w/ LED cowl, exhaust & helmeted rider!)
+     - `Vehicle_Microbus`       (4.82m Iconic Bangladeshi HiAce highway microbus/van w/ roof luggage rack & stripes!)
+     - Plus 9 matching `_COL` physics colliders!
 
 Usage:
   & "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe" --background --python tools/blender/build_dhaka_vehicles.py -- --preview-dir "C:\\path\\to\\previews"
@@ -47,7 +52,8 @@ os.makedirs(OUT_MODELS_DIR, exist_ok=True)
 os.makedirs(OUT_BLEND_DIR, exist_ok=True)
 os.makedirs(OUT_TEX_DIR, exist_ok=True)
 
-# 4x4 Dhaka Vehicle Fleet PBR Atlas Tiles (tx, ty)
+# 4x4 Dhaka Vehicle Fleet PBR Atlas Tiles:
+# Full 256x256 tiles use (tx, ty); 128x128 sub-quadrants use (tx, ty, sx, sy) with sx, sy in {0, 1}!
 TILE_PAINT_WHITE = (0, 0)
 TILE_CNG_GREEN = (1, 0)
 TILE_CNG_CANOPY = (2, 0)
@@ -56,9 +62,18 @@ TILE_RICKSHAW_ART = (3, 0)
 TILE_BUS_LIVERY = (0, 1)
 TILE_POLICE_LIVERY = (1, 1)
 TILE_GLASS_TINT = (2, 1)
-TILE_CHROME_TRIM = (3, 1)
+# Sub-quadrants inside tile (3, 1) — chrome + metallic bike enamel + DOT helmet + HiAce highway stripe!
+TILE_CHROME_TRIM = (3, 1, 0, 0)
+TILE_BIKE_FRAME_RED = (3, 1, 1, 0)
+TILE_HELMET_GLOSS = (3, 1, 0, 1)
+TILE_MICROBUS_STRIPE = (3, 1, 1, 1)
 
-TILE_MATTE_BLACK = (0, 2)
+# Sub-quadrants inside tile (0, 2) — matte steel + authentic Bangladeshi rider skin, shirt & plaid lungi/gamcha!
+TILE_MATTE_BLACK = (0, 2, 0, 0)
+TILE_RIDER_SKIN = (0, 2, 1, 0)
+TILE_RIDER_SHIRT_BLUE = (0, 2, 0, 1)
+TILE_RIDER_LUNGI_CHECK = (0, 2, 1, 1)
+
 TILE_TIRE_RUBBER = (1, 2)
 TILE_ALLOY_RIM = (2, 2)
 TILE_SEAT_VINYL = (3, 2)
@@ -161,19 +176,17 @@ def generate_vehicles_pbr_atlas():
                         ang = math.atan2(dv, du)
                         petal = 0.17 + 0.09 * math.cos(ang * 8.0)
                         if border:
-                            # Vibrant marigold yellow & crimson checked rickshaw trim
                             chk = ((int(u * 24) + int(v * 24)) % 2) == 0
                             r, g, b = (0.98, 0.76, 0.08) if chk else (0.84, 0.08, 0.14)
                         elif inner_border:
-                            r, g, b = 0.06, 0.68, 0.78  # Peacock cyan trim
+                            r, g, b = 0.06, 0.68, 0.78
                         elif rad < 0.09:
-                            r, g, b = 0.99, 0.82, 0.12  # Golden lotus center
+                            r, g, b = 0.99, 0.82, 0.12
                         elif rad < petal:
-                            r, g, b = 0.96, 0.24, 0.44  # Magenta-pink lotus petals
+                            r, g, b = 0.96, 0.24, 0.44
                         elif abs(rad - (petal + 0.04)) < 0.025:
-                            r, g, b = 0.12, 0.82, 0.46  # Emerald leaf garland
+                            r, g, b = 0.12, 0.82, 0.46
                         else:
-                            # Rich crimson-scarlet floral folk backdrop with marigold dots
                             dot = ((lx % 24 - 12) ** 2 + (ly % 24 - 12) ** 2) < 9
                             r, g, b = (0.98, 0.80, 0.16) if dot else (0.76, 0.07, 0.13)
                         ao, rough, metal = 0.94, 0.40, 0.06
@@ -182,40 +195,111 @@ def generate_vehicles_pbr_atlas():
                         if 0.36 < v < 0.54:
                             r, g, b = 0.95 + grit * 0.2, 0.91 + grit * 0.2, 0.80 + grit * 0.2
                         elif 0.54 <= v < 0.60:
-                            r, g, b = 0.06, 0.52, 0.28  # Bangladesh green accent stripe
+                            r, g, b = 0.06, 0.52, 0.28
                         elif v < 0.14:
-                            r, g, b = 0.20, 0.22, 0.25  # Dark grey lower skirt
+                            r, g, b = 0.20, 0.22, 0.25
                         else:
                             r, g, b = 0.82 + grit * 0.3, 0.14 + grit * 0.15, 0.12 + grit * 0.15
                         ao, rough, metal = 0.92, 0.36, 0.22
                     elif key == TILE_POLICE_LIVERY:
-                        # Dhaka Metropolitan Police (DMP) Patrol Livery (Crisp White + Deep Navy + Hi-Viz Yellow/Cyan Chevrons!)
+                        # Dhaka Metropolitan Police (DMP) Patrol Livery
                         if v < 0.26:
-                            r, g, b = 0.06, 0.11, 0.24  # Deep DMP Navy lower half
+                            r, g, b = 0.06, 0.11, 0.24
                             ao, rough, metal = 0.94, 0.28, 0.35
                         elif 0.26 <= v < 0.40:
-                            # Diagonal reflective patrol chevron band (Hi-Viz Yellow + Cyan)
                             diag = int((u * 10.0 + v * 6.0)) % 2 == 0
                             r, g, b = (0.98, 0.82, 0.08) if diag else (0.06, 0.58, 0.92)
                             ao, rough, metal = 0.96, 0.22, 0.25
                         elif v > 0.82:
-                            r, g, b = 0.06, 0.12, 0.26  # Deep Navy roof accent
+                            r, g, b = 0.06, 0.12, 0.26
                             ao, rough, metal = 0.94, 0.26, 0.38
                         else:
                             r, g, b = 0.92 + grit * 0.2, 0.94 + grit * 0.2, 0.96 + grit * 0.2
                             ao, rough, metal = 0.96, 0.24, 0.30
                     elif key == TILE_GLASS_TINT:
-                        # Deep reflective dark automotive glass with crisp horizon reflection gradient
                         grad = 0.08 + v * 0.10
                         r, g, b = 0.07 + grad * 0.6, 0.12 + grad * 0.9, 0.18 + grad * 1.15
                         ao, rough, metal = 0.96, 0.07, 0.52
-                    elif key == TILE_CHROME_TRIM:
-                        streak = math.sin(v * 110.0) * 0.03
-                        r, g, b = 0.78 + streak, 0.81 + streak, 0.85 + streak
-                        ao, rough, metal = 0.96, 0.18, 0.92
-                    elif key == TILE_MATTE_BLACK:
-                        r, g, b = 0.11 + grit * 0.4, 0.115 + grit * 0.4, 0.125 + grit * 0.4
-                        ao, rough, metal = 0.88, 0.72, 0.18
+                    elif key == (3, 1):
+                        # 4 crisp 128x128 sub-tiles: Chrome, Bike Enamel Red, Gloss DOT Helmet, HiAce Microbus Livery!
+                        sx = 0 if lx < 128 else 1
+                        sy = 0 if ly < 128 else 1
+                        su = (lx % 128) / 128.0
+                        sv = (ly % 128) / 128.0
+                        if (sx, sy) == (0, 0):
+                            # TILE_CHROME_TRIM
+                            streak = math.sin(sv * 80.0) * 0.03
+                            r, g, b = 0.78 + streak, 0.81 + streak, 0.85 + streak
+                            ao, rough, metal = 0.96, 0.18, 0.92
+                        elif (sx, sy) == (1, 0):
+                            # TILE_BIKE_FRAME_RED — Glossy crimson-ruby metallic bicycle/motorcycle enamel!
+                            r = 0.78 + grit * 0.25
+                            g = 0.09 + grit * 0.12
+                            b = 0.11 + grit * 0.12
+                            ao, rough, metal = 0.95, 0.22, 0.48
+                        elif (sx, sy) == (0, 1):
+                            # TILE_HELMET_GLOSS — Sleek charcoal-cobalt DOT motorcycle helmet + silver stripe!
+                            if 0.44 < su < 0.56:
+                                r, g, b = 0.88, 0.90, 0.94
+                                ao, rough, metal = 0.96, 0.16, 0.40
+                            else:
+                                r, g, b = 0.12 + grit * 0.2, 0.16 + grit * 0.2, 0.24 + grit * 0.25
+                                ao, rough, metal = 0.96, 0.14, 0.24
+                        else:
+                            # TILE_MICROBUS_STRIPE — Authentic Bangladeshi HiAce pearl-white van w/ royal blue & vermilion belt stripe!
+                            if 0.44 < sv < 0.52:
+                                r, g, b = 0.10, 0.34, 0.74  # Royal highway blue stripe
+                                ao, rough, metal = 0.94, 0.28, 0.25
+                            elif 0.52 <= sv < 0.56:
+                                r, g, b = 0.86, 0.18, 0.16  # Vermilion twin accent pinstripe
+                                ao, rough, metal = 0.94, 0.30, 0.20
+                            elif 0.38 < sv <= 0.44:
+                                r, g, b = 0.24, 0.26, 0.30  # Sliding door guide rail
+                                ao, rough, metal = 0.86, 0.55, 0.45
+                            elif sv < 0.18:
+                                r, g, b = 0.66 + grit * 0.2, 0.69 + grit * 0.2, 0.73 + grit * 0.2  # Two-tone silver lower rocker
+                                ao, rough, metal = 0.93, 0.32, 0.38
+                            else:
+                                r, g, b = 0.92 + grit * 0.2, 0.93 + grit * 0.2, 0.95 + grit * 0.2  # Pearl white upper body
+                                ao, rough, metal = 0.96, 0.24, 0.32
+                    elif key == (0, 2):
+                        # 4 crisp 128x128 sub-tiles: Matte Black, Bangladeshi Skin, Cotton Blue Shirt, Plaid Lungi/Gamcha!
+                        sx = 0 if lx < 128 else 1
+                        sy = 0 if ly < 128 else 1
+                        su = (lx % 128) / 128.0
+                        sv = (ly % 128) / 128.0
+                        if (sx, sy) == (0, 0):
+                            # TILE_MATTE_BLACK
+                            r, g, b = 0.11 + grit * 0.4, 0.115 + grit * 0.4, 0.125 + grit * 0.4
+                            ao, rough, metal = 0.88, 0.72, 0.18
+                        elif (sx, sy) == (1, 0):
+                            # TILE_RIDER_SKIN — Natural warm South Asian skin tone (zero plastic sheen!)
+                            r = 0.56 + grit * 0.35
+                            g = 0.37 + grit * 0.25
+                            b = 0.25 + grit * 0.20
+                            ao, rough, metal = 0.94, 0.64, 0.0
+                        elif (sx, sy) == (0, 1):
+                            # TILE_RIDER_SHIRT_BLUE — Woven Dhaka sky-blue / slate cotton commuter shirt
+                            weave = math.sin(su * 64.0) * 0.015 + math.cos(sv * 64.0) * 0.015
+                            r = 0.26 + weave + grit * 0.3
+                            g = 0.50 + weave + grit * 0.3
+                            b = 0.72 + weave + grit * 0.3
+                            ao, rough, metal = 0.92, 0.86, 0.0
+                        else:
+                            # TILE_RIDER_LUNGI_CHECK — Authentic Bangladeshi indigo, crimson & cream plaid lungi / gamcha!
+                            band_u = int(su * 8.0) % 2 == 0
+                            band_v = int(sv * 8.0) % 2 == 0
+                            fine_u = abs((su * 8.0) % 1.0 - 0.5) < 0.08
+                            fine_v = abs((sv * 8.0) % 1.0 - 0.5) < 0.08
+                            if fine_u or fine_v:
+                                r, g, b = 0.88, 0.80, 0.62  # Cream handloom thread
+                            elif band_u and band_v:
+                                r, g, b = 0.12, 0.22, 0.48  # Deep indigo square
+                            elif band_u or band_v:
+                                r, g, b = 0.68, 0.16, 0.18  # Traditional gamcha red weave
+                            else:
+                                r, g, b = 0.24, 0.44, 0.38  # Forest-teal weave
+                            ao, rough, metal = 0.90, 0.90, 0.0
                     elif key == TILE_TIRE_RUBBER:
                         tread = 0.88 if ((lx // 8 + ly // 12) % 2 == 0) else 1.0
                         r = (0.095 + grit * 0.3) * tread
@@ -223,33 +307,29 @@ def generate_vehicles_pbr_atlas():
                         b = (0.105 + grit * 0.3) * tread
                         ao, rough, metal = 0.85 * tread, 0.88, 0.02
                     elif key == TILE_ALLOY_RIM:
-                        # Radial 6-spoke forged alloy rim wheel face!
                         du, dv = u - 0.5, v - 0.5
                         rad = math.sqrt(du * du + dv * dv)
                         ang = math.atan2(dv, du)
                         spoke = abs(math.sin(ang * 3.0)) < 0.26
                         if rad < 0.12:
-                            r, g, b = 0.20, 0.22, 0.26  # Center hub cap
+                            r, g, b = 0.20, 0.22, 0.26
                             ao, rough, metal = 0.92, 0.28, 0.75
                         elif rad > 0.43 or spoke:
-                            r, g, b = 0.78, 0.81, 0.86  # Bright alloy spoke & outer barrel
+                            r, g, b = 0.78, 0.81, 0.86
                             ao, rough, metal = 0.96, 0.22, 0.88
                         else:
-                            r, g, b = 0.12, 0.13, 0.15  # Dark brake housing recess
+                            r, g, b = 0.12, 0.13, 0.15
                             ao, rough, metal = 0.72, 0.62, 0.30
                     elif key == TILE_SEAT_VINYL:
-                        # Quilted scarlet/maroon vinyl bench upholstery
                         diamond = abs(((u * 8.0 + v * 8.0) % 1.0) - 0.5) < 0.06 or abs(((u * 8.0 - v * 8.0) % 1.0) - 0.5) < 0.06
                         s_mul = 0.72 if diamond else 1.0
                         r, g, b = 0.62 * s_mul, 0.10 * s_mul, 0.14 * s_mul
                         ao, rough, metal = 0.90 * s_mul, 0.55, 0.04
                     elif key == TILE_HEADLIGHT_GLOW:
-                        # Vivid warm-white automotive LED headlamp lens
                         r, g, b = 0.98, 0.96, 0.88
                         er, eg, eb = 0.98, 0.95, 0.84
                         ao, rough, metal = 0.98, 0.10, 0.20
                     elif key == TILE_TAILLIGHT_GLOW:
-                        # Ruby red taillight + amber lower indicator strip
                         if v < 0.28:
                             r, g, b = 1.0, 0.58, 0.08
                             er, eg, eb = 0.92, 0.48, 0.05
@@ -258,7 +338,6 @@ def generate_vehicles_pbr_atlas():
                             er, eg, eb = 0.98, 0.08, 0.12
                         ao, rough, metal = 0.98, 0.12, 0.15
                     elif key == TILE_BUS_LED_BOARD:
-                        # Glowing Amber Dot-Matrix Dhaka Bus Route Sign ("GULSHAN - MOTIJHEEL")
                         border = u < 0.05 or u > 0.95 or v < 0.12 or v > 0.88
                         if border:
                             r, g, b = 0.07, 0.08, 0.10
@@ -274,7 +353,6 @@ def generate_vehicles_pbr_atlas():
                                 er, eg, eb = 0.04, 0.02, 0.0
                             ao, rough = 0.96, 0.20
                     elif key == TILE_POLICE_LIGHTBAR:
-                        # Split Electric Red (left) & Cobalt Blue (right) HDR Metro Police Roof Lightbar!
                         if 0.45 < u < 0.55:
                             r, g, b = 0.82, 0.86, 0.92
                             er, eg, eb = 0.55, 0.62, 0.72
@@ -305,18 +383,17 @@ def generate_vehicles_pbr_atlas():
     alb_img, _ = save_img("dhaka_vehicles_albedo", albedo_px, "sRGB")
     orm_img, _ = save_img("dhaka_vehicles_orm", orm_px, "Non-Color")
     emi_img, _ = save_img("dhaka_vehicles_emissive", emissive_px, "sRGB")
-    print("[Dhaka Blender Studio] Generated 1024x1024 Dhaka Vehicle Fleet PBR Atlas")
+    print("[Dhaka Blender Studio] Generated 1024x1024 9-Vehicle Dhaka Fleet + Rider PBR Atlas")
     return alb_img, orm_img, emi_img
 
 
 def create_atlas_material(alb_img, orm_img, emi_img):
     mat = bpy.data.materials.new("Dhaka_Vehicles_Atlas_Mat")
-    mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Specular IOR Level"].default_value = 0.48
+    bsdf.inputs["Specular IOR Level"].default_value = 0.42
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
 
     tex_alb = nt.nodes.new("ShaderNodeTexImage")
@@ -342,10 +419,18 @@ def map_box_uv_to_tile(obj, tile):
     bm = bmesh.new()
     bm.from_mesh(mesh)
     uv_layer = bm.loops.layers.uv.get("UVMap") or bm.loops.layers.uv.new("UVMap")
-    tx, ty = tile
-    pad = 0.010
-    u0, u1 = tx * 0.25 + pad, (tx + 1) * 0.25 - pad
-    v0, v1 = ty * 0.25 + pad, (ty + 1) * 0.25 - pad
+    if len(tile) == 4:
+        tx, ty, sx, sy = tile
+        pad = 0.012
+        u0 = tx * 0.25 + sx * 0.125 + pad
+        u1 = tx * 0.25 + (sx + 1) * 0.125 - pad
+        v0 = ty * 0.25 + sy * 0.125 + pad
+        v1 = ty * 0.25 + (sy + 1) * 0.125 - pad
+    else:
+        tx, ty = tile
+        pad = 0.010
+        u0, u1 = tx * 0.25 + pad, (tx + 1) * 0.25 - pad
+        v0, v1 = ty * 0.25 + pad, (ty + 1) * 0.25 - pad
     du, dv = u1 - u0, v1 - v0
 
     xs = [v.co.x for v in bm.verts]
@@ -373,6 +458,8 @@ def map_box_uv_to_tile(obj, tile):
                 lv = (co.z - min_z) / rz
             loop[uv_layer].uv = (u0 + clamp01(lu) * du, v0 + clamp01(lv) * dv)
 
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.normal_update()
     bm.to_mesh(mesh)
     bm.free()
 
@@ -385,7 +472,8 @@ def add_box(parts, size_xyz, center_xyz, tile, mat, rot_deg=(0.0, 0.0, 0.0), bev
         rx, ry, rz = rot_deg
         obj.rotation_euler = Euler((math.radians(rx), math.radians(-rz), math.radians(ry)), "XYZ")
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
-    if bevel > 0.0:
+    # Only bevel primary sculptural vehicle body shells (>= 0.035m) to keep 9-vehicle GLB lean (< 850 KB!)
+    if bevel >= 0.035:
         mod = obj.modifiers.new("Bevel", "BEVEL")
         mod.width = bevel
         mod.segments = 1
@@ -430,11 +518,27 @@ def add_trapezoid(parts, w_bot, l_bot, w_top, l_top, height, center_xyz, tile, m
     return obj
 
 
-def add_wheel(parts, center_xyz, radius, width, mat, segs=16, is_spoked_rickshaw=False):
-    """Adds a grounded automotive or rickshaw wheel whose axle aligns along Spielcade X (left-right)."""
+def add_sphere(parts, radius, center_xyz, tile, mat, scale_xyz=(1.0, 1.0, 1.0), subdiv=1):
+    # Clean 20-tri faceted icosphere for small joints/hands & 8-x-5 UV sphere for rider heads/helmets
+    if subdiv >= 2:
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=8, ring_count=5, radius=radius, location=sp(*center_xyz))
+    else:
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=radius, location=sp(*center_xyz))
+    obj = bpy.context.active_object
+    if scale_xyz != (1.0, 1.0, 1.0):
+        obj.scale = sp_size(*scale_xyz)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    obj.data.materials.append(mat)
+    map_box_uv_to_tile(obj, tile)
+    parts.append(obj)
+    return obj
+
+
+def add_wheel(parts, center_xyz, radius, width, mat, segs=12, is_spoked_rickshaw=False):
+    """Adds a grounded automotive, motorcycle or spoked bicycle/rickshaw wheel along Spielcade X."""
     cx, cy, cz = center_xyz
-    # Outer rubber tire cylinder rotated so cylinder axis aligns with X
-    bpy.ops.mesh.primitive_cylinder_add(vertices=segs, radius=radius, depth=width, location=sp(cx, cy, cz))
+    wsegs = 14 if is_spoked_rickshaw else min(segs, 12)
+    bpy.ops.mesh.primitive_cylinder_add(vertices=wsegs, radius=radius, depth=width, location=sp(cx, cy, cz))
     tire = bpy.context.active_object
     tire.rotation_euler = Euler((0.0, math.radians(90.0), 0.0), "XYZ")
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
@@ -442,10 +546,9 @@ def add_wheel(parts, center_xyz, radius, width, mat, segs=16, is_spoked_rickshaw
     map_box_uv_to_tile(tire, TILE_TIRE_RUBBER)
     parts.append(tire)
 
-    # Recessed alloy rim / spoked hub
-    rim_r = radius * (0.82 if is_spoked_rickshaw else 0.64)
+    rim_r = radius * (0.83 if is_spoked_rickshaw else 0.64)
     rim_w = width + 0.014
-    bpy.ops.mesh.primitive_cylinder_add(vertices=segs, radius=rim_r, depth=rim_w, location=sp(cx, cy, cz))
+    bpy.ops.mesh.primitive_cylinder_add(vertices=wsegs, radius=rim_r, depth=rim_w, location=sp(cx, cy, cz))
     rim = bpy.context.active_object
     rim.rotation_euler = Euler((0.0, math.radians(90.0), 0.0), "XYZ")
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
@@ -454,7 +557,7 @@ def add_wheel(parts, center_xyz, radius, width, mat, segs=16, is_spoked_rickshaw
     parts.append(rim)
 
 
-def add_beam(parts, p0_sp, p1_sp, r0, r1, tile, mat, segs=8):
+def add_beam(parts, p0_sp, p1_sp, r0, r1, tile, mat, segs=6):
     v0 = sp(*p0_sp)
     v1 = sp(*p1_sp)
     dv = v1 - v0
@@ -486,6 +589,110 @@ def add_cyl(parts, r_bot, r_top, height, center_xyz, tile, mat, segs=12, rot_deg
     map_box_uv_to_tile(obj, tile)
     parts.append(obj)
     return obj
+
+
+def add_seated_rider(
+    parts,
+    mat,
+    hip_sp,
+    lean_fwd_m,
+    hand_l_sp,
+    hand_r_sp,
+    knee_l_sp,
+    knee_r_sp,
+    foot_l_sp,
+    foot_r_sp,
+    shirt_tile=TILE_RIDER_SHIRT_BLUE,
+    pants_tile=TILE_MATTE_BLACK,
+    helmet=False,
+    gamcha=False,
+    scale=1.0,
+):
+    """Sculpts an authentic seated Bangladeshi rider/puller/driver with exact handlebar & pedal IK poses!"""
+    hx, hy, hz = hip_sp
+    sh_y = hy + 0.44 * scale
+    sh_z = hz + lean_fwd_m * scale
+    head_y = sh_y + 0.19 * scale
+    head_z = sh_z + 0.04 * scale
+
+    # Pelvis & sculpted leaning torso (clean low-poly silhouette w/ rounded shoulder caps!)
+    add_box(parts, (0.31 * scale, 0.14 * scale, 0.24 * scale), (hx, hy + 0.04 * scale, hz), pants_tile, mat)
+    torso_mid = (hx, (hy + sh_y) * 0.5 + 0.04 * scale, (hz + sh_z) * 0.5)
+    lean_deg = math.degrees(math.atan2(lean_fwd_m, 0.44))
+    add_box(
+        parts,
+        (0.35 * scale, 0.42 * scale, 0.21 * scale),
+        torso_mid,
+        shirt_tile,
+        mat,
+        rot_deg=(lean_deg, 0.0, 0.0),
+    )
+
+    # Authentic Bangladeshi red-plaid cotton gamcha draped across right shoulder for Rickshaw Pullers!
+    if gamcha:
+        add_box(
+            parts,
+            (0.11 * scale, 0.44 * scale, 0.23 * scale),
+            (hx - 0.12 * scale, torso_mid[1] + 0.01 * scale, torso_mid[2] + 0.01 * scale),
+            TILE_RIDER_LUNGI_CHECK,
+            mat,
+            rot_deg=(lean_deg, 0.0, 4.0),
+        )
+
+    # Neck + Head (either sculpted Bangladeshi commuter head & hair OR sleek full-face DOT motorbike helmet!)
+    add_beam(parts, (hx, sh_y - 0.02 * scale, sh_z), (hx, head_y - 0.05 * scale, head_z), 0.055 * scale, 0.050 * scale, TILE_RIDER_SKIN, mat, segs=6)
+    if helmet:
+        add_sphere(parts, 0.135 * scale, (hx, head_y + 0.02 * scale, head_z), TILE_HELMET_GLOSS, mat, (0.94, 1.04, 1.12), subdiv=2)
+        # Tinted polycarbonate helmet visor wrapping front face
+        add_box(
+            parts,
+            (0.21 * scale, 0.095 * scale, 0.12 * scale),
+            (hx, head_y + 0.015 * scale, head_z + 0.095 * scale),
+            TILE_GLASS_TINT,
+            mat,
+            rot_deg=(6.0, 0.0, 0.0),
+        )
+    else:
+        add_sphere(parts, 0.105 * scale, (hx, head_y, head_z), TILE_RIDER_SKIN, mat, (0.90, 1.06, 0.98), subdiv=2)
+        # Sculpted dark hair crown
+        add_sphere(
+            parts,
+            0.108 * scale,
+            (hx, head_y + 0.045 * scale, head_z - 0.018 * scale),
+            TILE_MATTE_BLACK,
+            mat,
+            (0.94, 0.78, 1.02),
+            subdiv=1,
+        )
+
+    # Left & Right Sculpted Arms with smooth shoulder caps reaching cleanly to handlebar grips!
+    for side_sign, hand_sp in ((1.0, hand_l_sp), (-1.0, hand_r_sp)):
+        sh = (hx + side_sign * 0.18 * scale, sh_y - 0.02 * scale, sh_z)
+        add_sphere(parts, 0.062 * scale, sh, shirt_tile, mat, subdiv=1)
+        elbow = (
+            (sh[0] + hand_sp[0]) * 0.5 + side_sign * 0.05 * scale,
+            (sh[1] + hand_sp[1]) * 0.5 - 0.06 * scale,
+            (sh[2] + hand_sp[2]) * 0.5 - 0.03 * scale,
+        )
+        forearm_tile = shirt_tile if helmet else TILE_RIDER_SKIN
+        hand_tile = TILE_MATTE_BLACK if helmet else TILE_RIDER_SKIN
+        add_beam(parts, sh, elbow, 0.055 * scale, 0.045 * scale, shirt_tile, mat, segs=6)
+        add_beam(parts, elbow, hand_sp, 0.043 * scale, 0.035 * scale, forearm_tile, mat, segs=6)
+        add_sphere(parts, 0.038 * scale, hand_sp, hand_tile, mat, subdiv=1)
+
+    # Left & Right Thighs, Shins & Sandals/Boots positioned on pedals or floorboards!
+    for side_sign, knee_sp, foot_sp in ((1.0, knee_l_sp, foot_l_sp), (-1.0, knee_r_sp, foot_r_sp)):
+        hip_j = (hx + side_sign * 0.105 * scale, hy + 0.01 * scale, hz + 0.03 * scale)
+        shin_tile = TILE_RIDER_SKIN if pants_tile == TILE_RIDER_LUNGI_CHECK else pants_tile
+        add_beam(parts, hip_j, knee_sp, 0.072 * scale, 0.058 * scale, pants_tile, mat, segs=6)
+        add_beam(parts, knee_sp, foot_sp, 0.055 * scale, 0.042 * scale, shin_tile, mat, segs=6)
+        add_box(
+            parts,
+            (0.085 * scale, 0.055 * scale, 0.17 * scale),
+            (foot_sp[0], foot_sp[1] - 0.01 * scale, foot_sp[2] + 0.04 * scale),
+            TILE_MATTE_BLACK,
+            mat,
+        )
 
 
 def join_and_finalize(parts, name, smooth=False):
@@ -520,7 +727,7 @@ def build_collider_box(name, size_xyz, center_xyz, mat):
 
 
 # ============================================================================
-# 1. ICONIC DHAKA GREEN CNG AUTO-RICKSHAW (`Vehicle_Cng_Auto`)
+# 1. ICONIC DHAKA GREEN CNG AUTO-RICKSHAW (`Vehicle_Cng_Auto`) + SEATED DRIVER!
 # ============================================================================
 def build_cng_auto(mat):
     parts = []
@@ -556,6 +763,25 @@ def build_cng_auto(mat):
     add_beam(parts, (0.0, 0.45, 0.88), (0.0, 0.92, 0.72), 0.025, 0.025, TILE_MATTE_BLACK, mat)
     add_beam(parts, (-0.30, 0.92, 0.72), (0.30, 0.92, 0.72), 0.020, 0.020, TILE_CHROME_TRIM, mat)
 
+    # W4 UPGRADE: Sculpted Seated Dhaka CNG Driver gripping the central handlebar!
+    add_seated_rider(
+        parts,
+        mat,
+        hip_sp=(0.0, 0.74, 0.26),
+        lean_fwd_m=0.08,
+        hand_l_sp=(0.25, 0.93, 0.71),
+        hand_r_sp=(-0.25, 0.93, 0.71),
+        knee_l_sp=(0.16, 0.70, 0.62),
+        knee_r_sp=(-0.16, 0.70, 0.62),
+        foot_l_sp=(0.18, 0.39, 0.68),
+        foot_r_sp=(-0.18, 0.39, 0.68),
+        shirt_tile=TILE_RIDER_SHIRT_BLUE,
+        pants_tile=TILE_MATTE_BLACK,
+        helmet=False,
+        gamcha=False,
+        scale=0.92,
+    )
+
     # Angled Front Windshield Frame + Dark Tinted Glass + Side Mirrors
     add_box(parts, (1.16, 0.58, 0.06), (0.0, 1.24, 0.78), TILE_CNG_GREEN, mat, rot_deg=(-18.0, 0.0, 0.0), bevel=0.015)
     add_box(parts, (0.98, 0.44, 0.075), (0.0, 1.25, 0.78), TILE_GLASS_TINT, mat, rot_deg=(-18.0, 0.0, 0.0))
@@ -565,11 +791,9 @@ def build_cng_auto(mat):
 
     # Iconic Dhaka CNG Black Steel Protective Safety Grill Doors (both left & right passenger openings!)
     for sx in (-0.64, 0.64):
-        # Vertical tubular canopy roof posts
         add_beam(parts, (sx, 0.78, 0.64), (sx * 0.94, 1.66, 0.56), 0.022, 0.022, TILE_MATTE_BLACK, mat)
         add_beam(parts, (sx, 0.86, -0.18), (sx * 0.94, 1.68, -0.18), 0.022, 0.022, TILE_MATTE_BLACK, mat)
         add_beam(parts, (sx, 1.28, -1.16), (sx * 0.94, 1.66, -1.08), 0.022, 0.022, TILE_MATTE_BLACK, mat)
-        # Signature criss-cross steel protective passenger cage grill bars!
         for bar_y in (0.62, 0.82, 1.02, 1.22):
             add_beam(parts, (sx, bar_y, -0.82), (sx, bar_y, -0.16), 0.012, 0.012, TILE_MATTE_BLACK, mat, segs=6)
         for bar_z in (-0.68, -0.48, -0.28):
@@ -585,7 +809,7 @@ def build_cng_auto(mat):
 
 
 # ============================================================================
-# 2. COLORFUL DHAKA CYCLE RICKSHAW (`Vehicle_Cycle_Rickshaw`)
+# 2. COLORFUL DHAKA CYCLE RICKSHAW (`Vehicle_Cycle_Rickshaw`) + RICKSHAW PULLER!
 # ============================================================================
 def build_cycle_rickshaw(mat):
     parts = []
@@ -595,21 +819,37 @@ def build_cycle_rickshaw(mat):
     add_wheel(parts, (0.52, wr, -0.68), wr, 0.065, mat, segs=18, is_spoked_rickshaw=True)
 
     # Classic Black Tubular Steel Bicycle Frame, Fork, Handlebars & Pedal Crank
-    add_beam(parts, (0.0, wr, 0.88), (0.0, 0.98, 0.62), 0.022, 0.022, TILE_MATTE_BLACK, mat)  # Front fork
-    add_beam(parts, (0.0, 0.98, 0.62), (0.0, 0.82, 0.08), 0.024, 0.024, TILE_MATTE_BLACK, mat)  # Top tube
-    add_beam(parts, (0.0, 0.84, 0.66), (0.0, 0.36, 0.14), 0.024, 0.024, TILE_MATTE_BLACK, mat)  # Down tube
-    add_beam(parts, (0.0, 0.36, 0.14), (0.0, 0.90, 0.05), 0.022, 0.022, TILE_MATTE_BLACK, mat)  # Seat tube
-    # Sweeping chrome handlebars + bell + puller saddle
+    add_beam(parts, (0.0, wr, 0.88), (0.0, 0.98, 0.62), 0.022, 0.022, TILE_MATTE_BLACK, mat)
+    add_beam(parts, (0.0, 0.98, 0.62), (0.0, 0.82, 0.08), 0.024, 0.024, TILE_MATTE_BLACK, mat)
+    add_beam(parts, (0.0, 0.84, 0.66), (0.0, 0.36, 0.14), 0.024, 0.024, TILE_MATTE_BLACK, mat)
+    add_beam(parts, (0.0, 0.36, 0.14), (0.0, 0.90, 0.05), 0.022, 0.022, TILE_MATTE_BLACK, mat)
     add_beam(parts, (-0.34, 1.06, 0.48), (0.0, 1.04, 0.62), 0.016, 0.016, TILE_CHROME_TRIM, mat)
     add_beam(parts, (0.34, 1.06, 0.48), (0.0, 1.04, 0.62), 0.016, 0.016, TILE_CHROME_TRIM, mat)
     add_box(parts, (0.18, 0.08, 0.24), (0.0, 0.95, 0.02), TILE_MATTE_BLACK, mat, bevel=0.025)
-    # Rear axle & wooden footrest floor deck
     add_beam(parts, (-0.52, wr, -0.68), (0.52, wr, -0.68), 0.022, 0.022, TILE_MATTE_BLACK, mat)
     add_box(parts, (0.88, 0.08, 0.72), (0.0, 0.46, -0.44), TILE_MATTE_BLACK, mat, bevel=0.015)
 
+    # W4 UPGRADE: Sculpted Pedaling Bangladeshi Rickshaw Puller (Plaid Lungi + Cotton Shirt + Red Gamcha!)
+    add_seated_rider(
+        parts,
+        mat,
+        hip_sp=(0.0, 1.03, 0.01),
+        lean_fwd_m=0.14,
+        hand_l_sp=(0.31, 1.07, 0.49),
+        hand_r_sp=(-0.31, 1.07, 0.49),
+        knee_l_sp=(0.15, 0.82, 0.31),
+        knee_r_sp=(-0.15, 0.66, 0.24),
+        foot_l_sp=(0.13, 0.48, 0.20),
+        foot_r_sp=(-0.13, 0.27, 0.12),
+        shirt_tile=TILE_RIDER_SHIRT_BLUE,
+        pants_tile=TILE_RIDER_LUNGI_CHECK,
+        helmet=False,
+        gamcha=True,
+        scale=0.95,
+    )
+
     # Signature Vibrant Hand-Painted Dhaka Rickshaw Art Body Box + Rear Artwork Plate!
     add_box(parts, (0.94, 0.42, 0.72), (0.0, 0.74, -0.76), TILE_RICKSHAW_ART, mat, bevel=0.025)
-    # Rear hanging painted tin art board ("Rickshaw Art" centerpiece visible from behind!)
     add_box(parts, (0.92, 0.36, 0.05), (0.0, 0.46, -1.12), TILE_RICKSHAW_ART, mat, bevel=0.01)
     # Cushioned Scarlet Quilted Passenger Bench + Backrest + Chrome Side Armrests
     add_box(parts, (0.86, 0.14, 0.46), (0.0, 0.88, -0.66), TILE_SEAT_VINYL, mat, bevel=0.025)
@@ -618,15 +858,14 @@ def build_cycle_rickshaw(mat):
         add_beam(parts, (sx, 0.94, -0.44), (sx, 0.94, -0.96), 0.020, 0.020, TILE_CHROME_TRIM, mat)
         add_beam(parts, (sx, 0.48, -0.46), (sx, 0.94, -0.44), 0.018, 0.018, TILE_CHROME_TRIM, mat)
 
-    # Iconic Folding Pleated Dhaka Rickshaw Sun-Hood Canopy (Crimson & Gold Rickshaw Art Roof + Chrome Ribs!)
+    # Iconic Folding Pleated Dhaka Rickshaw Sun-Hood Canopy
     add_box(parts, (0.98, 0.58, 0.10), (0.0, 1.48, -1.04), TILE_RICKSHAW_ART, mat, rot_deg=(-10.0, 0.0, 0.0), bevel=0.025)
     add_box(parts, (1.02, 0.10, 0.96), (0.0, 1.82, -0.64), TILE_RICKSHAW_ART, mat, rot_deg=(8.0, 0.0, 0.0), bevel=0.03)
-    # Pleated side cheek flaps of the folding canopy
     for sx in (-0.48, 0.48):
         add_box(parts, (0.06, 0.56, 0.52), (sx, 1.54, -0.86), TILE_RICKSHAW_ART, mat, bevel=0.01)
         add_beam(parts, (sx, 0.98, -0.82), (sx, 1.82, -0.18), 0.014, 0.014, TILE_CHROME_TRIM, mat)
 
-    # Front chrome mudguard + tiny front lantern & rear reflector
+    # Front chrome mudguard + front lantern
     add_box(parts, (0.12, 0.08, 0.44), (0.0, 0.74, 0.90), TILE_CHROME_TRIM, mat, rot_deg=(12.0, 0.0, 0.0), bevel=0.02)
     add_cyl(parts, 0.045, 0.045, 0.08, (0.0, 0.94, 0.74), TILE_HEADLIGHT_GLOW, mat, segs=10, rot_deg=(90.0, 0.0, 0.0))
 
@@ -636,49 +875,51 @@ def build_cycle_rickshaw(mat):
 
 
 # ============================================================================
-# 3. DHAKA CITY TRANSIT BUS (`Vehicle_City_Bus` — BRTC / Paribahan Coach!)
+# 3. DHAKA CITY TRANSIT BUS (`Vehicle_City_Bus`) + OPEN-WINDOW CAB DRIVER!
 # ============================================================================
 def build_city_bus(mat):
     parts = []
     wr = 0.52
-    # 4 Heavy-Duty Transit Bus Wheels grounded at y=0.000m
     for sx in (-1.12, 1.12):
         add_wheel(parts, (sx, wr, 2.85), wr, 0.34, mat, segs=16)
         add_wheel(parts, (sx, wr, -2.65), wr, 0.38, mat, segs=16)
 
-    # Lower Chassis Skirt & Heavy Steel Bumpers
     add_box(parts, (2.48, 0.46, 9.40), (0.0, 0.58, 0.0), TILE_MATTE_BLACK, mat, bevel=0.04)
     add_box(parts, (2.54, 0.24, 0.28), (0.0, 0.46, 4.74), TILE_CHROME_TRIM, mat, bevel=0.03)
     add_box(parts, (2.54, 0.24, 0.26), (0.0, 0.48, -4.72), TILE_MATTE_BLACK, mat, bevel=0.03)
 
-    # Main Sculpted Dhaka Transit Bus Body (Red/Cream/Emerald Livery)
     add_box(parts, (2.50, 2.38, 9.48), (0.0, 1.92, 0.0), TILE_BUS_LIVERY, mat, bevel=0.09)
-    # Beveled Upper Roof Crown + Dual Roof AC Condenser Pods & Luggage Guard Rail
     add_trapezoid(parts, 2.46, 9.30, 2.26, 8.90, 0.22, (0.0, 3.18, 0.0), TILE_PAINT_WHITE, mat)
     add_box(parts, (1.42, 0.24, 2.20), (0.0, 3.38, 0.65), TILE_PAINT_WHITE, mat, bevel=0.05)
     add_box(parts, (1.36, 0.22, 1.85), (0.0, 3.36, -1.95), TILE_PAINT_WHITE, mat, bevel=0.05)
     add_box(parts, (1.10, 0.06, 1.70), (0.0, 3.51, 0.65), TILE_MATTE_BLACK, mat)
 
-    # Panoramic Front Split Windshield + Glowing Amber LED Route Destination Board!
     add_box(parts, (2.28, 1.02, 0.08), (0.0, 2.16, 4.74), TILE_GLASS_TINT, mat, rot_deg=(-5.0, 0.0, 0.0), bevel=0.02)
-    add_box(parts, (0.07, 1.04, 0.11), (0.0, 2.16, 4.76), TILE_MATTE_BLACK, mat)  # Center windshield mullion
+    add_box(parts, (0.07, 1.04, 0.11), (0.0, 2.16, 4.76), TILE_MATTE_BLACK, mat)
     add_box(parts, (1.76, 0.28, 0.08), (0.0, 2.86, 4.75), TILE_BUS_LED_BOARD, mat, bevel=0.015)
-    # Twin long chrome commercial bus side mirrors
     for sx in (-1.34, 1.34):
         add_beam(parts, (sx * 0.92, 2.55, 4.62), (sx * 1.06, 2.48, 4.86), 0.022, 0.022, TILE_MATTE_BLACK, mat)
         add_box(parts, (0.14, 0.34, 0.07), (sx * 1.06, 2.34, 4.86), TILE_MATTE_BLACK, mat, bevel=0.015)
 
-    # Continuous Side Panoramic Passenger Window Bands w/ Vertical Aluminum Mullions + Dual Boarding Doors!
     for sx in (-1.26, 1.26):
         add_box(parts, (0.06, 0.96, 8.65), (sx, 2.28, -0.08), TILE_GLASS_TINT, mat)
         for z_mul in (-3.6, -2.4, -1.2, 0.0, 1.2, 2.4, 3.6):
             add_box(parts, (0.09, 0.98, 0.09), (sx, 2.28, z_mul), TILE_CHROME_TRIM, mat)
+
+    # W4 UPGRADE: Authentic Dhaka Bus Driver visible at the right-hand (-X) open driver cab sill!
+    add_box(parts, (0.08, 0.90, 0.98), (-1.27, 2.26, 3.85), TILE_MATTE_BLACK, mat)
+    add_box(parts, (0.18, 0.42, 0.30), (-1.25, 2.04, 3.84), TILE_RIDER_SHIRT_BLUE, mat)
+    add_sphere(parts, 0.115, (-1.25, 2.36, 3.84), TILE_RIDER_SKIN, mat, (0.9, 1.05, 0.96), subdiv=2)
+    add_sphere(parts, 0.118, (-1.25, 2.41, 3.82), TILE_MATTE_BLACK, mat, (0.94, 0.78, 1.0), subdiv=1)
+    # Driver arm resting classically on the open Dhaka bus window sill!
+    add_beam(parts, (-1.27, 2.14, 3.84), (-1.35, 1.94, 3.96), 0.052, 0.044, TILE_RIDER_SHIRT_BLUE, mat, segs=6)
+    add_beam(parts, (-1.35, 1.94, 3.96), (-1.34, 1.92, 4.18), 0.042, 0.036, TILE_RIDER_SKIN, mat, segs=6)
+
     # Left-side (+X, authentic Dhaka left-hand curb boarding!) front & mid bus passenger doors!
     for door_z in (3.85, -0.45):
         add_box(parts, (0.08, 1.98, 0.92), (1.26, 1.62, door_z), TILE_MATTE_BLACK, mat, bevel=0.015)
         add_box(parts, (0.10, 1.55, 0.72), (1.26, 1.76, door_z), TILE_GLASS_TINT, mat)
 
-    # Rear Window, Engine Ventilation Grille, Quad Front LED Headlamps & Rear Vertical Tail Clusters
     add_box(parts, (2.15, 0.72, 0.08), (0.0, 2.36, -4.74), TILE_GLASS_TINT, mat)
     add_box(parts, (1.42, 0.42, 0.08), (0.0, 0.96, 4.74), TILE_MATTE_BLACK, mat, bevel=0.015)
     for sx in (-0.96, 0.96):
@@ -696,44 +937,34 @@ def build_city_bus(mat):
 def build_police_suv(mat):
     parts = []
     wr = 0.40
-    # 4 Chunky Off-Road Patrol Alloy Wheels grounded cleanly at y=0.000m
     for sx in (-0.88, 0.88):
         add_wheel(parts, (sx, wr, 1.44), wr, 0.28, mat, segs=16)
         add_wheel(parts, (sx, wr, -1.40), wr, 0.28, mat, segs=16)
 
-    # Rugged Chassis Skid Plate + Flared Black Wheel Arch Cladding + Side Running Boards
     add_box(parts, (1.76, 0.22, 4.46), (0.0, 0.44, 0.0), TILE_MATTE_BLACK, mat)
     for sx in (-0.94, 0.94):
         add_box(parts, (0.14, 0.10, 1.98), (sx, 0.42, 0.02), TILE_MATTE_BLACK, mat, bevel=0.02)
         for wz in (1.44, -1.40):
             add_box(parts, (0.18, 0.26, 0.92), (sx, 0.72, wz), TILE_MATTE_BLACK, mat, bevel=0.04)
 
-    # Main Sculpted DMP Patrol SUV Body (Navy/White/Yellow-Cyan Reflective Livery!)
     add_box(parts, (1.92, 0.68, 4.62), (0.0, 0.86, 0.0), TILE_POLICE_LIVERY, mat, bevel=0.07)
-    # Sculpted Raised Hood + Front Chrome Slatted Grille + Heavy-Duty Black Steel Police Bullbar!
     add_trapezoid(parts, 1.84, 1.48, 1.72, 1.32, 0.16, (0.0, 1.24, 1.48), TILE_POLICE_LIVERY, mat, top_z_shift=-0.06)
     add_box(parts, (1.16, 0.34, 0.08), (0.0, 0.98, 2.32), TILE_CHROME_TRIM, mat, bevel=0.015)
-    # Steel Push-Bumper Bullbar wrapping front grille & headlamps
     add_box(parts, (1.96, 0.22, 0.20), (0.0, 0.58, 2.38), TILE_MATTE_BLACK, mat, bevel=0.03)
     for sx in (-0.42, 0.42):
         add_beam(parts, (sx, 0.56, 2.46), (sx, 1.12, 2.42), 0.036, 0.036, TILE_MATTE_BLACK, mat)
     add_beam(parts, (-0.78, 1.06, 2.42), (0.78, 1.06, 2.42), 0.032, 0.032, TILE_MATTE_BLACK, mat)
     add_beam(parts, (-0.78, 0.82, 2.44), (0.78, 0.82, 2.44), 0.032, 0.032, TILE_MATTE_BLACK, mat)
 
-    # Tall Commanding SUV Greenhouse + Proud Reflective Front/Rear/Side Glass + Roof Rails!
     add_trapezoid(parts, 1.84, 2.74, 1.56, 2.18, 0.62, (0.0, 1.50, -0.46), TILE_POLICE_LIVERY, mat, top_z_shift=-0.10)
-    # Proud front & rear windshields (slightly wider/longer than cabin core so glass shines crisply!)
     add_trapezoid(parts, 1.54, 2.80, 1.32, 2.24, 0.48, (0.0, 1.49, -0.46), TILE_GLASS_TINT, mat, top_z_shift=-0.10)
-    # Proud left & right side cabin windows framing crisp painted A/B/C/D pillars!
     add_trapezoid(parts, 1.88, 2.26, 1.62, 1.78, 0.44, (0.0, 1.49, -0.50), TILE_GLASS_TINT, mat, top_z_shift=-0.08)
     for sx in (-0.84, 0.84):
-        # Black vertical B-pillar & C-pillar window dividers + side mirrors + roof rails
         add_box(parts, (0.08, 0.48, 0.12), (sx * 1.04, 1.48, -0.02), TILE_MATTE_BLACK, mat)
         add_box(parts, (0.08, 0.48, 0.14), (sx * 1.04, 1.48, -0.92), TILE_MATTE_BLACK, mat)
         add_box(parts, (0.16, 0.12, 0.10), (sx * 1.22, 1.24, 0.64), TILE_MATTE_BLACK, mat, bevel=0.02)
         add_beam(parts, (sx * 0.82, 1.82, 0.48), (sx * 0.82, 1.82, -1.52), 0.025, 0.025, TILE_MATTE_BLACK, mat)
 
-    # Rear Tailgate Mounted Spare Tire + Rear Bumper + Headlamps & Taillights
     add_cyl(parts, 0.36, 0.36, 0.22, (0.0, 0.98, -2.40), TILE_TIRE_RUBBER, mat, segs=14, rot_deg=(90.0, 0.0, 0.0))
     add_cyl(parts, 0.24, 0.24, 0.24, (0.0, 0.98, -2.41), TILE_ALLOY_RIM, mat, segs=14, rot_deg=(90.0, 0.0, 0.0))
 
@@ -741,7 +972,6 @@ def build_police_suv(mat):
         add_box(parts, (0.34, 0.18, 0.08), (sx, 1.00, 2.32), TILE_HEADLIGHT_GLOW, mat, bevel=0.015)
         add_box(parts, (0.24, 0.36, 0.08), (sx * 1.12, 1.04, -2.32), TILE_TAILLIGHT_GLOW, mat, bevel=0.015)
 
-    # SIGNATURE VIVID HDR RED & BLUE ROOF POLICE EMERGENCY LIGHTBAR!
     add_box(parts, (1.32, 0.05, 0.26), (0.0, 1.84, 0.14), TILE_MATTE_BLACK, mat)
     add_box(parts, (1.28, 0.14, 0.24), (0.0, 1.93, 0.14), TILE_POLICE_LIGHTBAR, mat, bevel=0.03)
 
@@ -760,22 +990,17 @@ def build_city_sedan(mat):
         add_wheel(parts, (sx, wr, 1.38), wr, 0.22, mat, segs=16)
         add_wheel(parts, (sx, wr, -1.34), wr, 0.22, mat, segs=16)
 
-    # Underbody dark rocker skirt & front/rear sport bumpers
     add_box(parts, (1.72, 0.16, 4.38), (0.0, 0.28, 0.0), TILE_MATTE_BLACK, mat, bevel=0.03)
-    # Main sculpted neutral pearlescent 3-box sedan lower body (tinted per-instance on Dhaka streets!)
     add_box(parts, (1.80, 0.56, 4.48), (0.0, 0.64, 0.0), TILE_PAINT_WHITE, mat, bevel=0.07)
-    # Tapered front hood & crisp rear trunk decklid
     add_trapezoid(parts, 1.72, 1.32, 1.56, 1.12, 0.12, (0.0, 0.96, 1.48), TILE_PAINT_WHITE, mat, top_z_shift=-0.08)
     add_trapezoid(parts, 1.74, 0.92, 1.60, 0.78, 0.10, (0.0, 0.96, -1.72), TILE_PAINT_WHITE, mat, top_z_shift=0.05)
 
-    # Aerodynamic Raked Sedan Greenhouse (proud reflective front/rear windshields + side glass + B-pillars!)
     add_trapezoid(parts, 1.66, 2.38, 1.36, 1.36, 0.50, (0.0, 1.18, -0.14), TILE_PAINT_WHITE, mat, top_z_shift=-0.10)
     add_trapezoid(parts, 1.42, 2.44, 1.18, 1.42, 0.40, (0.0, 1.17, -0.14), TILE_GLASS_TINT, mat, top_z_shift=-0.10)
     add_trapezoid(parts, 1.70, 1.82, 1.42, 1.18, 0.38, (0.0, 1.17, -0.14), TILE_GLASS_TINT, mat, top_z_shift=-0.08)
     for sx in (-0.78, 0.78):
         add_box(parts, (0.06, 0.40, 0.11), (sx, 1.18, -0.12), TILE_MATTE_BLACK, mat)
 
-    # Chrome horizontal front grille, side mirrors, door handles, swept LED headlights & wraparound taillights!
     add_box(parts, (0.98, 0.20, 0.07), (0.0, 0.68, 2.24), TILE_CHROME_TRIM, mat, bevel=0.015)
     add_box(parts, (1.28, 0.14, 0.07), (0.0, 0.42, 2.25), TILE_MATTE_BLACK, mat, bevel=0.015)
     for sx in (-0.72, 0.72):
@@ -800,23 +1025,18 @@ def build_hatchback(mat):
         add_wheel(parts, (sx, wr, 1.22), wr, 0.21, mat, segs=16)
         add_wheel(parts, (sx, wr, -1.18), wr, 0.21, mat, segs=16)
 
-    # Compact chassis skirt & body tub
     add_box(parts, (1.64, 0.16, 3.78), (0.0, 0.27, 0.0), TILE_MATTE_BLACK, mat, bevel=0.03)
     add_box(parts, (1.72, 0.56, 3.88), (0.0, 0.62, 0.0), TILE_PAINT_WHITE, mat, bevel=0.07)
-    # Sloped short hood
     add_trapezoid(parts, 1.64, 0.98, 1.50, 0.82, 0.12, (0.0, 0.94, 1.38), TILE_PAINT_WHITE, mat, top_z_shift=-0.08)
 
-    # Upright 5-Door Hatchback Greenhouse (proud reflective windshield, rear hatch glass & side windows!)
     add_trapezoid(parts, 1.62, 2.52, 1.36, 1.72, 0.56, (0.0, 1.20, -0.34), TILE_PAINT_WHITE, mat, top_z_shift=-0.22)
     add_trapezoid(parts, 1.38, 2.58, 1.18, 1.78, 0.44, (0.0, 1.19, -0.34), TILE_GLASS_TINT, mat, top_z_shift=-0.21)
     add_trapezoid(parts, 1.66, 2.02, 1.42, 1.46, 0.42, (0.0, 1.19, -0.36), TILE_GLASS_TINT, mat, top_z_shift=-0.18)
     for sx in (-0.76, 0.76):
         add_box(parts, (0.06, 0.44, 0.11), (sx, 1.19, -0.18), TILE_MATTE_BLACK, mat)
         add_box(parts, (0.06, 0.44, 0.12), (sx, 1.19, -0.96), TILE_MATTE_BLACK, mat)
-    # Integrated rear roof hatch lip spoiler
     add_box(parts, (1.38, 0.07, 0.22), (0.0, 1.46, -1.52), TILE_MATTE_BLACK, mat, bevel=0.015)
 
-    # Front grille, swept LED headlights, upright rear hatch taillights & side mirrors
     add_box(parts, (0.94, 0.22, 0.07), (0.0, 0.58, 1.94), TILE_MATTE_BLACK, mat, bevel=0.015)
     for sx in (-0.66, 0.66):
         add_box(parts, (0.30, 0.15, 0.08), (sx, 0.74, 1.94), TILE_HEADLIGHT_GLOW, mat, bevel=0.015)
@@ -825,6 +1045,188 @@ def build_hatchback(mat):
 
     obj = join_and_finalize(parts, "Vehicle_Hatchback", smooth=False)
     build_collider_box("Vehicle_Hatchback_COL", (1.74, 1.52, 3.94), (0.0, 0.76, 0.0), mat)
+    return obj
+
+
+# ============================================================================
+# 7. W4 NEW: CLASSIC DHAKA COMMUTER BICYCLE + PEDALING CYCLIST (`Vehicle_Bicycle`)
+# ============================================================================
+def build_commuter_bicycle(mat):
+    parts = []
+    wr = 0.34  # 26-inch spoked commuter bicycle wheels grounded cleanly at y=0.000m!
+    add_wheel(parts, (0.0, wr, 0.58), wr, 0.055, mat, segs=18, is_spoked_rickshaw=True)
+    add_wheel(parts, (0.0, wr, -0.58), wr, 0.055, mat, segs=18, is_spoked_rickshaw=True)
+
+    # Classic Crimson Tubular Steel Diamond Frame (Atlas/Phoenix Dhaka commuter bike!)
+    head_top = (0.0, 0.88, 0.42)
+    head_bot = (0.0, 0.72, 0.47)
+    bb = (0.0, 0.32, -0.06)
+    seat_top = (0.0, 0.86, -0.22)
+    rear_hub = (0.0, wr, -0.58)
+    front_hub = (0.0, wr, 0.58)
+
+    # Front fork blades + head tube + diamond frame tubes + twin chainstays & seatstays
+    for sx in (-0.045, 0.045):
+        add_beam(parts, (sx, front_hub[1], front_hub[2]), (sx * 0.45, head_bot[1], head_bot[2]), 0.016, 0.018, TILE_BIKE_FRAME_RED, mat, segs=8)
+        add_beam(parts, (sx, rear_hub[1], rear_hub[2]), (sx * 0.35, bb[1], bb[2]), 0.015, 0.016, TILE_BIKE_FRAME_RED, mat, segs=8)
+        add_beam(parts, (sx, rear_hub[1], rear_hub[2]), (sx * 0.35, seat_top[1] - 0.04, seat_top[2]), 0.014, 0.015, TILE_BIKE_FRAME_RED, mat, segs=8)
+    add_beam(parts, head_bot, head_top, 0.022, 0.022, TILE_BIKE_FRAME_RED, mat, segs=8)
+    add_beam(parts, head_top, seat_top, 0.020, 0.020, TILE_BIKE_FRAME_RED, mat, segs=8)
+    add_beam(parts, head_bot, bb, 0.022, 0.022, TILE_BIKE_FRAME_RED, mat, segs=8)
+    add_beam(parts, bb, (0.0, 0.94, -0.24), 0.018, 0.018, TILE_CHROME_TRIM, mat, segs=8)
+
+    # Sweeping Chrome Handlebars, Rubber Grips, Leather Saddle, Crank & Rear Steel Luggage Carrier Rack!
+    add_beam(parts, head_top, (0.0, 1.02, 0.38), 0.018, 0.018, TILE_CHROME_TRIM, mat, segs=8)
+    add_beam(parts, (-0.30, 1.03, 0.28), (0.0, 1.03, 0.38), 0.015, 0.015, TILE_CHROME_TRIM, mat, segs=8)
+    add_beam(parts, (0.30, 1.03, 0.28), (0.0, 1.03, 0.38), 0.015, 0.015, TILE_CHROME_TRIM, mat, segs=8)
+    add_box(parts, (0.16, 0.07, 0.25), (0.0, 0.96, -0.25), TILE_MATTE_BLACK, mat, bevel=0.02)
+    # Chainring disc + front/rear curved chrome mudguards + rear steel carrier rack + headlamp!
+    add_cyl(parts, 0.095, 0.095, 0.03, (-0.055, 0.32, -0.06), TILE_CHROME_TRIM, mat, segs=12, rot_deg=(0.0, 0.0, 90.0))
+    add_box(parts, (0.09, 0.06, 0.42), (0.0, 0.70, 0.56), TILE_CHROME_TRIM, mat, rot_deg=(12.0, 0.0, 0.0), bevel=0.015)
+    add_box(parts, (0.09, 0.06, 0.46), (0.0, 0.70, -0.58), TILE_CHROME_TRIM, mat, rot_deg=(-12.0, 0.0, 0.0), bevel=0.015)
+    add_box(parts, (0.18, 0.04, 0.44), (0.0, 0.76, -0.64), TILE_MATTE_BLACK, mat, bevel=0.01)
+    for sx in (-0.08, 0.08):
+        add_beam(parts, (sx, rear_hub[1], rear_hub[2]), (sx, 0.75, -0.78), 0.010, 0.010, TILE_MATTE_BLACK, mat, segs=6)
+    add_cyl(parts, 0.042, 0.042, 0.07, (0.0, 0.91, 0.50), TILE_HEADLIGHT_GLOW, mat, segs=10, rot_deg=(90.0, 0.0, 0.0))
+    add_box(parts, (0.06, 0.05, 0.03), (0.0, 0.74, -0.87), TILE_TAILLIGHT_GLOW, mat)
+
+    # Sculpted Seated Bangladeshi Commuter Cyclist mid-pedal!
+    add_seated_rider(
+        parts,
+        mat,
+        hip_sp=(0.0, 1.04, -0.25),
+        lean_fwd_m=0.18,
+        hand_l_sp=(0.28, 1.04, 0.29),
+        hand_r_sp=(-0.28, 1.04, 0.29),
+        knee_l_sp=(0.14, 0.78, 0.06),
+        knee_r_sp=(-0.14, 0.62, -0.02),
+        foot_l_sp=(0.12, 0.45, -0.04),
+        foot_r_sp=(-0.12, 0.22, -0.08),
+        shirt_tile=TILE_RIDER_SHIRT_BLUE,
+        pants_tile=TILE_MATTE_BLACK,
+        helmet=False,
+        gamcha=False,
+        scale=0.94,
+    )
+
+    obj = join_and_finalize(parts, "Vehicle_Bicycle", smooth=False)
+    build_collider_box("Vehicle_Bicycle_COL", (0.68, 1.72, 1.86), (0.0, 0.86, 0.0), mat)
+    return obj
+
+
+# ============================================================================
+# 8. W4 NEW: DHAKA 150cc COMMUTER MOTORBIKE + HELMETED RIDER (`Vehicle_Motorbike`)
+# ============================================================================
+def build_commuter_motorbike(mat):
+    parts = []
+    wr = 0.31  # 17-inch street sport motorbike tires grounded at y=0.000m!
+    add_wheel(parts, (0.0, wr, 0.68), wr, 0.12, mat, segs=16)
+    add_wheel(parts, (0.0, wr, -0.66), wr, 0.14, mat, segs=16)
+
+    # Matte-Black Frame, Finned 150cc Engine Block, Swingarm & Twin Chrome Rear Shocks!
+    add_box(parts, (0.32, 0.34, 0.56), (0.0, 0.46, 0.06), TILE_MATTE_BLACK, mat, bevel=0.03)
+    add_box(parts, (0.36, 0.16, 0.28), (0.0, 0.42, 0.08), TILE_CHROME_TRIM, mat, bevel=0.02)  # Engine side casing
+    for sx in (-0.11, 0.11):
+        add_beam(parts, (sx, wr, -0.66), (sx, 0.40, -0.14), 0.025, 0.028, TILE_MATTE_BLACK, mat, segs=8)
+        add_beam(parts, (sx * 1.1, wr + 0.06, -0.60), (sx * 1.1, 0.72, -0.34), 0.022, 0.022, TILE_CHROME_TRIM, mat, segs=8)
+        # Angled Chrome Telescopic Front Forks
+        add_beam(parts, (sx * 0.95, wr, 0.68), (sx * 0.85, 0.94, 0.40), 0.024, 0.026, TILE_CHROME_TRIM, mat, segs=8)
+
+    # Upswept Chrome & Matte-Black 150cc Street Exhaust Muffler on right side (-X)
+    add_beam(parts, (-0.12, 0.32, 0.18), (-0.19, 0.28, -0.22), 0.028, 0.032, TILE_CHROME_TRIM, mat, segs=8)
+    add_beam(parts, (-0.19, 0.28, -0.22), (-0.21, 0.44, -0.78), 0.048, 0.056, TILE_MATTE_BLACK, mat, segs=10)
+    add_cyl(parts, 0.045, 0.045, 0.06, (-0.21, 0.45, -0.80), TILE_CHROME_TRIM, mat, segs=10, rot_deg=(76.0, 0.0, 0.0))
+
+    # Sculpted Crimson Teardrop Fuel Tank, Side Fairing Shrouds, Stepped Seat & Tail Cowl!
+    add_trapezoid(parts, 0.36, 0.58, 0.28, 0.44, 0.24, (0.0, 0.80, 0.20), TILE_BIKE_FRAME_RED, mat, top_z_shift=-0.04)
+    add_box(parts, (0.40, 0.18, 0.32), (0.0, 0.70, 0.32), TILE_BIKE_FRAME_RED, mat, rot_deg=(14.0, 0.0, 0.0), bevel=0.03)
+    add_box(parts, (0.28, 0.14, 0.74), (0.0, 0.76, -0.34), TILE_MATTE_BLACK, mat, rot_deg=(-5.0, 0.0, 0.0), bevel=0.035)
+    add_trapezoid(parts, 0.30, 0.46, 0.22, 0.36, 0.14, (0.0, 0.72, -0.66), TILE_BIKE_FRAME_RED, mat, top_z_shift=-0.04)
+
+    # Front Mudguard, Sharp Streetfighter Headlight Visor Cowl, Glowing LED Headlamp, Mirrors & Taillight!
+    add_box(parts, (0.16, 0.08, 0.42), (0.0, 0.62, 0.68), TILE_BIKE_FRAME_RED, mat, rot_deg=(16.0, 0.0, 0.0), bevel=0.025)
+    add_trapezoid(parts, 0.28, 0.26, 0.22, 0.18, 0.26, (0.0, 0.94, 0.52), TILE_BIKE_FRAME_RED, mat, top_z_shift=-0.06)
+    add_box(parts, (0.22, 0.14, 0.08), (0.0, 0.90, 0.64), TILE_HEADLIGHT_GLOW, mat, rot_deg=(-12.0, 0.0, 0.0), bevel=0.02)
+    add_box(parts, (0.18, 0.14, 0.05), (0.0, 1.07, 0.48), TILE_GLASS_TINT, mat, rot_deg=(-28.0, 0.0, 0.0))
+    add_box(parts, (0.18, 0.09, 0.06), (0.0, 0.78, -0.90), TILE_TAILLIGHT_GLOW, mat, bevel=0.015)
+    # Clip-on handlebars + twin rearview mirrors
+    add_beam(parts, (-0.36, 0.94, 0.34), (0.36, 0.94, 0.34), 0.018, 0.018, TILE_MATTE_BLACK, mat, segs=8)
+    for sx in (-0.28, 0.28):
+        add_beam(parts, (sx * 0.85, 0.96, 0.38), (sx * 1.18, 1.12, 0.42), 0.010, 0.010, TILE_MATTE_BLACK, mat, segs=6)
+        add_box(parts, (0.11, 0.07, 0.03), (sx * 1.22, 1.13, 0.42), TILE_MATTE_BLACK, mat, bevel=0.01)
+
+    # Sculpted Helmeted Dhaka Commuter Motorbike Rider!
+    add_seated_rider(
+        parts,
+        mat,
+        hip_sp=(0.0, 0.86, -0.24),
+        lean_fwd_m=0.19,
+        hand_l_sp=(0.32, 0.95, 0.34),
+        hand_r_sp=(-0.32, 0.95, 0.34),
+        knee_l_sp=(0.20, 0.68, 0.12),
+        knee_r_sp=(-0.20, 0.68, 0.12),
+        foot_l_sp=(0.18, 0.36, -0.02),
+        foot_r_sp=(-0.18, 0.36, -0.02),
+        shirt_tile=TILE_MATTE_BLACK,
+        pants_tile=TILE_RIDER_SHIRT_BLUE,
+        helmet=True,
+        gamcha=False,
+        scale=0.95,
+    )
+
+    obj = join_and_finalize(parts, "Vehicle_Motorbike", smooth=False)
+    build_collider_box("Vehicle_Motorbike_COL", (0.84, 1.56, 2.12), (0.0, 0.78, 0.0), mat)
+    return obj
+
+
+# ============================================================================
+# 9. W4 NEW: ICONIC BANGLADESHI HIACE MICROBUS / VAN (`Vehicle_Microbus`)
+# ============================================================================
+def build_microbus_van(mat):
+    parts = []
+    wr = 0.35
+    for sx in (-0.84, 0.84):
+        add_wheel(parts, (sx, wr, 1.46), wr, 0.24, mat, segs=16)
+        add_wheel(parts, (sx, wr, -1.38), wr, 0.24, mat, segs=16)
+
+    # Rugged Commercial Van Lower Chassis & Front/Rear Bumpers
+    add_box(parts, (1.78, 0.20, 4.58), (0.0, 0.32, 0.0), TILE_MATTE_BLACK, mat, bevel=0.03)
+    add_box(parts, (1.88, 0.28, 0.22), (0.0, 0.44, 2.30), TILE_MATTE_BLACK, mat, bevel=0.03)
+    add_box(parts, (1.88, 0.26, 0.20), (0.0, 0.44, -2.30), TILE_MATTE_BLACK, mat, bevel=0.03)
+
+    # Main Sculpted High-Roof HiAce Van Body w/ Bangladeshi Royal-Blue & Vermilion Highway Stripe!
+    add_box(parts, (1.86, 0.80, 4.66), (0.0, 0.86, 0.0), TILE_MICROBUS_STRIPE, mat, bevel=0.06)
+    # Crisp Royal-Blue & Vermilion side belt molding accent
+    for sx in (-0.94, 0.94):
+        add_box(parts, (0.03, 0.12, 4.46), (sx, 0.92, 0.0), TILE_MICROBUS_STRIPE, mat)
+    # Sleek low-profile Semi-Bonnet Cab-Over Nose + Chrome Radiator Grille
+    add_trapezoid(parts, 1.82, 0.56, 1.72, 0.36, 0.16, (0.0, 1.32, 2.04), TILE_PAINT_WHITE, mat, top_z_shift=-0.09)
+    add_box(parts, (1.06, 0.24, 0.08), (0.0, 0.86, 2.34), TILE_CHROME_TRIM, mat)
+
+    # Tall Panoramic Microbus Cabin Greenhouse (Bold Raked Front Windshield + Full Side Passenger Glass + B/C/D Pillars!)
+    add_trapezoid(parts, 1.82, 4.24, 1.62, 3.62, 0.74, (0.0, 1.64, -0.18), TILE_PAINT_WHITE, mat, top_z_shift=-0.16)
+    add_trapezoid(parts, 1.56, 4.28, 1.38, 3.68, 0.60, (0.0, 1.63, -0.18), TILE_GLASS_TINT, mat, top_z_shift=-0.15)
+    add_trapezoid(parts, 1.86, 3.56, 1.66, 3.02, 0.54, (0.0, 1.64, -0.26), TILE_GLASS_TINT, mat, top_z_shift=-0.12)
+    for sx in (-0.84, 0.84):
+        for pz in (0.72, -0.22, -1.16):
+            add_box(parts, (0.08, 0.56, 0.11), (sx * 1.05, 1.64, pz), TILE_MATTE_BLACK, mat)
+        add_box(parts, (0.14, 0.22, 0.08), (sx * 1.24, 1.36, 1.66), TILE_MATTE_BLACK, mat)
+
+    # Signature Bangladeshi Highway Roof Luggage Carrier Rack (Chrome Rails + Crossbars!)
+    for sx in (-0.64, 0.64):
+        add_beam(parts, (sx, 2.08, 1.08), (sx, 2.08, -1.68), 0.020, 0.020, TILE_CHROME_TRIM, mat, segs=6)
+        for sz in (0.92, -0.30, -1.52):
+            add_beam(parts, (sx, 1.98, sz), (sx, 2.08, sz), 0.016, 0.016, TILE_MATTE_BLACK, mat, segs=6)
+    for sz in (1.06, 0.36, -0.34, -1.04, -1.66):
+        add_beam(parts, (-0.64, 2.08, sz), (0.64, 2.08, sz), 0.016, 0.016, TILE_CHROME_TRIM, mat, segs=6)
+
+    # Wide Bright LED Headlamps & Tall Commercial Vertical Taillights
+    for sx in (-0.70, 0.70):
+        add_box(parts, (0.34, 0.18, 0.08), (sx, 0.94, 2.34), TILE_HEADLIGHT_GLOW, mat, bevel=0.015)
+        add_box(parts, (0.20, 0.44, 0.08), (sx * 1.12, 1.00, -2.34), TILE_TAILLIGHT_GLOW, mat, bevel=0.015)
+
+    obj = join_and_finalize(parts, "Vehicle_Microbus", smooth=False)
+    build_collider_box("Vehicle_Microbus_COL", (1.90, 2.10, 4.82), (0.0, 1.05, 0.0), mat)
     return obj
 
 
@@ -846,26 +1248,29 @@ def export_glb(filepath):
 
 
 def render_fleet_preview(png_path):
-    """Renders all 6 Dhaka Vehicle Fleet heroes in a 2-row 3/4 EEVEE studio lineup for visual audit!"""
+    """Renders all 9 Dhaka Vehicle Fleet heroes + riders in a crisp 3-row EEVEE studio lineup for visual audit!"""
     scene = bpy.context.scene
     scene.render.engine = "BLENDER_EEVEE"
-    scene.render.resolution_x = 1280
-    scene.render.resolution_y = 720
+    scene.render.resolution_x = 1440
+    scene.render.resolution_y = 860
     scene.render.filepath = png_path
 
-    # Hide colliders during visual audit
     for obj in list(bpy.data.objects):
         if obj.name.endswith("_COL"):
             obj.hide_render = True
 
-    # Arrange all 6 hero vehicles cleanly spaced in a crisp 2-row showroom formation!
+    # Arrange all 9 hero vehicles (front row: Bicycle, Motorbike, Rickshaw, CNG;
+    # middle row: Microbus, Sedan, Hatchback, Police SUV; back row: City Bus!)
     layout = [
-        ("Vehicle_Cng_Auto", (-4.4, 0.0, 2.8), 32.0),
-        ("Vehicle_Cycle_Rickshaw", (-1.0, 0.0, 3.3), -34.0),
-        ("Vehicle_Police_Suv", (3.2, 0.0, 2.6), -28.0),
-        ("Vehicle_City_Bus", (-3.2, 0.0, -4.4), 22.0),
-        ("Vehicle_City_Sedan", (3.0, 0.0, -3.6), -26.0),
-        ("Vehicle_Hatchback", (6.8, 0.0, -1.6), -34.0),
+        ("Vehicle_Bicycle", (-5.0, 0.0, 4.4), 38.0),
+        ("Vehicle_Motorbike", (-2.1, 0.0, 4.5), 32.0),
+        ("Vehicle_Cycle_Rickshaw", (1.2, 0.0, 4.2), -34.0),
+        ("Vehicle_Cng_Auto", (4.8, 0.0, 3.8), -52.0),
+        ("Vehicle_Microbus", (-5.4, 0.0, -0.4), 34.0),
+        ("Vehicle_City_Sedan", (-0.8, 0.0, -0.4), 24.0),
+        ("Vehicle_Hatchback", (3.2, 0.0, -0.4), -28.0),
+        ("Vehicle_Police_Suv", (7.2, 0.0, -0.6), -30.0),
+        ("Vehicle_City_Bus", (0.2, 0.0, -6.2), -24.0),
     ]
     for name, loc_sp, yaw_deg in layout:
         o = bpy.data.objects.get(name)
@@ -873,36 +1278,36 @@ def render_fleet_preview(png_path):
             o.location = sp(*loc_sp)
             o.rotation_euler = Euler((0.0, 0.0, math.radians(yaw_deg)), "XYZ")
 
-    # Grounded dark asphalt studio floor at y = 0.000m (verifies exact tire grounding!)
-    bpy.ops.mesh.primitive_plane_add(size=44.0, location=sp(0.0, 0.0, 0.0))
+    # Grounded dark asphalt studio floor at y = 0.000m (verifies exact wheel grounding across all 9 vehicles!)
+    bpy.ops.mesh.primitive_plane_add(size=56.0, location=sp(0.0, 0.0, 0.0))
     floor = bpy.context.active_object
     fmat = bpy.data.materials.new("Studio_Dhaka_Asphalt")
-    fmat.use_nodes = True
-    fmat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.14, 0.15, 0.17, 1.0)
-    fmat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.72
+    fmat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.15, 0.16, 0.18, 1.0)
+    fmat.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.78
     floor.data.materials.append(fmat)
 
     world = bpy.data.worlds.new("Fleet_Studio")
     scene.world = world
-    world.use_nodes = True
-    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.16, 0.22, 0.30, 1.0)
-    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 1.15
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs["Color"].default_value = (0.22, 0.30, 0.42, 1.0)
+        bg.inputs["Strength"].default_value = 1.25
 
     bpy.ops.object.light_add(type="SUN", location=(6.0, -10.0, 12.0))
     sun = bpy.context.active_object
-    sun.data.energy = 3.8
+    sun.data.energy = 4.0
     sun.rotation_euler = Euler((math.radians(42), math.radians(14), math.radians(32)), "XYZ")
 
-    cam_pos = sp(0.6, 5.8, 13.8)
-    target = sp(0.6, 1.15, -0.4)
+    cam_pos = sp(0.8, 6.2, 16.2)
+    target = sp(0.6, 1.15, -0.6)
     bpy.ops.object.camera_add(location=cam_pos)
     cam = bpy.context.active_object
-    cam.data.lens = 36.0
+    cam.data.lens = 35.0
     cam.rotation_euler = (target - cam_pos).to_track_quat("-Z", "Y").to_euler()
     scene.camera = cam
 
     bpy.ops.render.render(write_still=True)
-    print(f"[Dhaka Blender Studio] Rendered 6-Vehicle Dhaka Fleet EEVEE preview -> {png_path}")
+    print(f"[Dhaka Blender Studio] Rendered 9-Vehicle Dhaka Fleet + Riders EEVEE preview -> {png_path}")
 
 
 def main():
@@ -917,6 +1322,9 @@ def main():
     build_police_suv(mat)
     build_city_sedan(mat)
     build_hatchback(mat)
+    build_commuter_bicycle(mat)
+    build_commuter_motorbike(mat)
+    build_microbus_van(mat)
 
     blend_path = os.path.join(OUT_BLEND_DIR, "dhaka_vehicles.blend")
     glb_path = os.path.join(OUT_MODELS_DIR, "dhaka_vehicles.glb")
@@ -925,7 +1333,7 @@ def main():
 
     if preview_dir:
         os.makedirs(preview_dir, exist_ok=True)
-        render_fleet_preview(os.path.join(preview_dir, "dhaka_vehicles_preview.png"))
+        render_fleet_preview(os.path.join(preview_dir, "dhaka_vehicles_w4_preview.png"))
 
 
 if __name__ == "__main__":

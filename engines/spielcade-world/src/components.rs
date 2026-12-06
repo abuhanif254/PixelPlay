@@ -173,6 +173,9 @@ pub enum MeshClass {
     VehicleRickshaw = 34,
     VehicleCityBus = 35,
     VehiclePoliceSuv = 36,
+    VehicleBicycle = 37,
+    VehicleMotorbike = 38,
+    VehicleMicrobus = 39,
     // Characters & Wildlife (VAT GPU-Animated)
     CharacterPlayer = 40,
     NpcAdult = 41,
@@ -216,6 +219,9 @@ pub enum VehicleKind {
     CycleRickshaw,
     CityBus,
     PoliceSuv,
+    Bicycle,
+    Motorbike,
+    Microbus,
 }
 
 /// ECS component representing any vehicle (player-owned, traffic NPC, parked, or police).

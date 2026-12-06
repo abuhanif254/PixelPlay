@@ -11,7 +11,7 @@ describe('Phase 3, Day 17 — Rule-Obeying Autonomous Dhaka Traffic AI (IDM & 2/
       path.join(REPO_ROOT, 'engines/spielcade-world/src/traffic.rs'),
       'utf8'
     );
-    expect(src).toContain('pub const TARGET_TRAFFIC_COUNT: usize = 48');
+    expect(src).toMatch(/^pub const TARGET_TRAFFIC_COUNT: usize = (?:48|[5-9]\d|\d{3,});/m);
     expect(src).toContain('pub fn idm_acceleration');
     expect(src).toContain('pub fn lane_stop_line_s');
     expect(src).toContain('pub struct TrafficManager');

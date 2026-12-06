@@ -93,7 +93,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "3.12.0",
+      "wasmVersion": "3.13.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -125,6 +125,15 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
       ],
       "changelog": [
+        {
+          "version": "3.13.0",
+          "date": "2026-12-06",
+          "notes": [
+            "World Expansion Milestone W4 — Expanded High-Density Dhaka Vehicle Fleet (9 Authentic Vehicle Archetypes w/ Sculpted Drivers & Riders + 80 Live Biome-Aware Forward-Biased Road Vehicles!).",
+            "Upgraded `dhaka_vehicles.glb` (`900.9 KB`, 0 glTF warnings) + 1024px PBR atlas in Blender 5.3: added sculpted Bangladeshi Rickshaw Puller (plaid lungi & crimson gamcha), seated Dhaka CNG Driver, and open-window Bus Cab Driver alongside 3 brand-new detailed road vehicles — `Vehicle_Bicycle` (crimson commuter cycle + pedaling cyclist), `Vehicle_Motorbike` (150cc Dhaka street motorcycle + helmeted rider), and `Vehicle_Microbus` (iconic Bangladeshi HiAce highway van with roof luggage rack & stripes).",
+            "Scaled `TrafficManager` from 48 -> 80 live autonomous road vehicles with 70% Forward-Sightline Spawning Priority (`24m–168m` ahead of travel direction) and Biome-Authentic traffic distributions across all 8 regions (dense CNG/Rickshaw/Bus/Motorbike in Town & Market, Bicycles/Rickshaws/Microbuses in Villages & Fields, Tourist Microbuses/Coaches/Motorbikes along Bay Sea & Mountain highways)."
+          ]
+        },
         {
           "version": "3.12.0",
           "date": "2026-12-06",

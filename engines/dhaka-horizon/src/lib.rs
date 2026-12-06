@@ -125,6 +125,9 @@ struct DhakaHorizonApp {
     mesh_veh_police_suv: usize,
     mesh_veh_sedan: usize,
     mesh_veh_hatchback: usize,
+    mesh_veh_bicycle: usize,
+    mesh_veh_motorbike: usize,
+    mesh_veh_microbus: usize,
     player_car_obj: usize,
     player_car_carbon_obj: usize,
     player_car_wing_obj: usize,
@@ -214,6 +217,9 @@ struct DhakaHorizonApp {
     veh_police_suv_batch: usize,
     veh_sedan_batch: usize,
     veh_hatchback_batch: usize,
+    veh_bicycle_batch: usize,
+    veh_motorbike_batch: usize,
+    veh_microbus_batch: usize,
     bird_batch: usize,
     bird_instances: Vec<InstanceRaw>,
     signal_instances: Vec<InstanceRaw>,
@@ -671,6 +677,9 @@ impl DhakaHorizonApp {
         let mesh_veh_police_suv = renderer.upload_mesh(&build_grounded_box(0.98, 0.99, 2.43));
         let mesh_veh_sedan = renderer.upload_mesh(&build_grounded_box(0.90, 0.73, 2.28));
         let mesh_veh_hatchback = renderer.upload_mesh(&build_grounded_box(0.86, 0.76, 1.97));
+        let mesh_veh_bicycle = renderer.upload_mesh(&build_grounded_box(0.34, 0.86, 0.93));
+        let mesh_veh_motorbike = renderer.upload_mesh(&build_grounded_box(0.42, 0.78, 1.06));
+        let mesh_veh_microbus = renderer.upload_mesh(&build_grounded_box(0.95, 1.05, 2.41));
 
         let park_ground_batch = renderer.add_instanced_batch(ground_m, mat_ground, 0.0, 0.96, 0.0, false, &[]);
         let urban_ground_batch = renderer.add_instanced_batch(ground_m, mat_urban_ground, 0.0, 0.96, 0.0, false, &[]);
@@ -722,6 +731,9 @@ impl DhakaHorizonApp {
         let veh_police_suv_batch = renderer.add_instanced_batch(mesh_veh_police_suv, mat_vehicles, 1.0, 1.0, 0.35, true, &[]);
         let veh_sedan_batch = renderer.add_instanced_batch(mesh_veh_sedan, mat_vehicles, 1.0, 1.0, 0.45, true, &[]);
         let veh_hatchback_batch = renderer.add_instanced_batch(mesh_veh_hatchback, mat_vehicles, 1.0, 1.0, 0.40, false, &[]);
+        let veh_bicycle_batch = renderer.add_instanced_batch(mesh_veh_bicycle, mat_vehicles, 1.0, 1.0, 0.08, false, &[]);
+        let veh_motorbike_batch = renderer.add_instanced_batch(mesh_veh_motorbike, mat_vehicles, 1.0, 1.0, 0.25, false, &[]);
+        let veh_microbus_batch = renderer.add_instanced_batch(mesh_veh_microbus, mat_vehicles, 1.0, 1.0, 0.32, true, &[]);
         let bird_batch = renderer.add_instanced_batch(mesh_sky_bird, mat_sky_bird, 0.0, 0.88, 0.0, false, &[]);
 
         // 3. Boot `OpenWorldEcs` + `ChunkStreamer` around Chunk (0, 0) facing East (+X) straight toward
@@ -736,7 +748,7 @@ impl DhakaHorizonApp {
 
         let init_delta = chunk_streamer.update(spawn_pos, &mut world);
         Self::sync_ring0_physics_colliders(&mut physics, world_seed, &init_delta);
-        traffic.ensure_populated(spawn_pos, &mut road_graph, true);
+        traffic.ensure_populated_with_heading(spawn_pos, (spawn_rot * Vec3::Z).normalize_or_zero(), &mut road_graph, true);
 
         // 4. Spawn Player Supercar on the Chunk (0, 0) Gulshan Boulevard facing the Roadside Park & Clock Tower!
         let mut player_rig = VehicleRig::spawn(
@@ -1044,6 +1056,9 @@ impl DhakaHorizonApp {
             mesh_veh_police_suv,
             mesh_veh_sedan,
             mesh_veh_hatchback,
+            mesh_veh_bicycle,
+            mesh_veh_motorbike,
+            mesh_veh_microbus,
             player_car_obj,
             player_car_carbon_obj,
             player_car_wing_obj,
@@ -1133,6 +1148,9 @@ impl DhakaHorizonApp {
             veh_police_suv_batch,
             veh_sedan_batch,
             veh_hatchback_batch,
+            veh_bicycle_batch,
+            veh_motorbike_batch,
+            veh_microbus_batch,
             bird_batch,
             bird_instances: Vec::with_capacity(180),
             signal_instances: Vec::with_capacity(16),
@@ -1142,7 +1160,7 @@ impl DhakaHorizonApp {
             parked_police: (Vec::new(), 0),
             parked_sedan: (Vec::new(), 0),
             parked_hatch: (Vec::new(), 0),
-            traffic_upload_buf: Vec::with_capacity(64),
+            traffic_upload_buf: Vec::with_capacity(96),
             ring0_street_lights: Vec::with_capacity(64),
             paused: false,
             destroyed: false,
@@ -1432,27 +1450,32 @@ impl DhakaHorizonApp {
         }
     }
 
-    /// Merges cached static roadside parked vehicles with all 48 live autonomous `TrafficManager`
-    /// vehicles into the existing 6 GPU-instanced vehicle batches (0 extra draw calls + 55m CSM shadow culling!).
+    /// Merges cached static roadside parked vehicles with all 80 live autonomous `TrafficManager`
+    /// vehicles across all 9 Dhaka vehicle archetypes (`55m` CSM shadow culling!).
     fn upload_live_traffic_batches(&mut self, focus_pos: Vec3) {
         let shadow_r2 = 55.0_f32 * 55.0_f32;
-        let groups: [(usize, MeshClass, usize); 6] = [
+        let empty_parked: &[InstanceRaw] = &[];
+        let groups: [(usize, MeshClass, usize); 9] = [
             (self.veh_cng_batch, MeshClass::VehicleCngAuto, 0),
             (self.veh_rickshaw_batch, MeshClass::VehicleRickshaw, 1),
             (self.veh_bus_batch, MeshClass::VehicleCityBus, 2),
             (self.veh_police_suv_batch, MeshClass::VehiclePoliceSuv, 3),
             (self.veh_sedan_batch, MeshClass::VehicleSedan, 4),
             (self.veh_hatchback_batch, MeshClass::VehicleHatchback, 5),
+            (self.veh_bicycle_batch, MeshClass::VehicleBicycle, 6),
+            (self.veh_motorbike_batch, MeshClass::VehicleMotorbike, 7),
+            (self.veh_microbus_batch, MeshClass::VehicleMicrobus, 8),
         ];
 
         for (batch, class, slot_idx) in groups {
-            let (parked_vec, parked_shadows) = match slot_idx {
+            let (parked_vec, parked_shadows): (&[InstanceRaw], usize) = match slot_idx {
                 0 => (&self.parked_cng.0, self.parked_cng.1 as usize),
                 1 => (&self.parked_rickshaw.0, self.parked_rickshaw.1 as usize),
                 2 => (&self.parked_bus.0, self.parked_bus.1 as usize),
                 3 => (&self.parked_police.0, self.parked_police.1 as usize),
                 4 => (&self.parked_sedan.0, self.parked_sedan.1 as usize),
-                _ => (&self.parked_hatch.0, self.parked_hatch.1 as usize),
+                5 => (&self.parked_hatch.0, self.parked_hatch.1 as usize),
+                _ => (empty_parked, 0),
             };
             self.traffic_upload_buf.clear();
             // 1. Shadow-casting prefix: nearby parked + nearby live moving vehicles (<= 55m from focus)
@@ -1836,9 +1859,21 @@ impl DhakaHorizonApp {
         let target_wheel_steer = if is_driving_input { self.player_rig.telemetry.steer_visual } else { 0.0 };
         self.wheel_visual_steer_rad += (target_wheel_steer - self.wheel_visual_steer_rad) * (dt * 12.0).min(1.0);
 
-        // Step live rule-obeying autonomous Dhaka traffic vehicles (IDM car-following + 2/3/4-way signals!)
-        self.traffic
-            .tick(dt, &self.world, &mut self.road_graph, car_pos, active_focus_pos);
+        // Step 80 live biome-aware & forward-sightline-biased Dhaka traffic vehicles (IDM + 2/3/4-way signals!)
+        let focus_fwd = if self.world.player.mode.is_in_vehicle() {
+            (car_rot * Vec3::Z).normalize_or_zero()
+        } else {
+            let y = self.camera_rig.on_foot_camera_yaw();
+            Vec3::new(y.sin(), 0.0, y.cos())
+        };
+        self.traffic.tick_with_heading(
+            dt,
+            &self.world,
+            &mut self.road_graph,
+            car_pos,
+            active_focus_pos,
+            focus_fwd,
+        );
         if let Some((push_n, pen, _kind)) = self.traffic.check_player_bump(car_pos, 1.55) {
             self.player_rig
                 .apply_impulse(&mut self.physics, push_n * (3400.0 + pen * 1600.0));
@@ -2401,6 +2436,9 @@ impl DhakaHorizonApp {
                 "Vehicle_Police_Suv" => Some(self.mesh_veh_police_suv),
                 "Vehicle_City_Sedan" => Some(self.mesh_veh_sedan),
                 "Vehicle_Hatchback" => Some(self.mesh_veh_hatchback),
+                "Vehicle_Bicycle" => Some(self.mesh_veh_bicycle),
+                "Vehicle_Motorbike" => Some(self.mesh_veh_motorbike),
+                "Vehicle_Microbus" => Some(self.mesh_veh_microbus),
                 _ => None,
             };
             let Some(slot) = target_slot else {
@@ -2434,7 +2472,12 @@ impl DhakaHorizonApp {
         let spawn_rot = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let delta = self.chunk_streamer.update(spawn_pos, &mut self.world);
         Self::sync_ring0_physics_colliders(&mut self.physics, new_seed, &delta);
-        self.traffic.ensure_populated(spawn_pos, &mut self.road_graph, true);
+        self.traffic.ensure_populated_with_heading(
+            spawn_pos,
+            (spawn_rot * Vec3::Z).normalize_or_zero(),
+            &mut self.road_graph,
+            true,
+        );
         self.player_rig.reset(&mut self.physics, spawn_pos, spawn_rot);
         let fwd = (spawn_rot * Vec3::Z).normalize_or_zero();
         let reset_eye = spawn_pos - fwd * 7.2 + Vec3::Y * 2.45;

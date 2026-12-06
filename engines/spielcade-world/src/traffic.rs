@@ -12,16 +12,17 @@ use std::collections::HashMap;
 
 use glam::{Mat4, Quat, Vec3};
 
+use crate::chunk::DhakaDistrict;
 use crate::components::{
     ChunkCoord, ChunkOwner, MeshClass, SignalPhase, TrafficSignalComp, VehicleKind,
 };
 use crate::road_graph::{LaneSpline, RoadClass, RoadGraph, SignalAxis};
 use crate::world::OpenWorldEcs;
 
-/// Default target active autonomous traffic vehicles surrounding the player (`48` within `~230m`!).
-pub const TARGET_TRAFFIC_COUNT: usize = 48;
+/// Default target active autonomous traffic vehicles surrounding the player (`80` bustling Dhaka road vehicles!).
+pub const TARGET_TRAFFIC_COUNT: usize = 80;
 /// Maximum distance from player focus before a traffic vehicle recycles onto a fresh incoming road.
-pub const TRAFFIC_DESPAWN_RADIUS_M: f32 = 245.0;
+pub const TRAFFIC_DESPAWN_RADIUS_M: f32 = 250.0;
 /// Minimum safe spawn distance from player so vehicles never pop in right on top of the camera.
 pub const TRAFFIC_MIN_SPAWN_DIST_M: f32 = 24.0;
 
@@ -55,6 +56,9 @@ impl TrafficVehicle {
             VehicleKind::PoliceSuv => MeshClass::VehiclePoliceSuv,
             VehicleKind::CitySedan => MeshClass::VehicleSedan,
             VehicleKind::Hatchback => MeshClass::VehicleHatchback,
+            VehicleKind::Bicycle => MeshClass::VehicleBicycle,
+            VehicleKind::Motorbike => MeshClass::VehicleMotorbike,
+            VehicleKind::Microbus => MeshClass::VehicleMicrobus,
             VehicleKind::PlayerSupercar => MeshClass::VehicleSupercar,
         }
     }
@@ -89,6 +93,15 @@ fn dhaka_traffic_paint(r: f32) -> [f32; 4] {
         4 => [0.64, 0.14, 0.18, 0.0], // Dhaka Ruby Maroon
         5 => [0.15, 0.50, 0.54, 0.0], // Urban Teal
         _ => [0.80, 0.44, 0.18, 0.0], // Sunset Bronze
+    }
+}
+
+fn dhaka_microbus_paint(r: f32) -> [f32; 4] {
+    match (r * 4.0) as u32 {
+        0 => [1.0, 1.0, 1.0, 0.0],       // Crisp Pearl White HiAce
+        1 => [0.88, 0.91, 0.96, 0.0],    // Metallic Silver Microbus
+        2 => [0.97, 0.94, 0.86, 0.0],    // Warm Champagne Van
+        _ => [0.86, 0.93, 0.98, 0.0],    // Cool Sky Ice-Silver Van
     }
 }
 
@@ -147,10 +160,12 @@ pub fn idm_acceleration(
     (max_accel * (free_term - interaction_term)).clamp(-7.5, max_accel)
 }
 
-/// Manages 40–60 live autonomous Dhaka traffic vehicles on the infinite procedural `RoadGraph`.
+/// Manages 80 live autonomous Dhaka traffic vehicles on the infinite procedural `RoadGraph`
+/// across all 9 authentic Bangladeshi vehicle archetypes & 8 seamless regional biomes.
 pub struct TrafficManager {
     pub vehicles: Vec<TrafficVehicle>,
     pub target_count: usize,
+    world_seed: u64,
     rng: u64,
     next_id: u32,
     signal_cache: HashMap<ChunkCoord, SignalPhase>,
@@ -161,6 +176,7 @@ impl TrafficManager {
         Self {
             vehicles: Vec::with_capacity(target_count + 8),
             target_count,
+            world_seed,
             rng: world_seed ^ 0x72AF_F1C0_D4A4_u64,
             next_id: 1,
             signal_cache: HashMap::with_capacity(32),
@@ -169,6 +185,7 @@ impl TrafficManager {
 
     pub fn reset(&mut self, world_seed: u64) {
         self.vehicles.clear();
+        self.world_seed = world_seed;
         self.rng = world_seed ^ 0x72AF_F1C0_D4A4_u64;
         self.next_id = 1;
         self.signal_cache.clear();
@@ -179,30 +196,127 @@ impl TrafficManager {
         self.vehicles.len()
     }
 
-    /// Picks an authentic Dhaka vehicle archetype (`CNG`, `Sedan`, `Hatchback`, `Rickshaw`, `Bus`, `Police SUV`)
-    /// respecting road class (buses prefer 4-lane arterials, cycle rickshaws prefer curb/neighborhood lanes).
-    fn pick_vehicle_spec(&mut self, prefer_outer_lane: bool, is_arterial: bool) -> (VehicleKind, f32, f32, f32, f32, [f32; 4]) {
+    /// Picks an authentic biome-aware Bangladeshi vehicle archetype across all 9 road vehicles
+    /// (`CNG`, `Cycle Rickshaw`, `Bicycle`, `Motorbike`, `City Bus`, `Microbus`, `Sedan`, `Hatchback`, `Police SUV`)
+    /// respecting both `DhakaDistrict` biome and road class (arterials vs neighborhood/rural lanes).
+    fn pick_vehicle_spec_for_biome(
+        &mut self,
+        district: DhakaDistrict,
+        prefer_outer_lane: bool,
+        is_arterial: bool,
+    ) -> (VehicleKind, f32, f32, f32, f32, [f32; 4]) {
         let r = next_f32(&mut self.rng);
-        let kind = if !is_arterial && r < 0.24 {
-            VehicleKind::CycleRickshaw
-        } else if is_arterial && r < 0.14 {
-            VehicleKind::CityBus
-        } else if r < 0.40 {
-            VehicleKind::CngAuto
-        } else if r < 0.66 {
-            VehicleKind::CitySedan
-        } else if r < 0.82 {
-            VehicleKind::Hatchback
-        } else if r < 0.91 && prefer_outer_lane {
-            VehicleKind::CycleRickshaw
-        } else {
-            VehicleKind::PoliceSuv
+        let kind = match district {
+            DhakaDistrict::RuralVillage | DhakaDistrict::RoadsideParkField => {
+                // Rural Bangladesh villages & green fields: Bicycles, Cycle Rickshaws, CNGs, Motorbikes & Microbuses!
+                if r < 0.25 {
+                    VehicleKind::Bicycle
+                } else if r < 0.47 {
+                    VehicleKind::CycleRickshaw
+                } else if r < 0.65 {
+                    VehicleKind::CngAuto
+                } else if r < 0.80 {
+                    VehicleKind::Motorbike
+                } else if r < 0.91 {
+                    VehicleKind::Microbus
+                } else if is_arterial && r < 0.96 {
+                    VehicleKind::CityBus
+                } else {
+                    VehicleKind::Hatchback
+                }
+            }
+            DhakaDistrict::CoastalSea | DhakaDistrict::MountainHills => {
+                // Scenic Cox's Bazar beach & Sylhet hill highways: Tourist Microbuses, Coaches, Motorbikes & Cars!
+                if r < 0.24 {
+                    VehicleKind::Microbus
+                } else if r < 0.42 {
+                    VehicleKind::Motorbike
+                } else if r < 0.56 {
+                    VehicleKind::CityBus
+                } else if r < 0.72 {
+                    VehicleKind::CitySedan
+                } else if r < 0.83 {
+                    VehicleKind::Hatchback
+                } else if r < 0.91 {
+                    VehicleKind::CngAuto
+                } else if r < 0.96 {
+                    VehicleKind::Bicycle
+                } else {
+                    VehicleKind::PoliceSuv
+                }
+            }
+            DhakaDistrict::TropicalJungle => {
+                // Lawachara rainforest road: Motorbikes, Microbuses, CNGs, Bicycles & rural Buses
+                if r < 0.25 {
+                    VehicleKind::Motorbike
+                } else if r < 0.48 {
+                    VehicleKind::Microbus
+                } else if r < 0.67 {
+                    VehicleKind::CngAuto
+                } else if r < 0.83 {
+                    VehicleKind::Bicycle
+                } else if r < 0.92 {
+                    VehicleKind::CityBus
+                } else {
+                    VehicleKind::Hatchback
+                }
+            }
+            DhakaDistrict::ResidentialLane => {
+                // Leafy Garden Suburbs: Rickshaws, CNGs, Bicycles, Motorbikes & family sedans
+                if r < 0.21 {
+                    VehicleKind::CycleRickshaw
+                } else if r < 0.39 {
+                    VehicleKind::CngAuto
+                } else if r < 0.54 {
+                    VehicleKind::Bicycle
+                } else if r < 0.68 {
+                    VehicleKind::Motorbike
+                } else if r < 0.80 {
+                    VehicleKind::CitySedan
+                } else if r < 0.90 {
+                    VehicleKind::Hatchback
+                } else if r < 0.96 {
+                    VehicleKind::Microbus
+                } else {
+                    VehicleKind::PoliceSuv
+                }
+            }
+            DhakaDistrict::CommercialHub | DhakaDistrict::OldTownBazaar => {
+                // Bustling Dhaka Town & Old Dhaka Market: CNGs, Rickshaws, Buses, Motorbikes, Microbuses, Cars & Police!
+                if !is_arterial && r < 0.20 {
+                    VehicleKind::CycleRickshaw
+                } else if is_arterial && r < 0.13 {
+                    VehicleKind::CityBus
+                } else if r < 0.34 {
+                    VehicleKind::CngAuto
+                } else if r < 0.49 {
+                    VehicleKind::Motorbike
+                } else if r < 0.60 {
+                    VehicleKind::Microbus
+                } else if r < 0.72 {
+                    VehicleKind::CitySedan
+                } else if r < 0.81 {
+                    VehicleKind::Hatchback
+                } else if r < 0.89 && prefer_outer_lane {
+                    VehicleKind::CycleRickshaw
+                } else if r < 0.94 {
+                    VehicleKind::Bicycle
+                } else {
+                    VehicleKind::PoliceSuv
+                }
+            }
         };
 
         let jitter = 0.88 + next_f32(&mut self.rng) * 0.24;
         match kind {
-            VehicleKind::CngAuto => (kind, 11.2 * jitter, 1.42, 0.72, 2.7, [1.0, 1.0, 1.0, 0.0]),
-            VehicleKind::CycleRickshaw => (kind, 4.8 * jitter, 1.26, 0.58, 1.8, [1.0, 1.0, 1.0, 0.0]),
+            VehicleKind::CngAuto => (kind, 11.4 * jitter, 1.42, 0.72, 2.7, [1.0, 1.0, 1.0, 0.0]),
+            VehicleKind::CycleRickshaw => (kind, 4.9 * jitter, 1.26, 0.58, 1.8, [1.0, 1.0, 1.0, 0.0]),
+            VehicleKind::Bicycle => (kind, 5.6 * jitter, 0.94, 0.36, 1.9, [1.0, 1.0, 1.0, 0.0]),
+            VehicleKind::Motorbike => (kind, 14.4 * jitter, 1.08, 0.44, 3.2, [1.0, 1.0, 1.0, 0.0]),
+            VehicleKind::Microbus => {
+                let tint = dhaka_microbus_paint(next_f32(&mut self.rng));
+                (kind, 13.4 * jitter, 2.42, 0.96, 2.2, tint)
+            }
             VehicleKind::CityBus => (kind, 10.6 * jitter, 4.85, 1.30, 1.5, [1.0, 1.0, 1.0, 0.0]),
             VehicleKind::PoliceSuv => (kind, 13.8 * jitter, 2.46, 1.00, 2.8, [1.0, 1.0, 1.0, 0.0]),
             VehicleKind::CitySedan => {
@@ -217,11 +331,23 @@ impl TrafficManager {
         }
     }
 
-    /// Populates up to `target_count` live autonomous Dhaka vehicles around `focus_pos` on valid
-    /// Ring-0 & inner Ring-1 road lanes, strictly clear of `focus_pos` and existing vehicles.
+    /// Backwards-compatible wrapper defaulting forward sightline to `+X` (East).
     pub fn ensure_populated(
         &mut self,
         focus_pos: Vec3,
+        road_graph: &mut RoadGraph,
+        initial_spawn: bool,
+    ) {
+        self.ensure_populated_with_heading(focus_pos, Vec3::X, road_graph, initial_spawn);
+    }
+
+    /// Populates up to `target_count` (`80`) live autonomous Dhaka vehicles around `focus_pos`,
+    /// prioritizing **70% forward-sightline spawns** (`24m–165m` ahead of `focus_fwd`) so roads ahead
+    /// are ALWAYS bustling with biome-authentic CNGs, cycles, rickshaws, motorbikes, buses & microbuses!
+    pub fn ensure_populated_with_heading(
+        &mut self,
+        focus_pos: Vec3,
+        focus_fwd: Vec3,
         road_graph: &mut RoadGraph,
         initial_spawn: bool,
     ) {
@@ -229,15 +355,27 @@ impl TrafficManager {
             return;
         }
         let center_chunk = ChunkCoord::from_world_pos(focus_pos);
+        let fwd_xz = Vec3::new(focus_fwd.x, 0.0, focus_fwd.z).normalize_or_zero();
+        let has_fwd = fwd_xz.length_squared() > 0.25;
         let min_player_dist = if initial_spawn { 18.0 } else { TRAFFIC_MIN_SPAWN_DIST_M };
-        let max_attempts = (self.target_count - self.vehicles.len()) * 6;
+        let max_attempts = (self.target_count - self.vehicles.len()) * 9;
 
-        for _ in 0..max_attempts {
+        for attempt in 0..max_attempts {
             if self.vehicles.len() >= self.target_count {
                 break;
             }
-            // Bias 72% of traffic spawns into Ring 0 (`[-1..=1]`) so roads right ahead of the player stay visibly lively!
-            let (rx, rz) = if next_f32(&mut self.rng) < 0.72 {
+            // 70% Forward-Sightline Priority in first 75% of attempts so roads right ahead stay packed!
+            let want_forward = has_fwd && attempt < (max_attempts * 3) / 4 && next_f32(&mut self.rng) < 0.70;
+            let (rx, rz) = if want_forward {
+                // Biased toward current chunk or 1 chunk ahead in player's travel direction (`24m..165m`)
+                let step = if next_f32(&mut self.rng) < 0.62 { 1.0_f32 } else { 0.0_f32 };
+                let lat = ((next_u64(&mut self.rng) % 3) as i32) - 1;
+                let fwd_cx = (fwd_xz.x * step).round() as i32;
+                let fwd_cz = (fwd_xz.z * step).round() as i32;
+                let lat_cx = (-fwd_xz.z * lat as f32).round() as i32;
+                let lat_cz = (fwd_xz.x * lat as f32).round() as i32;
+                ((fwd_cx + lat_cx).clamp(-2, 2), (fwd_cz + lat_cz).clamp(-2, 2))
+            } else if next_f32(&mut self.rng) < 0.72 {
                 (
                     ((next_u64(&mut self.rng) % 3) as i32) - 1,
                     ((next_u64(&mut self.rng) % 3) as i32) - 1,
@@ -256,18 +394,26 @@ impl TrafficManager {
             let lane_idx = (next_u64(&mut self.rng) as usize) % layout.lanes.len();
             let lane = &layout.lanes[lane_idx];
             let total_len = lane.total_length().max(1.0);
-            // Spawn evenly along the road arm (avoiding right inside the junction core on initial spawn)
             let s_frac = if initial_spawn {
-                0.08 + next_f32(&mut self.rng) * 0.82
+                0.06 + next_f32(&mut self.rng) * 0.86
+            } else if want_forward {
+                0.08 + next_f32(&mut self.rng) * 0.72
             } else {
-                0.04 + next_f32(&mut self.rng) * 0.28
+                0.04 + next_f32(&mut self.rng) * 0.34
             };
             let s_m = s_frac * total_len;
             let (pos, tan, _) = sample_lane_at_s(lane, s_m);
 
-            let dist_player = Vec3::new(pos.x - focus_pos.x, 0.0, pos.z - focus_pos.z).length();
+            let rel_p = Vec3::new(pos.x - focus_pos.x, 0.0, pos.z - focus_pos.z);
+            let dist_player = rel_p.length();
             if dist_player < min_player_dist || dist_player > TRAFFIC_DESPAWN_RADIUS_M - 15.0 {
                 continue;
+            }
+            if want_forward {
+                let dir_dot = (rel_p / dist_player.max(0.01)).dot(fwd_xz);
+                if dir_dot < 0.05 || dist_player > 168.0 {
+                    continue;
+                }
             }
 
             let is_arterial = layout
@@ -275,11 +421,12 @@ impl TrafficManager {
                 .map(|a| a.road_class == RoadClass::ArterialBoulevard)
                 .unwrap_or(false);
             let prefer_outer = lane.entry_lane > 0 || !is_arterial;
+            let district = DhakaDistrict::for_chunk(coord, self.world_seed);
             let (kind, cruise_ms, half_len, half_w, max_accel, tint) =
-                self.pick_vehicle_spec(prefer_outer, is_arterial);
+                self.pick_vehicle_spec_for_biome(district, prefer_outer, is_arterial);
 
             // Prevent spawning overlapping any existing NPC vehicle
-            let min_clear = half_len + 6.5;
+            let min_clear = half_len + 4.8;
             if self.vehicles.iter().any(|v| {
                 let d2 = (v.pos.x - pos.x).powi(2) + (v.pos.z - pos.z).powi(2);
                 d2 < (min_clear + v.half_length_m).powi(2)
@@ -339,8 +486,7 @@ impl TrafficManager {
         }
     }
 
-    /// Steps all autonomous Dhaka traffic vehicles by `dt` seconds using IDM car-following,
-    /// live 2/3/4-way Red/Yellow/Green traffic signals, player hazard yielding & infinite lane handoffs.
+    /// Backwards-compatible wrapper stepping all autonomous traffic with default East (`+X`) sightline.
     pub fn tick(
         &mut self,
         dt: f32,
@@ -348,6 +494,20 @@ impl TrafficManager {
         road_graph: &mut RoadGraph,
         player_car_pos: Vec3,
         player_focus_pos: Vec3,
+    ) {
+        self.tick_with_heading(dt, world, road_graph, player_car_pos, player_focus_pos, Vec3::X);
+    }
+
+    /// Steps all autonomous Dhaka traffic vehicles by `dt` seconds using IDM car-following,
+    /// live 2/3/4-way Red/Yellow/Green traffic signals, player hazard yielding & forward-sightline recycling.
+    pub fn tick_with_heading(
+        &mut self,
+        dt: f32,
+        world: &OpenWorldEcs,
+        road_graph: &mut RoadGraph,
+        player_car_pos: Vec3,
+        player_focus_pos: Vec3,
+        player_focus_fwd: Vec3,
     ) {
         let dt = dt.clamp(1.0 / 240.0, 0.05);
         self.refresh_signal_cache(world);
@@ -359,7 +519,7 @@ impl TrafficManager {
             let dz = v.pos.z - player_focus_pos.z;
             dx * dx + dz * dz <= despawn_r2
         });
-        self.ensure_populated(player_focus_pos, road_graph, false);
+        self.ensure_populated_with_heading(player_focus_pos, player_focus_fwd, road_graph, false);
 
         // 2. Snapshot current poses for conflict-free IDM lead-vehicle & intersection-yield queries
         let n = self.vehicles.len();
@@ -780,8 +940,8 @@ mod tests {
             mgr.tick(1.0 / 60.0, &world, &mut graph, player_p, player_p);
         }
         assert!(
-            mgr.active_count() >= 42 && mgr.active_count() <= TARGET_TRAFFIC_COUNT,
-            "Traffic density must stay tightly maintained in [42..=48] (got {})",
+            mgr.active_count() >= 68 && mgr.active_count() <= TARGET_TRAFFIC_COUNT,
+            "Traffic density must stay tightly maintained in [68..=80] (got {})",
             mgr.active_count()
         );
         // Verify zero NaN coordinates across all active vehicles
@@ -789,5 +949,71 @@ mod tests {
             assert!(v.pos.is_finite() && v.yaw.is_finite() && v.speed_ms.is_finite());
         }
         let _ = (ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::CommercialHub);
+    }
+
+    #[test]
+    fn w4_expanded_9_vehicle_fleet_spawns_80_forward_biased_and_biome_aware_vehicles() {
+        use std::collections::HashSet;
+
+        let seed = 2026_u64;
+        let mut graph = RoadGraph::new(seed);
+        let spawn = ChunkCoord::new(0, 0).world_center();
+        let fwd = Vec3::X; // Facing East along Gulshan Boulevard!
+
+        let mut mgr = TrafficManager::new(seed, TARGET_TRAFFIC_COUNT);
+        mgr.ensure_populated_with_heading(spawn, fwd, &mut graph, true);
+        assert_eq!(
+            mgr.active_count(),
+            80,
+            "W4 must immediately spawn 80 bustling Dhaka traffic vehicles (got {})",
+            mgr.active_count()
+        );
+
+        // Verify forward-sightline bias: > 50% of initial traffic lies ahead of player (`dot > 0`)!
+        let ahead = mgr
+            .vehicles
+            .iter()
+            .filter(|v| {
+                let rel = Vec3::new(v.pos.x - spawn.x, 0.0, v.pos.z - spawn.z);
+                rel.dot(fwd) > 0.0
+            })
+            .count();
+        assert!(
+            ahead >= 44,
+            "W4 forward-sightline priority must place >= 44/80 vehicles ahead of the player (got {ahead})"
+        );
+
+        // Verify all 9 road vehicle archetypes appear across urban + rural + coastal chunks!
+        let mut seen_kinds = HashSet::new();
+        for v in &mgr.vehicles {
+            seen_kinds.insert(v.mesh_class());
+        }
+        for sample_center in [
+            ChunkCoord::new(-2, 0).world_center(), // RuralVillage
+            ChunkCoord::new(1, -2).world_center(), // CoastalSea
+        ] {
+            let mut bio_mgr = TrafficManager::new(seed, TARGET_TRAFFIC_COUNT);
+            bio_mgr.ensure_populated_with_heading(sample_center, Vec3::Z, &mut graph, true);
+            for v in &bio_mgr.vehicles {
+                seen_kinds.insert(v.mesh_class());
+            }
+        }
+        for expected in [
+            MeshClass::VehicleCngAuto,
+            MeshClass::VehicleRickshaw,
+            MeshClass::VehicleBicycle,
+            MeshClass::VehicleMotorbike,
+            MeshClass::VehicleMicrobus,
+            MeshClass::VehicleCityBus,
+            MeshClass::VehicleSedan,
+            MeshClass::VehicleHatchback,
+            MeshClass::VehiclePoliceSuv,
+        ] {
+            assert!(
+                seen_kinds.contains(&expected),
+                "W4 expanded fleet missing live road vehicle archetype {:?}",
+                expected
+            );
+        }
     }
 }

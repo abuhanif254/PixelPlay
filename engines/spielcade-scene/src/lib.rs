@@ -334,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn real_baked_dhaka_vehicles_glb_decodes_all_6_dhaka_vehicles_and_colliders() {
+    fn real_baked_dhaka_vehicles_glb_decodes_all_9_dhaka_vehicles_and_colliders() {
         let fleet_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../assets-raw/dhaka-horizon/models/dhaka_vehicles.glb");
         if !fleet_path.exists() {
@@ -350,6 +350,9 @@ mod tests {
             "Vehicle_Police_Suv",
             "Vehicle_City_Sedan",
             "Vehicle_Hatchback",
+            "Vehicle_Bicycle",
+            "Vehicle_Motorbike",
+            "Vehicle_Microbus",
         ] {
             let mesh = scene
                 .mesh_by_node_name(expected_node)
@@ -366,6 +369,9 @@ mod tests {
             "Vehicle_Police_Suv_COL",
             "Vehicle_City_Sedan_COL",
             "Vehicle_Hatchback_COL",
+            "Vehicle_Bicycle_COL",
+            "Vehicle_Motorbike_COL",
+            "Vehicle_Microbus_COL",
         ] {
             assert!(
                 scene.colliders.iter().any(|c| c.name == expected_col),
