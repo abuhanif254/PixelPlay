@@ -637,22 +637,222 @@ fn plan_chunk_structures(
     out
 }
 
-/// Computes deterministic Ring-0 building & park wall box colliders (exact match with `populate_chunk_ecs`!).
+/// Realistic Dhaka automotive paint palette for per-instance tinting of City Sedans & Hatchbacks.
+fn dhaka_car_paint_tint(r: f32) -> [f32; 4] {
+    match (r * 7.0) as u32 {
+        0 => [0.96, 0.97, 0.99, 0.0], // Pearl White
+        1 => [0.76, 0.79, 0.84, 0.0], // Metallic Silver
+        2 => [0.88, 0.82, 0.68, 0.0], // Champagne Gold
+        3 => [0.18, 0.30, 0.56, 0.0], // Gulshan Midnight Blue
+        4 => [0.64, 0.14, 0.18, 0.0], // Dhaka Ruby Maroon
+        5 => [0.16, 0.50, 0.54, 0.0], // Urban Teal
+        _ => [0.78, 0.44, 0.20, 0.0], // Sunset Bronze
+    }
+}
+
+/// Day 16 Dhaka Roadside Vehicle Scenery Planner (Ring-0 Only):
+/// Populates authentic Bus Stop Coaches, CNG Auto-Rickshaw Stands, Cycle Rickshaw Stands,
+/// DMP Metro Police Patrol SUVs outside Thanas, and multi-color Sedans/Hatchbacks in curbside bays
+/// strictly clear of active driving lanes!
+fn plan_chunk_parked_vehicles(
+    coord: ChunkCoord,
+    world_seed: u64,
+    district: DhakaDistrict,
+    road_layout: &ChunkRoadLayout,
+) -> Vec<PlannedStructure> {
+    let center = coord.world_center();
+    let mut rng = coord.deterministic_seed(world_seed ^ 0xD4A4_F1E7);
+    let mut out = Vec::with_capacity(10);
+
+    let mut try_push_vehicle = |class: MeshClass, pos: Vec3, yaw: f32, tint: [f32; 4], casts_shadow: bool, local_he: Vec3| {
+        // Keep clear of other parked vehicles in this chunk
+        if out.iter().any(|p: &PlannedStructure| p.pos.distance_squared(pos) < 16.0) {
+            return;
+        }
+        let rotated = yaw.sin().abs() > 0.7;
+        let world_he = if rotated {
+            Vec3::new(local_he.z, local_he.y, local_he.x)
+        } else {
+            local_he
+        };
+        out.push(PlannedStructure {
+            class,
+            pos,
+            yaw,
+            scale: Vec3::ONE,
+            tint,
+            casts_shadow,
+            collider_half_extents: Some(world_he),
+            collider_y_center: local_he.y,
+        });
+    };
+
+    let hub = road_layout.hub_half_extent;
+
+    // 1. Iconic Dhaka Green CNG Auto-Rickshaw Stand (1-2 CNGs parked along roadside corner bay!)
+    for (idx, z_off) in [(0, 12.5_f32), (1, 16.2_f32)] {
+        if idx == 1 && district == DhakaDistrict::RoadsideParkField {
+            continue;
+        }
+        let pos = Vec3::new(center.x + hub + 4.4, 0.04, center.z + hub + z_off);
+        if !road_layout.corridor_contains_point(pos, 0.2) {
+            try_push_vehicle(
+                MeshClass::VehicleCngAuto,
+                pos,
+                0.08 * (idx as f32 - 0.5),
+                [1.0, 1.0, 1.0, 0.0],
+                idx == 0,
+                Vec3::new(0.72, 0.91, 1.40),
+            );
+        }
+    }
+
+    // 2. Colorful Hand-Painted Dhaka Cycle Rickshaw Stand (beside bazaar / food cart / park verge!)
+    for (idx, z_off) in [(0, 13.5_f32), (1, 17.0_f32)] {
+        if idx == 1 && district == DhakaDistrict::CommercialHub && coord != ChunkCoord::new(0, 0) {
+            continue;
+        }
+        let pos = Vec3::new(center.x - hub - 4.4, 0.04, center.z + hub + z_off);
+        if !road_layout.corridor_contains_point(pos, 0.2) {
+            try_push_vehicle(
+                MeshClass::VehicleRickshaw,
+                pos,
+                std::f32::consts::PI - 0.10 * (idx as f32),
+                [1.0, 1.0, 1.0, 0.0],
+                false,
+                Vec3::new(0.58, 0.94, 1.26),
+            );
+        }
+    }
+
+    // 3. Dhaka City Transit Bus pulled neatly alongside Bus Stop Shelter bay (Commercial & Bazaar hubs!)
+    if matches!(district, DhakaDistrict::CommercialHub | DhakaDistrict::OldTownBazaar) {
+        if let Some(arm) = road_layout.arms.first() {
+            let dir = arm.dir.unit_vec();
+            let right = Vec3::new(-dir.z, 0.0, dir.x);
+            let bay = arm.asphalt_half_width + arm.sidewalk_width + 3.2;
+            let bus_pos = center + dir * 29.0 - right * bay;
+            if !road_layout.corridor_contains_point(bus_pos, 0.4) {
+                try_push_vehicle(
+                    MeshClass::VehicleCityBus,
+                    Vec3::new(bus_pos.x, 0.04, bus_pos.z),
+                    arm.dir.yaw_rad(),
+                    [1.0, 1.0, 1.0, 0.0],
+                    true,
+                    Vec3::new(1.30, 1.68, 4.82),
+                );
+            }
+        }
+    }
+
+    // 4. Dhaka Metropolitan Police (DMP) Patrol SUV on active watch at Commercial Hubs & Police Thanas!
+    if district == DhakaDistrict::CommercialHub {
+        let police_pos = Vec3::new(center.x - hub - 5.2, 0.04, center.z - hub - 3.6);
+        if !road_layout.corridor_contains_point(police_pos, 0.5) {
+            try_push_vehicle(
+                MeshClass::VehiclePoliceSuv,
+                police_pos,
+                std::f32::consts::FRAC_PI_4,
+                [1.0, 1.0, 1.0, 0.0],
+                true,
+                Vec3::new(1.02, 1.00, 2.45),
+            );
+        }
+    }
+
+    // 5. Multi-Color Dhaka City Sedans & Compact Hatchbacks parked along boulevard & neighborhood bays!
+    let sedan_pos = Vec3::new(center.x + hub + 5.6, 0.04, center.z - hub - 12.0);
+    if !road_layout.corridor_contains_point(sedan_pos, 0.5) {
+        try_push_vehicle(
+            MeshClass::VehicleSedan,
+            sedan_pos,
+            std::f32::consts::PI,
+            dhaka_car_paint_tint(next_f32(&mut rng)),
+            true,
+            Vec3::new(0.94, 0.74, 2.30),
+        );
+    }
+
+    let hatch_pos = Vec3::new(center.x + hub + 5.6, 0.04, center.z - hub - 18.8);
+    if !road_layout.corridor_contains_point(hatch_pos, 0.5) {
+        try_push_vehicle(
+            MeshClass::VehicleHatchback,
+            hatch_pos,
+            std::f32::consts::PI,
+            dhaka_car_paint_tint(next_f32(&mut rng)),
+            false,
+            Vec3::new(0.88, 0.76, 1.98),
+        );
+    }
+
+    // Extra roadside showroom bay on the East approach of Chunk (0, 0) so players immediately see
+    // Dhaka's iconic fleet lining Gulshan Boulevard right from spawn!
+    if coord == ChunkCoord::new(0, 0) {
+        let showcase_spots: &[(MeshClass, Vec3, f32, [f32; 4], Vec3)] = &[
+            (
+                MeshClass::VehicleCngAuto,
+                Vec3::new(center.x + 26.0, 0.04, center.z - 13.8),
+                std::f32::consts::FRAC_PI_2,
+                [1.0, 1.0, 1.0, 0.0],
+                Vec3::new(0.72, 0.91, 1.40),
+            ),
+            (
+                MeshClass::VehicleRickshaw,
+                Vec3::new(center.x + 31.5, 0.04, center.z - 13.8),
+                std::f32::consts::FRAC_PI_2,
+                [1.0, 1.0, 1.0, 0.0],
+                Vec3::new(0.58, 0.94, 1.26),
+            ),
+            (
+                MeshClass::VehiclePoliceSuv,
+                Vec3::new(center.x + 25.0, 0.04, center.z + 14.0),
+                -std::f32::consts::FRAC_PI_2,
+                [1.0, 1.0, 1.0, 0.0],
+                Vec3::new(1.02, 1.00, 2.45),
+            ),
+            (
+                MeshClass::VehicleCityBus,
+                Vec3::new(center.x + 39.0, 0.04, center.z + 14.4),
+                -std::f32::consts::FRAC_PI_2,
+                [1.0, 1.0, 1.0, 0.0],
+                Vec3::new(1.30, 1.68, 4.82),
+            ),
+        ];
+        for &(cls, pos, yaw, tint, he) in showcase_spots {
+            try_push_vehicle(cls, pos, yaw, tint, true, he);
+        }
+    }
+
+    out
+}
+
+/// Computes deterministic Ring-0 building, park wall & parked Dhaka vehicle colliders
+/// (exact single-source match with `populate_chunk_ecs`!).
 pub fn chunk_building_colliders(
     coord: ChunkCoord,
     world_seed: u64,
     district: DhakaDistrict,
 ) -> Vec<ChunkStaticBoxCollider> {
     let road_layout = ChunkRoadLayout::generate(coord, world_seed);
-    plan_chunk_structures(coord, world_seed, district, &road_layout, true)
-        .into_iter()
-        .filter_map(|s| {
-            s.collider_half_extents.map(|he| ChunkStaticBoxCollider {
-                center: Vec3::new(s.pos.x, s.collider_y_center, s.pos.z),
-                half_extents: he,
+    let mut out: Vec<ChunkStaticBoxCollider> =
+        plan_chunk_structures(coord, world_seed, district, &road_layout, true)
+            .into_iter()
+            .filter_map(|s| {
+                s.collider_half_extents.map(|he| ChunkStaticBoxCollider {
+                    center: Vec3::new(s.pos.x, s.collider_y_center, s.pos.z),
+                    half_extents: he,
+                })
             })
-        })
-        .collect()
+            .collect();
+    for v in plan_chunk_parked_vehicles(coord, world_seed, district, &road_layout) {
+        if let Some(he) = v.collider_half_extents {
+            out.push(ChunkStaticBoxCollider {
+                center: Vec3::new(v.pos.x, v.collider_y_center, v.pos.z),
+                half_extents: he,
+            });
+        }
+    }
+    out
 }
 
 /// Populates a single `128m × 128m` chunk in `OpenWorldEcs` at its target `ChunkLodRing`.
@@ -774,7 +974,23 @@ pub fn populate_chunk_ecs(
         return;
     }
 
-    // 4a. Arterial Boulevard Median Planter Islands + Dual LED Streetlamps down every 4-lane arm!
+    // 4a. Day 16 Roadside Parked Dhaka Vehicle Fleet (CNGs, Rickshaws, City Buses, Police SUVs, Sedans & Hatchbacks!)
+    for v in plan_chunk_parked_vehicles(coord, world.world_seed, district, &road_layout) {
+        world.spawn_in_chunk(
+            coord,
+            lod,
+            (
+                Transform {
+                    pos: v.pos,
+                    rot: glam::Quat::from_rotation_y(v.yaw),
+                    scale: v.scale,
+                },
+                InstancedMeshRef::static_prop(v.class, v.tint, v.casts_shadow),
+            ),
+        );
+    }
+
+    // 4b. Arterial Boulevard Median Planter Islands + Dual LED Streetlamps down every 4-lane arm!
     for arm in &road_layout.arms {
         if arm.road_class == RoadClass::ArterialBoulevard {
             let median_pos = center + arm.dir.unit_vec() * 39.0;
@@ -1056,12 +1272,13 @@ mod tests {
         let mut streamer = ChunkStreamer::new(2026);
         streamer.update(Vec3::new(64.0, 0.0, 64.0), &mut world);
 
-        // Across 49 active chunks, unique GPU-instanced MeshClass buckets + 7 road/ground batches + 9 player draws must stay <= 45!
+        // Across 49 active chunks (including the full 6-vehicle Dhaka Fleet!), unique GPU-instanced
+        // MeshClass buckets + 7 road/ground batches + 9 player draws must stay <= 52 (hard cap <= 60)!
         let buckets = world.collect_instanced_draws();
         let estimated_main_draws = buckets.len() + 7 + 9;
         assert!(
-            estimated_main_draws <= 45,
-            "Phase 1 draw-call budget exceeded: {estimated_main_draws} > 45 ({} prop classes)",
+            estimated_main_draws <= 52,
+            "City + Dhaka Vehicle Fleet draw-call budget exceeded: {estimated_main_draws} > 52 ({} prop classes)",
             buckets.len()
         );
         // Verify Ring-0 shadow partitioning cuts shadow instances dramatically relative to total instances
@@ -1076,5 +1293,31 @@ mod tests {
             shadow_insts < total_insts / 2,
             "Expected Ring-0 shadow partitioning to cull >50% of distant shadow casters ({shadow_insts}/{total_insts})"
         );
+    }
+
+    #[test]
+    fn day16_dhaka_vehicle_fleet_populates_all_6_vehicle_types_with_colliders() {
+        let seed = 2026_u64;
+        let mut world = OpenWorldEcs::new(seed);
+        let c0 = ChunkCoord::new(0, 0);
+        populate_chunk_ecs(&mut world, c0, ChunkLodRing::Ring0PhysicsAndAi, DhakaDistrict::CommercialHub);
+        let buckets = world.collect_instanced_draws();
+
+        for vehicle_cls in [
+            MeshClass::VehicleCngAuto,
+            MeshClass::VehicleRickshaw,
+            MeshClass::VehicleCityBus,
+            MeshClass::VehiclePoliceSuv,
+            MeshClass::VehicleSedan,
+            MeshClass::VehicleHatchback,
+        ] {
+            assert!(
+                buckets.get(&vehicle_cls).map(|v| v.len()).unwrap_or(0) >= 1,
+                "Expected Chunk (0,0) Gulshan Hub to showcase Dhaka vehicle class {:?}",
+                vehicle_cls
+            );
+        }
+        let cols = chunk_building_colliders(c0, seed, DhakaDistrict::CommercialHub);
+        assert!(cols.len() >= 10, "Expected static colliders for buildings + parked Dhaka vehicles");
     }
 }

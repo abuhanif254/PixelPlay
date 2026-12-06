@@ -332,4 +332,45 @@ mod tests {
             "dhaka_protagonist.glb missing Player_Capsule_COL"
         );
     }
+
+    #[test]
+    fn real_baked_dhaka_vehicles_glb_decodes_all_6_dhaka_vehicles_and_colliders() {
+        let fleet_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets-raw/dhaka-horizon/models/dhaka_vehicles.glb");
+        if !fleet_path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(&fleet_path).expect("read dhaka_vehicles.glb");
+        let scene = load_glb_scene(&bytes).expect("dhaka_vehicles.glb must decode cleanly");
+
+        for expected_node in [
+            "Vehicle_Cng_Auto",
+            "Vehicle_Cycle_Rickshaw",
+            "Vehicle_City_Bus",
+            "Vehicle_Police_Suv",
+            "Vehicle_City_Sedan",
+            "Vehicle_Hatchback",
+        ] {
+            let mesh = scene
+                .mesh_by_node_name(expected_node)
+                .unwrap_or_else(|| panic!("dhaka_vehicles.glb missing node {expected_node}"));
+            assert!(
+                !mesh.primitives.is_empty() && !mesh.primitives[0].vertices.is_empty(),
+                "Node {expected_node} must contain triangulated mesh geometry"
+            );
+        }
+        for expected_col in [
+            "Vehicle_Cng_Auto_COL",
+            "Vehicle_Cycle_Rickshaw_COL",
+            "Vehicle_City_Bus_COL",
+            "Vehicle_Police_Suv_COL",
+            "Vehicle_City_Sedan_COL",
+            "Vehicle_Hatchback_COL",
+        ] {
+            assert!(
+                scene.colliders.iter().any(|c| c.name == expected_col),
+                "dhaka_vehicles.glb missing collider {expected_col}"
+            );
+        }
+    }
 }

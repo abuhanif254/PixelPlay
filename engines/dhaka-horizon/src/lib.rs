@@ -52,6 +52,7 @@ struct DhakaHorizonApp {
     mat_street_life: usize,
     mat_parks: usize,
     mat_cockpit: usize,
+    mat_vehicles: usize,
     mat_foliage: usize,
     mat_banner: usize,
     mat_car_paint: usize,
@@ -97,6 +98,12 @@ struct DhakaHorizonApp {
     mesh_boulevard_median: usize,
     mesh_utility_pole: usize,
     mesh_bus_shelter: usize,
+    mesh_veh_cng: usize,
+    mesh_veh_rickshaw: usize,
+    mesh_veh_bus: usize,
+    mesh_veh_police_suv: usize,
+    mesh_veh_sedan: usize,
+    mesh_veh_hatchback: usize,
     player_car_obj: usize,
     player_car_carbon_obj: usize,
     player_car_wing_obj: usize,
@@ -166,6 +173,12 @@ struct DhakaHorizonApp {
     boulevard_median_batch: usize,
     utility_pole_batch: usize,
     bus_shelter_batch: usize,
+    veh_cng_batch: usize,
+    veh_rickshaw_batch: usize,
+    veh_bus_batch: usize,
+    veh_police_suv_batch: usize,
+    veh_sedan_batch: usize,
+    veh_hatchback_batch: usize,
     bird_batch: usize,
     bird_instances: Vec<InstanceRaw>,
     ring0_street_lights: Vec<(Vec3, [f32; 3], f32, f32)>,
@@ -437,6 +450,15 @@ impl DhakaHorizonApp {
             [42, 44, 50, 255],
             [234, 152, 24, 255],
         );
+        let mat_vehicles = renderer.create_material_with_fallback(
+            MaterialUniforms {
+                uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
+                factors: [1.0, 1.0, 1.0, 0.0],
+                emissive_flags: [1.0, 1.0, 1.0, 10.0], // Mode 10.0: Glowing Headlights, Bus LED Route Boards & Police Red/Blue Lightbars!
+            },
+            [188, 192, 198, 255],
+            [238, 92, 64, 255],
+        );
         let mat_foliage = renderer.create_material_with_fallback(
             MaterialUniforms {
                 uv_scale_offset: [1.0, 1.0, 0.0, 0.0],
@@ -507,6 +529,12 @@ impl DhakaHorizonApp {
         let mesh_boulevard_median = renderer.upload_mesh(&build_grounded_box(0.75, 0.4, 8.0));
         let mesh_utility_pole = renderer.upload_mesh(&build_grounded_box(0.25, 4.5, 0.25));
         let mesh_bus_shelter = renderer.upload_mesh(&build_grounded_box(2.7, 1.35, 1.0));
+        let mesh_veh_cng = renderer.upload_mesh(&build_grounded_box(0.69, 0.91, 1.38));
+        let mesh_veh_rickshaw = renderer.upload_mesh(&build_grounded_box(0.56, 0.94, 1.24));
+        let mesh_veh_bus = renderer.upload_mesh(&build_grounded_box(1.26, 1.65, 4.80));
+        let mesh_veh_police_suv = renderer.upload_mesh(&build_grounded_box(0.98, 0.99, 2.43));
+        let mesh_veh_sedan = renderer.upload_mesh(&build_grounded_box(0.90, 0.73, 2.28));
+        let mesh_veh_hatchback = renderer.upload_mesh(&build_grounded_box(0.86, 0.76, 1.97));
         let bird_m = renderer.upload_mesh(&build_monolith_box(0.55, 0.08, 0.24));
 
         let park_ground_batch = renderer.add_instanced_batch(ground_m, mat_ground, 0.02, 0.94, 0.0, false, &[]);
@@ -539,6 +567,12 @@ impl DhakaHorizonApp {
         let boulevard_median_batch = renderer.add_instanced_batch(mesh_boulevard_median, mat_parks, 1.0, 1.0, 0.0, true, &[]);
         let utility_pole_batch = renderer.add_instanced_batch(mesh_utility_pole, mat_parks, 1.0, 1.0, 0.0, false, &[]);
         let bus_shelter_batch = renderer.add_instanced_batch(mesh_bus_shelter, mat_parks, 1.0, 1.0, 0.0, true, &[]);
+        let veh_cng_batch = renderer.add_instanced_batch(mesh_veh_cng, mat_vehicles, 1.0, 1.0, 0.18, true, &[]);
+        let veh_rickshaw_batch = renderer.add_instanced_batch(mesh_veh_rickshaw, mat_vehicles, 1.0, 1.0, 0.05, false, &[]);
+        let veh_bus_batch = renderer.add_instanced_batch(mesh_veh_bus, mat_vehicles, 1.0, 1.0, 0.22, true, &[]);
+        let veh_police_suv_batch = renderer.add_instanced_batch(mesh_veh_police_suv, mat_vehicles, 1.0, 1.0, 0.35, true, &[]);
+        let veh_sedan_batch = renderer.add_instanced_batch(mesh_veh_sedan, mat_vehicles, 1.0, 1.0, 0.45, true, &[]);
+        let veh_hatchback_batch = renderer.add_instanced_batch(mesh_veh_hatchback, mat_vehicles, 1.0, 1.0, 0.40, false, &[]);
         let bird_batch = renderer.add_instanced_batch(bird_m, 0, 0.1, 0.7, 0.0, false, &[]);
 
         // 3. Boot `OpenWorldEcs` + `ChunkStreamer` around Chunk (0, 0) facing East (+X) straight toward
@@ -788,6 +822,7 @@ impl DhakaHorizonApp {
             mat_street_life,
             mat_parks,
             mat_cockpit,
+            mat_vehicles,
             mat_foliage,
             mat_banner,
             mat_car_paint,
@@ -832,6 +867,12 @@ impl DhakaHorizonApp {
             mesh_boulevard_median,
             mesh_utility_pole,
             mesh_bus_shelter,
+            mesh_veh_cng,
+            mesh_veh_rickshaw,
+            mesh_veh_bus,
+            mesh_veh_police_suv,
+            mesh_veh_sedan,
+            mesh_veh_hatchback,
             player_car_obj,
             player_car_carbon_obj,
             player_car_wing_obj,
@@ -901,6 +942,12 @@ impl DhakaHorizonApp {
             boulevard_median_batch,
             utility_pole_batch,
             bus_shelter_batch,
+            veh_cng_batch,
+            veh_rickshaw_batch,
+            veh_bus_batch,
+            veh_police_suv_batch,
+            veh_sedan_batch,
+            veh_hatchback_batch,
             bird_batch,
             bird_instances: Vec::with_capacity(64),
             ring0_street_lights: Vec::with_capacity(64),
@@ -1068,6 +1115,12 @@ impl DhakaHorizonApp {
         upload_class(self.boulevard_median_batch, MeshClass::BoulevardMedian);
         upload_class(self.utility_pole_batch, MeshClass::DhakaUtilityPole);
         upload_class(self.bus_shelter_batch, MeshClass::BusStopShelter);
+        upload_class(self.veh_cng_batch, MeshClass::VehicleCngAuto);
+        upload_class(self.veh_rickshaw_batch, MeshClass::VehicleRickshaw);
+        upload_class(self.veh_bus_batch, MeshClass::VehicleCityBus);
+        upload_class(self.veh_police_suv_batch, MeshClass::VehiclePoliceSuv);
+        upload_class(self.veh_sedan_batch, MeshClass::VehicleSedan);
+        upload_class(self.veh_hatchback_batch, MeshClass::VehicleHatchback);
 
         // GPU-instanced translucent Fresnel atrium glass fronts for all Dhaka Shopping Malls
         let mall_glass_insts: Vec<InstanceRaw> = buckets
@@ -1883,6 +1936,9 @@ impl DhakaHorizonApp {
             "dhaka_cockpit" => {
                 let _ = self.renderer.upload_material_texture(self.mat_cockpit, slot, w, h, rgba);
             }
+            "dhaka_vehicles" => {
+                let _ = self.renderer.upload_material_texture(self.mat_vehicles, slot, w, h, rgba);
+            }
             "concrete_gantry" => {
                 let _ = self.renderer.upload_material_texture(self.mat_footpath, slot, w, h, rgba);
                 let _ = self.renderer.upload_material_texture(self.mat_urban_ground, slot, w, h, rgba);
@@ -1955,6 +2011,12 @@ impl DhakaHorizonApp {
                 "Boulevard_Median_Island" => Some(self.mesh_boulevard_median),
                 "Dhaka_Utility_Pole" => Some(self.mesh_utility_pole),
                 "Bus_Stop_Shelter" => Some(self.mesh_bus_shelter),
+                "Vehicle_Cng_Auto" => Some(self.mesh_veh_cng),
+                "Vehicle_Cycle_Rickshaw" => Some(self.mesh_veh_rickshaw),
+                "Vehicle_City_Bus" => Some(self.mesh_veh_bus),
+                "Vehicle_Police_Suv" => Some(self.mesh_veh_police_suv),
+                "Vehicle_City_Sedan" => Some(self.mesh_veh_sedan),
+                "Vehicle_Hatchback" => Some(self.mesh_veh_hatchback),
                 _ => None,
             };
             let Some(slot) = target_slot else {

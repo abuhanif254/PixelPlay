@@ -93,7 +93,7 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
     },
     "runtime": {
       "engine": "rust-wgpu",
-      "wasmVersion": "3.7.0",
+      "wasmVersion": "3.8.0",
       "assetCdnBase": "https://cdn.spielcade.com/games/cyber-canyon-drift",
       "wasmEntrypoint": "game.wasm",
       "jsGlueEntrypoint": "game.js",
@@ -125,6 +125,15 @@ export const gamesManifestRegistry: Record<string, GamePluginManifest> = {
         "Hit R anytime for an instant respawn at the central Gulshan/Dhaka crossroad with zero reload latency."
       ],
       "changelog": [
+        {
+          "version": "3.8.0",
+          "date": "2026-12-06",
+          "notes": [
+            "Phase 3, Day 16 — Blender 5.3 High-Detail Dhaka Vehicle Fleet (`dhaka_vehicles.glb` + 1024px Dhaka Vehicle PBR Atlas) & Live Roadside Street Scenery.",
+            "Sculpted & EEVEE-audited 6 iconic Bangladeshi vehicles + 6 `_COL` physics colliders (`792.6 KB`, 0 warnings): emerald-green Dhaka CNG Auto-Rickshaw with black steel passenger safety cage & single central headlamp, hand-painted UNESCO Dhaka Cycle Rickshaw with pleated sun-hood & spoked wheels, Dhaka City Transit Bus with red/cream/green livery & glowing amber LED route board, Dhaka Metropolitan Police (`DMP`) Patrol SUV with steel bullbar & HDR red/blue roof lightbar, and tintable City Sedan & Compact Hatchback.",
+            "Populated Ring-0 Dhaka avenues, bus stop shelters, Police Thanas, and corner stands with grounded, shadow-partitioned, single-source collided roadside vehicles (multi-color Sedans/Hatchbacks, CNG & Rickshaw stands, Bus Stop coaches, and DMP Patrol SUVs) ready for Day 17 autonomous Traffic AI!"
+          ]
+        },
         {
           "version": "3.7.0",
           "date": "2026-12-06",
